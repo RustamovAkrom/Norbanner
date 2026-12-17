@@ -412,6 +412,7 @@ impl App {
     pub(super) fn sync_live(&mut self, now: bool) {
         let path = self.config.desktop.live_wallpaper.clone();
         if path.is_empty() {
+            self.live_failed_path = None;
             if let Some(live) = self.live.take() {
                 live.forget();
                 self.mark_desks_dirty();
@@ -433,6 +434,16 @@ impl App {
                 });
             }
         }
+        let covered = self.desks.iter().all(|d| d.covered && !d.raised());
+        if now || stale {
+            norbanner_shell::log::line(&format!(
+                "live wallpaper: sync path={:?}, engine_running={}, desks={}, covered={}",
+                path,
+                self.live_blocked,
+                self.desks.len(),
+                covered
+            ));
+        }
         let want = !self.live_blocked && !self.desks.is_empty();
         let same = self
             .live
@@ -444,16 +455,26 @@ impl App {
             live.forget();
             self.mark_desks_dirty();
         }
-        if want && self.live.is_none() {
+        if want && self.live.is_none()
+            && (now || self.live_failed_path.as_deref() != Some(std::path::Path::new(&path)))
+        {
+            norbanner_shell::log::line(&format!("live wallpaper: opening {}", path));
             self.live = crate::live_wallpaper::Live::open(&path, &self.gpu);
-            if self.live.is_none() {
-                // Not playable (moved, deleted): Windows' wallpaper again.
-                self.config.desktop.live_wallpaper.clear();
-                self.save_config(|c| c.desktop.live_wallpaper.clear());
+            match &self.live {
+                Some(_) => {
+                    self.live_failed_path = None;
+                    norbanner_shell::log::line(&format!("live wallpaper: opened {}", path));
+                }
+                None => {
+                    self.live_failed_path = Some(std::path::PathBuf::from(&path));
+                    norbanner_shell::log::line(&format!(
+                        "live wallpaper: open failed; keeping configured path {}",
+                        path
+                    ));
+                }
             }
             self.mark_desks_dirty();
         }
-        let covered = self.desks.iter().all(|d| d.covered && !d.raised());
         if let Some(live) = self.live.as_mut() {
             live.set_paused(covered);
         }
