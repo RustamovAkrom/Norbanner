@@ -1879,9 +1879,11 @@ impl App {
             // An animated wallpaper: a GIF or a video, behind everything.
             12 => {
                 let owner = windows::Win32::Foundation::HWND(self.desks[i].id() as *mut _);
-                if let Some(path) = crate::picker::animation(owner, word("live_wallpaper"))
-                    .filter(|p| crate::live_wallpaper::playable(p))
-                {
+                let picked = crate::picker::animation(owner, word("live_wallpaper"));
+                norbanner_shell::log::line(&format!("live wallpaper: picker result={:?}", picked));
+                if let Some(path) = picked.filter(|p| crate::live_wallpaper::playable(p)) {
+                    norbanner_shell::log::line(&format!("live wallpaper: selected path={}", path));
+                    self.live_failed_path = None;
                     self.config.desktop.live_wallpaper.clone_from(&path);
                     self.save_config(|c| c.desktop.live_wallpaper = path);
                     self.sync_live(true);
