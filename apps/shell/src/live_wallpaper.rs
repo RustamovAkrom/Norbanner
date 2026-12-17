@@ -80,6 +80,7 @@ pub enum Live {
         frames: Option<Frames>,
         start: Instant,
         key: u64,
+        first_painted: Arc<AtomicBool>,
     },
     Video(Video),
 }
@@ -122,6 +123,7 @@ impl Live {
                 frames: None,
                 start: Instant::now(),
                 key,
+                first_painted: Arc::new(AtomicBool::new(false)),
             });
         }
         if VIDEO.contains(&ext.as_str()) {
@@ -204,6 +206,7 @@ impl Live {
                 frames: Some(frames),
                 start,
                 key,
+                first_painted,
                 ..
             } => {
                 let Some((n, image)) = frame_at(frames, now.saturating_duration_since(*start))
@@ -211,11 +214,17 @@ impl Live {
                     return;
                 };
                 p.image(key.wrapping_add(n as u64), image, rect, 0.0);
+                if !first_painted.swap(true, Ordering::Relaxed) {
+                    norbanner_shell::log::line(&format!("live wallpaper: first GIF frame painted (frame {} of {})", n + 1, frames.len()));
+                }
             }
             Self::Gif { .. } => {}
             Self::Video(video) => {
                 if let Some(bitmap) = &video.bitmap {
                     p.bitmap_cover(bitmap, rect);
+                    if !video.first_frame_logged.swap(true, Ordering::Relaxed) {
+                        norbanner_shell::log::line(&format!("live wallpaper: first video frame painted: {}", video.path.display()));
+                    }
                 }
             }
         }
@@ -595,9 +604,6 @@ impl Video {
                 match self.engine.TransferVideoFrame(texture, None, &target, None) {
                     Ok(()) => {
                         self.last = time;
-                        if self.bitmap.is_some() && !self.first_frame_logged.swap(true, Ordering::Relaxed) {
-                            norbanner_shell::log::line(&format!("live wallpaper: first video frame transferred: {}", self.path.display()));
-                        }
                     }
                     Err(error) => self.log_video_error("TransferVideoFrame", &error),
                 }
