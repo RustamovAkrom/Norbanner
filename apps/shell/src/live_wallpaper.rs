@@ -510,13 +510,26 @@ impl Video {
             return;
         }
         self.paused = paused;
+        norbanner_shell::log::line(&format!(
+            "live wallpaper: {} {}",
+            self.path.display(),
+            if paused { "paused (covered)" } else { "resumed" }
+        ));
         // SAFETY: Plain calls on our engine.
         unsafe {
-            let _ = if paused {
+            let result = if paused {
                 self.engine.Pause()
             } else {
                 self.engine.Play()
             };
+            if let Err(error) = result {
+                norbanner_shell::log::line(&format!(
+                    "live wallpaper: {} {} failed: {error} (HRESULT 0x{:08X})",
+                    self.path.display(),
+                    if paused { "Pause" } else { "Play" },
+                    error.code().0 as u32
+                ));
+            }
         }
     }
 
@@ -594,17 +607,19 @@ impl Video {
                 };
                 self.texture = Some((texture, w, h));
             }
-            if let Some((texture, w, h)) = &self.texture {
+            let target_texture = self
+                .texture
+                .as_ref()
+                .map(|(texture, width, height)| (texture.clone(), *width, *height));
+            if let Some((texture, width, height)) = target_texture {
                 let target = RECT {
                     left: 0,
                     top: 0,
-                    right: *w as i32,
-                    bottom: *h as i32,
+                    right: width as i32,
+                    bottom: height as i32,
                 };
-                match self.engine.TransferVideoFrame(texture, None, &target, None) {
-                    Ok(()) => {
-                        self.last = time;
-                    }
+                match self.engine.TransferVideoFrame(&texture, None, &target, None) {
+                    Ok(()) => self.last = time,
                     Err(error) => self.log_video_error("TransferVideoFrame", &error),
                 }
             }
