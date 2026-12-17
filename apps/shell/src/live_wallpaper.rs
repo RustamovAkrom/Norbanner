@@ -8,7 +8,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc, mpsc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -86,6 +89,7 @@ impl Live {
     pub fn open(path: &str, gpu: &Gpu) -> Option<Self> {
         let path = PathBuf::from(path);
         if !path.is_file() {
+            norbanner_shell::log::line(&format!("live wallpaper: file does not exist: {}", path.display()));
             return None;
         }
         let ext = path
@@ -95,13 +99,22 @@ impl Live {
         if ext == "gif" {
             let (tx, rx) = mpsc::channel();
             let file = path.clone();
-            let _ = thread::Builder::new()
+            if let Err(error) = thread::Builder::new()
                 .name("live-gif".into())
                 .spawn(move || {
                     // SAFETY: COM for this worker thread only.
                     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                    let _ = tx.send(gif_frames(&file).map(Arc::new));
-                });
+                    let decoded = gif_frames(&file).map(Arc::new);
+                    norbanner_shell::log::line(&format!(
+                        "live wallpaper: GIF decode {}: {} frame(s)",
+                        file.display(), decoded.as_ref().map_or(0, |frames| frames.len())
+                    ));
+                    let _ = tx.send(decoded);
+                })
+            {
+                norbanner_shell::log::line(&format!("live wallpaper: could not start GIF decoder: {error}"));
+                return None;
+            }
             let key = crate::state::image_key(&path.to_string_lossy()) ^ 0x6c69_7665;
             return Some(Self::Gif {
                 path,
@@ -393,12 +406,22 @@ fn gif_frames(path: &Path) -> Option<Vec<(IconImage, Duration)>> {
     }
 }
 
-/// Media engine events are not needed: frames are asked for each tick.
+/// Media Foundation invokes this callback from its own worker thread.
 #[implement(IMFMediaEngineNotify)]
 struct Quiet;
 
 impl IMFMediaEngineNotify_Impl for Quiet_Impl {
-    fn EventNotify(&self, _event: u32, _param1: usize, _param2: u32) -> windows::core::Result<()> {
+    fn EventNotify(&self, event: u32, param1: usize, param2: u32) -> windows::core::Result<()> {
+        // Media Foundation event IDs: ERROR=5, LOADEDMETADATA=10, PLAYING=13.
+        match event {
+            5 => norbanner_shell::log::line(&format!(
+                "live wallpaper: Media Foundation ERROR code={} HRESULT=0x{:08X}",
+                param1, param2
+            )),
+            10 => norbanner_shell::log::line("live wallpaper: video metadata loaded"),
+            13 => norbanner_shell::log::line("live wallpaper: video playing"),
+            _ => {}
+        }
         Ok(())
     }
 }
@@ -412,9 +435,22 @@ pub struct Video {
     bitmap: Option<ID2D1Bitmap1>,
     last: i64,
     paused: bool,
+    last_error_log: Instant,
+    first_frame_logged: Arc<AtomicBool>,
 }
 
 impl Video {
+    fn log_video_message(&mut self, message: &str) {
+        if self.last_error_log.elapsed() >= Duration::from_secs(5) {
+            self.last_error_log = Instant::now();
+            norbanner_shell::log::line(&format!("live wallpaper: {}: {}", self.path.display(), message));
+        }
+    }
+
+    fn log_video_error(&mut self, stage: &str, error: &windows::core::Error) {
+        self.log_video_message(&format!("{stage} failed: {error} (HRESULT 0x{:08X})", error.code().0 as u32));
+    }
+
     fn open(path: &Path, gpu: &Gpu) -> windows::core::Result<Self> {
         // SAFETY: Media Foundation set up on this (the UI, COM) thread; the
         // device manager and engine are kept in the returned value.
@@ -454,6 +490,8 @@ impl Video {
                 bitmap: None,
                 last: -1,
                 paused: false,
+                last_error_log: Instant::now() - Duration::from_secs(10),
+                first_frame_logged: Arc::new(AtomicBool::new(false)),
             })
         }
     }
@@ -480,20 +518,23 @@ impl Video {
         // SAFETY: The engine, device and textures are ours; the frame is
         // copied into a texture of exactly the video's size.
         unsafe {
-            let Ok(time) = self.engine.OnVideoStreamTick() else {
-                return;
+            let time = match self.engine.OnVideoStreamTick() {
+                Ok(time) => time,
+                Err(error) => {
+                    self.log_video_error("OnVideoStreamTick", &error);
+                    return;
+                }
             };
             if time == self.last && self.bitmap.is_some() {
                 return;
             }
             let (mut w, mut h) = (0, 0);
-            if self
-                .engine
-                .GetNativeVideoSize(Some(&mut w), Some(&mut h))
-                .is_err()
-                || w == 0
-                || h == 0
-            {
+            if let Err(error) = self.engine.GetNativeVideoSize(Some(&mut w), Some(&mut h)) {
+                self.log_video_error("GetNativeVideoSize", &error);
+                return;
+            }
+            if w == 0 || h == 0 {
+                self.log_video_message("GetNativeVideoSize returned 0x0");
                 return;
             }
             if self
@@ -519,16 +560,14 @@ impl Video {
                     MiscFlags: 0,
                 };
                 let mut texture = None;
-                if gpu
-                    .d3d
-                    .CreateTexture2D(&desc, None, Some(&mut texture))
-                    .is_err()
-                {
+                if let Err(error) = gpu.d3d.CreateTexture2D(&desc, None, Some(&mut texture)) {
+                    self.log_video_error("CreateTexture2D", &error);
                     return;
                 }
                 let Some(texture) = texture else { return };
-                let Ok(surface) = texture.cast::<IDXGISurface>() else {
-                    return;
+                let surface = match texture.cast::<IDXGISurface>() {
+                    Ok(surface) => surface,
+                    Err(error) => { self.log_video_error("Texture IDXGISurface cast", &error); return; }
                 };
                 let props = D2D1_BITMAP_PROPERTIES1 {
                     pixelFormat: D2D1_PIXEL_FORMAT {
@@ -540,10 +579,10 @@ impl Video {
                     bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
                     colorContext: std::mem::ManuallyDrop::new(None),
                 };
-                self.bitmap = gpu
-                    .dc
-                    .CreateBitmapFromDxgiSurface(&surface, Some(&props))
-                    .ok();
+                self.bitmap = match gpu.dc.CreateBitmapFromDxgiSurface(&surface, Some(&props)) {
+                    Ok(bitmap) => Some(bitmap),
+                    Err(error) => { self.log_video_error("CreateBitmapFromDxgiSurface", &error); None }
+                };
                 self.texture = Some((texture, w, h));
             }
             if let Some((texture, w, h)) = &self.texture {
@@ -553,12 +592,14 @@ impl Video {
                     right: *w as i32,
                     bottom: *h as i32,
                 };
-                if self
-                    .engine
-                    .TransferVideoFrame(texture, None, &target, None)
-                    .is_ok()
-                {
-                    self.last = time;
+                match self.engine.TransferVideoFrame(texture, None, &target, None) {
+                    Ok(()) => {
+                        self.last = time;
+                        if self.bitmap.is_some() && !self.first_frame_logged.swap(true, Ordering::Relaxed) {
+                            norbanner_shell::log::line(&format!("live wallpaper: first video frame transferred: {}", self.path.display()));
+                        }
+                    }
+                    Err(error) => self.log_video_error("TransferVideoFrame", &error),
                 }
             }
         }
