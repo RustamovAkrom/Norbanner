@@ -1881,7 +1881,10 @@ impl App {
                 let owner = windows::Win32::Foundation::HWND(self.desks[i].id() as *mut _);
                 let picked = crate::picker::animation(owner, word("live_wallpaper"));
                 norbanner_shell::log::line(&format!("live wallpaper: picker result={:?}", picked));
-                if let Some(path) = picked.filter(|p| crate::live_wallpaper::playable(p)) {
+                if let Some(path) = picked {
+                    if !crate::live_wallpaper::playable(&path) {
+                        norbanner_shell::log::line(&format!("live wallpaper: unsupported file extension: {}", path));
+                    } else {
                     norbanner_shell::log::line(&format!("live wallpaper: selected path={}", path));
                     self.live_failed_path = None;
                     self.config.desktop.live_wallpaper.clone_from(&path);
@@ -1891,6 +1894,7 @@ impl App {
                         norbanner_shell::log::line(
                             "live wallpaper: saved; it plays once Wallpaper Engine closes",
                         );
+                    }
                     }
                 }
             }
