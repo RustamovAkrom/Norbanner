@@ -1145,6 +1145,8 @@ pub struct App {
     /// Whether liquid glass was on when the colours were last worked out.
     liquid: bool,
     live_checked: Option<Instant>,
+    /// Last path that failed to open; retained to avoid retrying every tick.
+    live_failed_path: Option<std::path::PathBuf>,
     /// When the music last redrew the frame and the bar.
     music_tick: Instant,
 }
@@ -1314,6 +1316,7 @@ impl App {
             live_blocked: false,
             liquid: false,
             live_checked: None,
+            live_failed_path: None,
             music_tick: Instant::now(),
             config_stamp: std::fs::metadata(&config_path)
                 .and_then(|m| m.modified())
