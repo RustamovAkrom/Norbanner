@@ -182,7 +182,27 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
     }
 
     let groups = group_by_app(&state.items);
-    let mut y = body.y - state.scroll;
+    let content_height = groups.iter().fold(0.0_f32, |height, group| {
+        let group_height = 28.0;
+        let cards_height = group.items.iter().fold(0.0_f32, |cards, item| {
+            let expanded = state.expanded.contains(&item.id);
+            let card_height = if item.body.is_empty() {
+                48.0
+            } else if expanded {
+                104.0
+            } else {
+                68.0
+            };
+            cards + card_height + t.spacing.small
+        });
+        height + group_height + cards_height + t.spacing.small
+    });
+    let max_scroll = (content_height - body.h).max(0.0);
+    let scroll = state.scroll.clamp(0.0, max_scroll);
+    // The wheel target covers the entire viewport, including gaps between
+    // notification cards. Click targets remain higher priority.
+    ui.scroll(body, Action::NotificationsScroll(0));
+    let mut y = body.y - scroll;
 
     for group in groups {
         let group_h = 24.0;
