@@ -78,7 +78,7 @@ pub fn group_by_app(items: &[NotificationItem]) -> Vec<NotificationGroup> {
 
     let mut groups: Vec<NotificationGroup> = map.into_values().collect();
     for group in &mut groups {
-        group.items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        group.items.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
     }
     groups.sort_by(|a, b| {
         let ta = a.items.first().map(|i| i.timestamp).unwrap_or(0);
@@ -88,18 +88,20 @@ pub fn group_by_app(items: &[NotificationItem]) -> Vec<NotificationGroup> {
     groups
 }
 
+type OnChangeCallback = Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
+
 /// Service managing `UserNotificationListener` and its event subscription.
 pub struct NotificationService {
     listener: Option<UserNotificationListener>,
     access: NotificationAccess,
     token: Option<i64>,
-    on_change: Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>>,
+    on_change: OnChangeCallback,
 }
 
 impl NotificationService {
     /// Create a new `NotificationService` and attempt to connect to `UserNotificationListener`.
     pub fn new() -> Self {
-        let on_change: Arc<Mutex<Option<Box<dyn Fn() + Send + Sync>>>> = Arc::new(Mutex::new(None));
+        let on_change: OnChangeCallback = Arc::new(Mutex::new(None));
         match UserNotificationListener::Current() {
             Ok(listener) => {
                 let access = Self::request_access_sync(&listener);
@@ -210,7 +212,7 @@ impl NotificationService {
                 items.push(item);
             }
         }
-        items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        items.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
         items
     }
 

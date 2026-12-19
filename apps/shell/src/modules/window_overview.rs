@@ -1,42 +1,41 @@
 //! Window Overview / Exposé: displays all visible application windows in a
-//! responsive grid with thumbnails, search filtering, and keyboard/mouse
-//! activation.
+//! responsive grid with thumbnails and click-to-focus activation.
 
 use norbanner_core::geom::Rect;
 
 use crate::{
     actions::Action,
     icons,
-    render::paint::TextStyle,
-    state::image_key,
+    render::paint::{Align, TextStyle},
     ui::{Ctx, Ui},
 };
 
-pub fn size(ui: &Ctx) -> (f32, f32) {
-    let w = (ui.screen.width * 0.78).clamp(520.0, 1120.0);
-    let h = (ui.screen.height * 0.72).clamp(380.0, 760.0);
-    (w, h)
+pub fn size(_ui: &Ctx) -> (f32, f32) {
+    (760.0, 480.0)
 }
 
 pub fn draw(ui: &mut Ui, panel: Rect, query: &str) {
-    let t = ui.t;
-    let c = t.colors;
+    let t = *ui.t;
+    let pal = *ui.pal;
     let pad = t.padding.large;
 
     // Header
     let header = Rect::new(panel.x + pad, panel.y + pad, panel.w - pad * 2.0, 34.0);
-    ui.text(
+    ui.p.text(
         "Window Overview",
         header,
-        TextStyle {
-            size: t.font.size.large,
-            weight: 600,
-            color: c.on_surface,
-            ..Default::default()
-        },
+        TextStyle::new(t.font.large).weight(600.0),
+        pal.on_surface,
     );
     let close_rect = Rect::new(header.right() - 28.0, header.y + 3.0, 28.0, 28.0);
-    ui.icon(icons::CLOSE, close_rect, 18.0, c.on_surface_variant);
+    ui.p.icon(
+        icons::CLOSE,
+        close_rect.x + 14.0,
+        close_rect.y + 14.0,
+        18.0,
+        1.0,
+        pal.on_surface_variant,
+    );
     ui.click(close_rect, Action::ToggleWindowOverview);
 
     // Collect visible windows from current desktop_apps
@@ -49,12 +48,9 @@ pub fn draw(ui: &mut Ui, panel: Rect, query: &str) {
         .min(ui.state.desktop_apps.len().saturating_sub(1));
     if let Some(apps) = ui.state.desktop_apps.get(desk_idx) {
         for app in apps {
-            for win in &app.windows {
-                if q.is_empty()
-                    || win.title.to_lowercase().contains(&q)
-                    || app.name.to_lowercase().contains(&q)
-                {
-                    windows.push((app, win));
+            for &hwnd in &app.windows {
+                if q.is_empty() || app.app_id.to_lowercase().contains(&q) {
+                    windows.push((app, hwnd));
                 }
             }
         }
@@ -71,15 +67,14 @@ pub fn draw(ui: &mut Ui, panel: Rect, query: &str) {
     }
 
     if windows.is_empty() {
-        ui.text(
+        ui.p.text(
             "No open windows",
             body,
             TextStyle {
-                size: t.font.size.normal,
-                color: c.on_surface_variant,
-                align: crate::render::paint::Align::Center,
-                ..Default::default()
+                align: Align::Center,
+                ..TextStyle::new(t.font.normal)
             },
+            pal.on_surface_variant,
         );
         return;
     }
@@ -95,8 +90,7 @@ pub fn draw(ui: &mut Ui, panel: Rect, query: &str) {
     let card_w = ((body.w - gap * (cols as f32 - 1.0)) / cols as f32).max(140.0);
     let card_h = (card_w * 0.62).clamp(110.0, 210.0);
 
-    ui.push_clip(body);
-    for (idx, (app, win)) in windows.into_iter().enumerate() {
+    for (idx, (app, hwnd)) in windows.into_iter().enumerate() {
         let col = idx % cols;
         let row = idx / cols;
         let x = body.x + col as f32 * (card_w + gap);
@@ -106,47 +100,25 @@ pub fn draw(ui: &mut Ui, panel: Rect, query: &str) {
         }
         let card = Rect::new(x, y, card_w, card_h);
         let bg = if ui.hovered(card) {
-            c.surface_container_highest
+            pal.surface_container_highest
         } else {
-            c.surface_container_high
+            pal.surface_container_high
         };
-        ui.rect(card, bg, t.rounding.normal);
+        ui.p.rect(card, t.rounding.medium, bg);
 
-        // Thumbnail preview if available
         let thumb_rect = Rect::new(card.x + 8.0, card.y + 8.0, card.w - 16.0, card.h - 42.0);
-        if let Some((key, img)) = ui.state.previews.get(&win.hwnd) {
-            ui.image(*key, img.clone(), thumb_rect, t.rounding.small);
+        if let Some((key, img)) = ui.state.previews.get(&hwnd) {
+            ui.p.image(*key, img, thumb_rect, t.rounding.small);
         } else {
-            ui.rect(thumb_rect, c.surface_container, t.rounding.small);
-            if let Some(icon) = &app.icon {
-                let sz = 32.0;
-                let ir = Rect::new(
-                    thumb_rect.x + (thumb_rect.w - sz) * 0.5,
-                    thumb_rect.y + (thumb_rect.h - sz) * 0.5,
-                    sz,
-                    sz,
-                );
-                ui.image(image_key(&app.app_id), icon.clone(), ir, 6.0);
-            }
+            ui.p.rect(thumb_rect, t.rounding.small, pal.surface_container);
         }
 
-        let title = if win.title.is_empty() {
-            app.name.as_str()
-        } else {
-            win.title.as_str()
-        };
-        ui.text(
-            title,
+        ui.p.text(
+            &app.app_id,
             Rect::new(card.x + 10.0, card.bottom() - 28.0, card.w - 20.0, 20.0),
-            TextStyle {
-                size: t.font.size.small,
-                weight: 500,
-                color: c.on_surface,
-                ellipsis: true,
-                ..Default::default()
-            },
+            TextStyle::new(t.font.small).weight(500.0),
+            pal.on_surface,
         );
-        ui.click(card, Action::FocusWindow(win.hwnd));
+        ui.click(card, Action::FocusWindow(hwnd));
     }
-    ui.pop_clip();
 }

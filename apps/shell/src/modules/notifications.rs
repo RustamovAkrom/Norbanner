@@ -8,7 +8,7 @@ use norbanner_shell::notifications::{NotificationAccess, group_by_app};
 use crate::{
     actions::Action,
     icons,
-    render::paint::TextStyle,
+    render::paint::{Align, TextStyle},
     ui::{Ctx, Ui},
 };
 
@@ -18,13 +18,13 @@ const MAX_HEIGHT: f32 = 540.0;
 pub fn size(ui: &Ctx) -> (f32, f32) {
     let scale = (ui.t.bar_inner / 44.0).clamp(0.85, 1.35);
     let w = WIDTH * scale;
-    let h = MAX_HEIGHT.min(ui.screen.height * 0.78);
+    let h = MAX_HEIGHT;
     (w, h)
 }
 
 pub fn draw(ui: &mut Ui, panel: Rect) {
-    let t = ui.t;
-    let c = t.colors;
+    let t = *ui.t;
+    let pal = *ui.pal;
     let pad = t.padding.large;
     let state = &ui.state.notifications;
 
@@ -32,13 +32,8 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
     let header_h = 36.0;
     let header = Rect::new(panel.x + pad, panel.y + pad, panel.w - pad * 2.0, header_h);
 
-    let title_style = TextStyle {
-        size: t.font.size.large,
-        weight: 600,
-        color: c.on_surface,
-        ..Default::default()
-    };
-    ui.text("Notifications", header, title_style);
+    let title_style = TextStyle::new(t.font.large).weight(600.0);
+    ui.p.text("Notifications", header, title_style, pal.on_surface);
 
     // DND toggle button
     let btn_sz = 30.0;
@@ -50,25 +45,27 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
         btn_sz,
     );
     let dnd_bg = if state.dnd {
-        c.primary_container
+        pal.primary_container
     } else if ui.hovered(dnd_rect) {
-        c.surface_container_highest
+        pal.surface_container_highest
     } else {
-        c.surface_container_high
+        pal.surface_container_high
     };
-    ui.rect(dnd_rect, dnd_bg, btn_sz * 0.5);
-    ui.icon(
+    ui.p.rect(dnd_rect, btn_sz * 0.5, dnd_bg);
+    ui.p.icon(
         if state.dnd {
             icons::NOTIFICATIONS_OFF
         } else {
             icons::NOTIFICATIONS
         },
-        dnd_rect,
+        dnd_rect.x + dnd_rect.w * 0.5,
+        dnd_rect.y + dnd_rect.h * 0.5,
         18.0,
+        1.0,
         if state.dnd {
-            c.on_primary_container
+            pal.on_primary_container
         } else {
-            c.on_surface_variant
+            pal.on_surface_variant
         },
     );
     ui.click(dnd_rect, Action::ToggleDnd);
@@ -81,21 +78,19 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
             btn_sz,
         );
         let clear_bg = if ui.hovered(clear_rect) {
-            c.surface_container_highest
+            pal.surface_container_highest
         } else {
-            c.surface_container_high
+            pal.surface_container_high
         };
-        ui.rect(clear_rect, clear_bg, btn_sz * 0.5);
-        ui.text(
+        ui.p.rect(clear_rect, btn_sz * 0.5, clear_bg);
+        ui.p.text(
             "Clear all",
             clear_rect,
             TextStyle {
-                size: t.font.size.small,
-                weight: 500,
-                color: c.primary,
-                align: crate::render::paint::Align::Center,
-                ..Default::default()
+                align: Align::Center,
+                ..TextStyle::new(t.font.small).weight(500.0)
             },
+            pal.primary,
         );
         ui.click(clear_rect, Action::ClearNotifications);
     }
@@ -109,7 +104,6 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
     if body.h <= 0.0 {
         return;
     }
-    ui.wheel(panel, Action::NotificationsScroll);
 
     // Access / Empty states
     if let Some(access) = &state.access
@@ -124,33 +118,27 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
             NotificationAccess::Allowed => "",
         };
         let card = Rect::new(body.x, body.y, body.w, 88.0);
-        ui.rect(card, c.surface_container_high, t.rounding.normal);
-        ui.text(
+        ui.p.rect(card, t.rounding.medium, pal.surface_container_high);
+        ui.p.text(
             msg,
             Rect::new(card.x + 14.0, card.y + 12.0, card.w - 28.0, 44.0),
-            TextStyle {
-                size: t.font.size.small,
-                color: c.on_surface_variant,
-                wrap: true,
-                ..Default::default()
-            },
+            TextStyle::new(t.font.small).wrap(),
+            pal.on_surface_variant,
         );
         if matches!(
             access,
             NotificationAccess::Denied | NotificationAccess::Unspecified
         ) {
             let retry = Rect::new(card.x + 14.0, card.bottom() - 32.0, 90.0, 24.0);
-            ui.rect(retry, c.primary_container, 12.0);
-            ui.text(
+            ui.p.rect(retry, 12.0, pal.primary_container);
+            ui.p.text(
                 "Request",
                 retry,
                 TextStyle {
-                    size: t.font.size.small,
-                    weight: 500,
-                    color: c.on_primary_container,
-                    align: crate::render::paint::Align::Center,
-                    ..Default::default()
+                    align: Align::Center,
+                    ..TextStyle::new(t.font.small).weight(500.0)
                 },
+                pal.on_primary_container,
             );
             ui.click(retry, Action::RequestNotificationAccess);
         }
@@ -163,35 +151,29 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
         } else {
             "No notifications"
         };
-        ui.text(
+        ui.p.text(
             label,
             body,
             TextStyle {
-                size: t.font.size.normal,
-                color: c.on_surface_variant,
-                align: crate::render::paint::Align::Center,
-                ..Default::default()
+                align: Align::Center,
+                ..TextStyle::new(t.font.normal)
             },
+            pal.on_surface_variant,
         );
         return;
     }
 
     let groups = group_by_app(&state.items);
     let mut y = body.y - state.scroll;
-    ui.push_clip(body);
 
     for group in groups {
         let group_h = 24.0;
         if y + group_h >= body.y && y <= body.bottom() {
-            ui.text(
+            ui.p.text(
                 &format!("{} ({})", group.app_name, group.items.len()),
                 Rect::new(body.x + 4.0, y, body.w - 8.0, group_h),
-                TextStyle {
-                    size: t.font.size.small,
-                    weight: 600,
-                    color: c.primary,
-                    ..Default::default()
-                },
+                TextStyle::new(t.font.small).weight(600.0),
+                pal.primary,
             );
         }
         y += group_h + 4.0;
@@ -208,11 +190,11 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
             let card = Rect::new(body.x, y, body.w, card_h);
             if card.bottom() >= body.y && card.y <= body.bottom() {
                 let bg = if ui.hovered(card) {
-                    c.surface_container_highest
+                    pal.surface_container_highest
                 } else {
-                    c.surface_container_high
+                    pal.surface_container_high
                 };
-                ui.rect(card, bg, t.rounding.normal);
+                ui.p.rect(card, t.rounding.medium, bg);
 
                 let dismiss_sz = 22.0;
                 let dismiss_rect = Rect::new(
@@ -221,32 +203,29 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
                     dismiss_sz,
                     dismiss_sz,
                 );
-                ui.icon(icons::CLOSE, dismiss_rect, 14.0, c.on_surface_variant);
+                ui.p.icon(
+                    icons::CLOSE,
+                    dismiss_rect.x + dismiss_rect.w * 0.5,
+                    dismiss_rect.y + dismiss_rect.h * 0.5,
+                    14.0,
+                    1.0,
+                    pal.on_surface_variant,
+                );
                 ui.click(dismiss_rect, Action::DismissNotification(item.id));
 
                 let text_w = card.w - 42.0;
-                ui.text(
+                ui.p.text(
                     &item.title,
                     Rect::new(card.x + 12.0, card.y + 8.0, text_w, 20.0),
-                    TextStyle {
-                        size: t.font.size.normal,
-                        weight: 600,
-                        color: c.on_surface,
-                        ellipsis: true,
-                        ..Default::default()
-                    },
+                    TextStyle::new(t.font.normal).weight(600.0),
+                    pal.on_surface,
                 );
                 if !item.body.is_empty() {
-                    ui.text(
+                    ui.p.text(
                         &item.body,
                         Rect::new(card.x + 12.0, card.y + 30.0, text_w, card_h - 38.0),
-                        TextStyle {
-                            size: t.font.size.small,
-                            color: c.on_surface_variant,
-                            wrap: true,
-                            ellipsis: !expanded,
-                            ..Default::default()
-                        },
+                        TextStyle::new(t.font.small).wrap(),
+                        pal.on_surface_variant,
                     );
                 }
                 ui.click(card, Action::ToggleNotificationExpand(item.id));
@@ -255,6 +234,4 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
         }
         y += t.spacing.small;
     }
-
-    ui.pop_clip();
 }

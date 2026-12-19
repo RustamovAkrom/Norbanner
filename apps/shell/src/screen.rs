@@ -880,6 +880,45 @@ impl Screen {
             k,
         );
         self.placements = Placements {
+            notifications: {
+                let (nw, nh) = crate::modules::notifications::size(&ctx);
+                place(
+                    inner,
+                    Edge::Right,
+                    center_y,
+                    nw,
+                    nh,
+                    self.notifications.progress(now),
+                    radius,
+                    k,
+                )
+            },
+            sidebar: {
+                let (sw, sh) = crate::modules::sidebar::size(&ctx);
+                place(
+                    inner,
+                    Edge::Right,
+                    center_y,
+                    sw,
+                    sh,
+                    self.sidebar.progress(now),
+                    radius,
+                    k,
+                )
+            },
+            window_overview: {
+                let (ww, wh) = crate::modules::window_overview::size(&ctx);
+                place(
+                    inner,
+                    Edge::Top,
+                    center_x,
+                    ww,
+                    wh,
+                    self.window_overview.progress(now),
+                    radius,
+                    k,
+                )
+            },
             dashboard: {
                 let edge = Edge::from(config.dashboard.side);
                 let along = match edge {

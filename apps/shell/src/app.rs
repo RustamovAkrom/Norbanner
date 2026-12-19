@@ -4217,6 +4217,7 @@ impl App {
             return;
         };
         let now = Instant::now();
+        let anim_scale = 1.0;
         let open = !self.screens[i].sidebar.wanted;
         if open {
             self.state.usage = self.sampler.sample();
@@ -4224,7 +4225,7 @@ impl App {
                 self.state.notifications.items = self.notifications_svc.fetch_all();
             }
         }
-        self.screens[i].sidebar.set(open, now);
+        self.screens[i].sidebar.set(open, anim_scale, now);
         self.screens[i].dirty = true;
     }
 
@@ -4233,8 +4234,9 @@ impl App {
             return;
         };
         let now = Instant::now();
+        let anim_scale = 1.0;
         let open = !self.screens[i].window_overview.wanted;
-        self.screens[i].window_overview.set(open, now);
+        self.screens[i].window_overview.set(open, anim_scale, now);
         self.screens[i].dirty = true;
     }
 
@@ -4243,6 +4245,7 @@ impl App {
             return;
         };
         let now = Instant::now();
+        let anim_scale = 1.0;
         let open = !self.screens[i].notifications.wanted;
         if open {
             self.state.notifications.access = Some(self.notifications_svc.access().clone());
@@ -4250,7 +4253,7 @@ impl App {
                 self.state.notifications.items = self.notifications_svc.fetch_all();
             }
         }
-        self.screens[i].notifications.set(open, now);
+        self.screens[i].notifications.set(open, anim_scale, now);
         self.screens[i].dirty = true;
     }
 
@@ -4494,13 +4497,6 @@ impl App {
             Action::ToggleDashboard => self.toggle_dashboard(),
             Action::ToggleSidebar => self.toggle_sidebar(),
             Action::ToggleWindowOverview => self.toggle_window_overview(),
-            Action::FocusWindow(hwnd) => {
-                for s in &mut self.screens {
-                    s.window_overview.set(false, now);
-                    s.dirty = true;
-                }
-                tracker::focus_window(hwnd);
-            }
             Action::ToggleNotifications => self.toggle_notifications(),
             Action::DismissNotification(id) => {
                 if self.notifications_svc.dismiss(id) {

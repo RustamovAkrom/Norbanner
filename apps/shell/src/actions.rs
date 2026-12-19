@@ -12,7 +12,6 @@ pub enum Action {
     ToggleDashboard,
     ToggleSidebar,
     ToggleWindowOverview,
-    FocusWindow(isize),
     ToggleNotifications,
     DismissNotification(u32),
     ClearNotifications,
