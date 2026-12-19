@@ -7233,10 +7233,10 @@ impl App {
                     .placements
                     .sidebar_open
                     .inset(-RIGHT_PANEL_HIT_SLOP);
-                let over_notifications =
-                    pointer.is_some_and(|(x, y)| notifications_rect.contains(x, y));
-                let over_sidebar =
-                    pointer.is_some_and(|(x, y)| sidebar_rect.contains(x, y));
+                let over_notifications = screen.notifications.wanted
+                    && pointer.is_some_and(|(x, y)| notifications_rect.contains(x, y));
+                let over_sidebar = screen.sidebar.wanted
+                    && pointer.is_some_and(|(x, y)| sidebar_rect.contains(x, y));
                 let at_right_edge =
                     pointer.is_some_and(|(x, _)| x >= sw - RIGHT_PANEL_EDGE);
                 let at_top_trigger = pointer.is_some_and(|(x, y)| {
