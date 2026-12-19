@@ -881,11 +881,12 @@ impl Screen {
         );
         self.placements = Placements {
             notifications: {
-                let (nw, nh) = crate::modules::notifications::size(ctx);
+                let (nw, requested_h) = crate::modules::notifications::size(ctx);
+                let nh = requested_h.min((inner.h - 20.0).max(180.0) * 0.64);
                 place(
                     inner,
                     Edge::Right,
-                    center_y,
+                    inner.y + nh * 0.5,
                     nw,
                     nh,
                     self.notifications.progress(now),
@@ -894,11 +895,12 @@ impl Screen {
                 )
             },
             sidebar: {
-                let (sw, sh) = crate::modules::sidebar::size(ctx);
+                let (sw, requested_h) = crate::modules::sidebar::size(ctx);
+                let sh = requested_h.min((inner.h - 20.0).max(180.0) * 0.34);
                 place(
                     inner,
                     Edge::Right,
-                    center_y,
+                    inner.bottom() - sh * 0.5,
                     sw,
                     sh,
                     self.sidebar.progress(now),
@@ -1657,6 +1659,8 @@ impl Screen {
             &p.dashboard,
             &p.launcher,
             &p.session,
+            &p.notifications,
+            &p.sidebar,
             &p.osd,
             &p.mixer,
             &p.tray,
