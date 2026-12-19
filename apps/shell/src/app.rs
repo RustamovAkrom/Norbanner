@@ -3582,6 +3582,7 @@ impl App {
             if i != index {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
+                screen.sidebar.set(false, scale, now);
                 screen.battery.set(false, scale, now);
                 screen
                     .dash_state
@@ -3592,6 +3593,7 @@ impl App {
         let screen = &mut self.screens[index];
         if launcher {
             screen.session.set(false, scale, now);
+            screen.sidebar.set(false, scale, now);
             screen.battery.set(false, scale, now);
             screen
                 .dash_state
@@ -3648,6 +3650,7 @@ impl App {
         for screen in &mut self.screens {
             screen.launcher.set(false, scale, now);
             screen.session.set(false, scale, now);
+            screen.sidebar.set(false, scale, now);
             screen.session_pinned = false;
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
@@ -4529,11 +4532,6 @@ impl App {
                     self.state.notifications.items = self.notifications_svc.fetch_all();
                 }
                 self.state.notifications.access = Some(access);
-                self.mark_all_dirty();
-            }
-            Action::NotificationsScroll(delta) => {
-                let step = (delta as f32 / 120.0) * -36.0;
-                self.state.notifications.scroll = (self.state.notifications.scroll + step).max(0.0);
                 self.mark_all_dirty();
             }
             Action::DashboardPage(page) => {
@@ -7230,6 +7228,18 @@ impl App {
                 if want != screen.session.wanted {
                     wanted_session |= want;
                     screen.session.set(want, scale, now);
+                    screen.dirty = true;
+                }
+                let (sw, sh) = screen.logical_size();
+                let at_right_corner =
+                    pointer.is_some_and(|(px, py)| px >= sw - 14.0 && py >= sh * 0.55);
+                let over_sidebar = screen.sidebar.wanted
+                    && pointer
+                        .is_some_and(|(px, py)| screen.placements.sidebar.content.contains(px, py));
+                let want_sidebar =
+                    !busy && !screen.osd.wanted && (at_right_corner || over_sidebar || want);
+                if want_sidebar != screen.sidebar.wanted {
+                    screen.sidebar.set(want_sidebar, scale, now);
                     screen.dirty = true;
                 }
             }

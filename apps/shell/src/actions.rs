@@ -18,7 +18,6 @@ pub enum Action {
     ToggleDnd,
     ToggleNotificationExpand(u32),
     RequestNotificationAccess,
-    NotificationsScroll(i32),
     /// Switches the dashboard category.
     DashboardPage(crate::modules::dashboard::Page),
     /// Opens the dashboard on its weather page (the bar's weather item).

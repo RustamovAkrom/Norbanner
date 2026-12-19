@@ -881,7 +881,7 @@ impl Screen {
         );
         self.placements = Placements {
             notifications: {
-                let (nw, nh) = crate::modules::notifications::size(&ctx);
+                let (nw, nh) = crate::modules::notifications::size(ctx);
                 place(
                     inner,
                     Edge::Right,
@@ -894,7 +894,7 @@ impl Screen {
                 )
             },
             sidebar: {
-                let (sw, sh) = crate::modules::sidebar::size(&ctx);
+                let (sw, sh) = crate::modules::sidebar::size(ctx);
                 place(
                     inner,
                     Edge::Right,
@@ -907,7 +907,7 @@ impl Screen {
                 )
             },
             window_overview: {
-                let (ww, wh) = crate::modules::window_overview::size(&ctx);
+                let (ww, wh) = crate::modules::window_overview::size(ctx);
                 place(
                     inner,
                     Edge::Top,

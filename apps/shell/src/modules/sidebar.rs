@@ -1,8 +1,9 @@
-//! Unified Sidebar drawer: quick system actions, system information summary,
-//! and notification center integration, reusing existing shell state and
+//! Unified Caelestia-style Sidebar drawer: Notifications list, Keep Awake,
+//! Screen Capture, and Quick Toggles, reusing existing shell state and
 //! actions.
 
 use norbanner_core::geom::Rect;
+use norbanner_shell::notifications::group_by_app;
 
 use crate::{
     actions::Action,
@@ -11,12 +12,12 @@ use crate::{
     ui::{Ctx, Ui},
 };
 
-const WIDTH: f32 = 340.0;
+const WIDTH: f32 = 380.0;
 
 pub fn size(ui: &Ctx) -> (f32, f32) {
     let scale = (ui.t.bar_inner / 44.0).clamp(0.85, 1.35);
     let w = WIDTH * scale;
-    let h = 420.0;
+    let h = 680.0;
     (w, h)
 }
 
@@ -27,115 +28,235 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
     let mut y = panel.y + pad;
     let w = panel.w - pad * 2.0;
 
-    // Header
-    let header = Rect::new(panel.x + pad, y, w, 32.0);
-    ui.p.text(
-        "Sidebar",
-        header,
-        TextStyle::new(t.font.large).weight(600.0),
-        pal.on_surface,
-    );
-    let close_rect = Rect::new(header.right() - 28.0, header.y + 2.0, 28.0, 28.0);
-    ui.p.icon(
-        icons::CLOSE,
-        close_rect.x + 14.0,
-        close_rect.y + 14.0,
-        18.0,
-        1.0,
-        pal.on_surface_variant,
-    );
-    ui.click(close_rect, Action::ToggleSidebar);
-    y += 40.0;
-
-    // Quick Actions section
-    let qa_card = Rect::new(panel.x + pad, y, w, 72.0);
-    ui.p.rect(qa_card, t.rounding.medium, pal.surface_container_high);
-    let btn_w = (w - 32.0) / 4.0;
-    let actions = [
-        (icons::NOTIFICATIONS, "Notif", Action::ToggleNotifications),
-        (icons::NOTIFICATIONS_OFF, "DND", Action::ToggleDnd),
-        (icons::SCREENSHOT_REGION, "Snip", Action::Screenshot),
-        (icons::SETTINGS, "Control", Action::ToggleSession),
-    ];
-    for (idx, (icon, label, act)) in actions.into_iter().enumerate() {
-        let bx = qa_card.x + 8.0 + idx as f32 * (btn_w + 5.0);
-        let br = Rect::new(bx, qa_card.y + 8.0, btn_w, 56.0);
-        let bg = if ui.hovered(br) {
-            pal.surface_container_highest
-        } else {
-            pal.surface_container
-        };
-        ui.p.rect(br, t.rounding.small, bg);
-        ui.p.icon(icon, br.x + br.w * 0.5, br.y + 18.0, 20.0, 1.0, pal.primary);
-        ui.p.text(
-            label,
-            Rect::new(br.x, br.y + 32.0, br.w, 18.0),
-            TextStyle {
-                align: Align::Center,
-                ..TextStyle::new(t.font.small)
-            },
-            pal.on_surface,
-        );
-        ui.click(br, act);
-    }
-    y += qa_card.h + t.spacing.medium;
-
-    // System Information section
-    let sys_card = Rect::new(panel.x + pad, y, w, 84.0);
-    ui.p.rect(sys_card, t.rounding.medium, pal.surface_container_high);
-    ui.p.text(
-        "System",
-        Rect::new(sys_card.x + 12.0, sys_card.y + 8.0, w - 24.0, 20.0),
-        TextStyle::new(t.font.small).weight(600.0),
-        pal.primary,
-    );
-    let cpu = (ui.state.usage.cpu * 100.0).round() as u32;
-    let mem = (ui.state.usage.memory() * 100.0).round() as u32;
-    let bat_text = match &ui.state.battery {
-        Some(b) => format!(" · Bat {}%", b.percent),
-        None => String::new(),
-    };
-    ui.p.text(
-        &format!("CPU {cpu}% · Memory {mem}%{bat_text}"),
-        Rect::new(sys_card.x + 12.0, sys_card.y + 34.0, w - 24.0, 24.0),
-        TextStyle::new(t.font.normal),
-        pal.on_surface,
-    );
-    ui.click(sys_card, Action::ToggleDashboard);
-    y += sys_card.h + t.spacing.medium;
-
-    // Notifications summary section
-    let notif_h = (panel.bottom() - pad - y).max(80.0);
+    // 1. Notifications section (top, Caelestia-style)
+    let notif_h = (panel.h - pad * 2.0 - 270.0).max(200.0);
     let notif_card = Rect::new(panel.x + pad, y, w, notif_h);
-    ui.p.rect(notif_card, t.rounding.medium, pal.surface_container_high);
+    ui.p.rect(notif_card, t.rounding.large, pal.surface_container_high);
+
     let count = ui.state.notifications.items.len();
     ui.p.text(
-        &format!("Notifications ({count})"),
-        Rect::new(notif_card.x + 12.0, notif_card.y + 10.0, w - 24.0, 22.0),
-        TextStyle::new(t.font.small).weight(600.0),
-        pal.primary,
+        &format!("{count} notifications"),
+        Rect::new(notif_card.x + 14.0, notif_card.y + 10.0, w - 28.0, 22.0),
+        TextStyle::new(t.font.small).weight(500.0),
+        pal.on_surface_variant,
     );
+
     if count == 0 {
         ui.p.text(
-            "No new notifications",
-            Rect::new(notif_card.x + 12.0, notif_card.y + 38.0, w - 24.0, 24.0),
+            if ui.state.notifications.dnd {
+                "Do Not Disturb is on"
+            } else {
+                "No notifications"
+            },
+            Rect::new(notif_card.x + 14.0, notif_card.y + 42.0, w - 28.0, 24.0),
             TextStyle::new(t.font.small),
             pal.on_surface_variant,
         );
     } else {
         let mut ny = notif_card.y + 38.0;
-        for item in ui.state.notifications.items.iter().take(4) {
-            if ny + 36.0 > notif_card.bottom() - 8.0 {
+        for group in group_by_app(&ui.state.notifications.items)
+            .into_iter()
+            .take(4)
+        {
+            if ny + 52.0 > notif_card.bottom() - 10.0 {
                 break;
             }
+            let item_card = Rect::new(notif_card.x + 10.0, ny, w - 20.0, 48.0);
+            ui.p.rect(item_card, t.rounding.medium, pal.surface_container);
             ui.p.text(
-                &item.title,
-                Rect::new(notif_card.x + 12.0, ny, w - 24.0, 18.0),
+                &group.app_name,
+                Rect::new(
+                    item_card.x + 12.0,
+                    item_card.y + 6.0,
+                    item_card.w - 40.0,
+                    16.0,
+                ),
                 TextStyle::new(t.font.small).weight(600.0),
                 pal.on_surface,
             );
-            ny += 22.0;
+            if let Some(first) = group.items.first() {
+                ui.p.text(
+                    &first.title,
+                    Rect::new(
+                        item_card.x + 12.0,
+                        item_card.y + 24.0,
+                        item_card.w - 24.0,
+                        16.0,
+                    ),
+                    TextStyle::new(t.font.small),
+                    pal.on_surface_variant,
+                );
+            }
+            ny += 54.0;
         }
     }
-    ui.click(notif_card, Action::ToggleNotifications);
+
+    // Floating action pill at bottom-right of notifications card
+    let clear_btn = Rect::new(
+        notif_card.right() - 48.0,
+        notif_card.bottom() - 44.0,
+        36.0,
+        32.0,
+    );
+    ui.p.rect(clear_btn, t.rounding.small, pal.primary_container);
+    ui.p.icon(
+        if count > 0 {
+            icons::CLOSE
+        } else {
+            icons::CHECK
+        },
+        clear_btn.x + clear_btn.w * 0.5,
+        clear_btn.y + clear_btn.h * 0.5,
+        18.0,
+        1.0,
+        pal.on_primary_container,
+    );
+    ui.click(
+        clear_btn,
+        if count > 0 {
+            Action::ClearNotifications
+        } else {
+            Action::ToggleNotifications
+        },
+    );
+    y += notif_h + t.spacing.medium;
+
+    // 2. Keep Awake card
+    let awake_card = Rect::new(panel.x + pad, y, w, 56.0);
+    ui.p.rect(awake_card, t.rounding.large, pal.surface_container_high);
+    ui.p.circle(
+        awake_card.x + 26.0,
+        awake_card.y + 28.0,
+        15.0,
+        pal.surface_container_highest,
+    );
+    ui.p.icon(
+        icons::POWER,
+        awake_card.x + 26.0,
+        awake_card.y + 28.0,
+        17.0,
+        1.0,
+        pal.primary,
+    );
+    ui.p.text(
+        "Keep Awake",
+        Rect::new(awake_card.x + 50.0, awake_card.y + 10.0, w - 110.0, 18.0),
+        TextStyle::new(t.font.normal).weight(600.0),
+        pal.on_surface,
+    );
+    ui.p.text(
+        "Normal power management",
+        Rect::new(awake_card.x + 50.0, awake_card.y + 30.0, w - 110.0, 16.0),
+        TextStyle::new(t.font.small),
+        pal.on_surface_variant,
+    );
+    let switch_rect = Rect::new(awake_card.right() - 52.0, awake_card.y + 16.0, 40.0, 24.0);
+    ui.p.rect(switch_rect, 12.0, pal.surface_container_highest);
+    ui.p.circle(
+        switch_rect.x + 12.0,
+        switch_rect.y + 12.0,
+        8.0,
+        pal.on_surface_variant,
+    );
+    ui.click(awake_card, Action::OpenPowerSettings);
+    y += awake_card.h + t.spacing.medium;
+
+    // 3. Screen Capture card
+    let rec_card = Rect::new(panel.x + pad, y, w, 98.0);
+    ui.p.rect(rec_card, t.rounding.large, pal.surface_container_high);
+    ui.p.circle(
+        rec_card.x + 26.0,
+        rec_card.y + 28.0,
+        15.0,
+        pal.surface_container_highest,
+    );
+    ui.p.icon(
+        icons::SCREENSHOT_REGION,
+        rec_card.x + 26.0,
+        rec_card.y + 28.0,
+        17.0,
+        1.0,
+        pal.primary,
+    );
+    ui.p.text(
+        "Screen Capture",
+        Rect::new(rec_card.x + 50.0, rec_card.y + 10.0, w - 160.0, 18.0),
+        TextStyle::new(t.font.normal).weight(600.0),
+        pal.on_surface,
+    );
+    ui.p.text(
+        "Region or fullscreen snip",
+        Rect::new(rec_card.x + 50.0, rec_card.y + 30.0, w - 160.0, 16.0),
+        TextStyle::new(t.font.small),
+        pal.on_surface_variant,
+    );
+    let snip_pill = Rect::new(rec_card.right() - 104.0, rec_card.y + 14.0, 90.0, 28.0);
+    ui.p.rect(snip_pill, 14.0, pal.primary_container);
+    ui.p.text(
+        "Capture",
+        snip_pill,
+        TextStyle {
+            align: Align::Center,
+            ..TextStyle::new(t.font.small).weight(600.0)
+        },
+        pal.on_primary_container,
+    );
+    ui.click(snip_pill, Action::Screenshot);
+    ui.p.text(
+        "No recordings found",
+        Rect::new(rec_card.x + 14.0, rec_card.y + 64.0, w - 28.0, 18.0),
+        TextStyle {
+            align: Align::Center,
+            ..TextStyle::new(t.font.small)
+        },
+        pal.on_surface_variant,
+    );
+    y += rec_card.h + t.spacing.medium;
+
+    // 4. Quick Toggles card (bottom)
+    let qt_card = Rect::new(panel.x + pad, y, w, 84.0);
+    ui.p.rect(qt_card, t.rounding.large, pal.surface_container_high);
+    ui.p.text(
+        "Quick Toggles",
+        Rect::new(qt_card.x + 14.0, qt_card.y + 8.0, w - 28.0, 18.0),
+        TextStyle::new(t.font.small).weight(600.0),
+        pal.on_surface,
+    );
+    let toggles = [
+        (icons::SIGNAL_WIFI_4_BAR, Action::ToggleWifi, true),
+        (
+            icons::BLUETOOTH,
+            Action::ToggleBluetooth,
+            ui.state.bluetooth.unwrap_or(false),
+        ),
+        (icons::VOLUME_OFF, Action::ToggleMute, false),
+        (icons::SETTINGS, Action::OpenSettings, false),
+        (icons::SCREENSHOT_REGION, Action::Screenshot, false),
+        (
+            icons::BEDTIME,
+            Action::ToggleDnd,
+            ui.state.notifications.dnd,
+        ),
+    ];
+    let gap = 6.0;
+    let btn_w = (w - 28.0 - gap * 5.0) / 6.0;
+    for (idx, (icon, act, active)) in toggles.into_iter().enumerate() {
+        let bx = qt_card.x + 14.0 + idx as f32 * (btn_w + gap);
+        let br = Rect::new(bx, qt_card.y + 34.0, btn_w, 34.0);
+        let bg = if active {
+            pal.primary_container
+        } else if ui.hovered(br) {
+            pal.surface_container_highest
+        } else {
+            pal.surface_container
+        };
+        let fg = if active {
+            pal.on_primary_container
+        } else {
+            pal.on_surface_variant
+        };
+        ui.p.rect(br, 17.0, bg);
+        ui.p.icon(icon, br.x + br.w * 0.5, br.y + br.h * 0.5, 18.0, 1.0, fg);
+        ui.click(br, act);
+    }
 }

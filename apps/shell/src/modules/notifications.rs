@@ -54,9 +54,9 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
     ui.p.rect(dnd_rect, btn_sz * 0.5, dnd_bg);
     ui.p.icon(
         if state.dnd {
-            icons::NOTIFICATIONS_OFF
+            icons::BEDTIME
         } else {
-            icons::NOTIFICATIONS
+            icons::CHECK
         },
         dnd_rect.x + dnd_rect.w * 0.5,
         dnd_rect.y + dnd_rect.h * 0.5,
