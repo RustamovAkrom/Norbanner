@@ -22,6 +22,14 @@ pub fn size(ui: &Ctx) -> (f32, f32) {
     (w, h)
 }
 
+fn intersection(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = a.right().min(b.right());
+    let bottom = a.bottom().min(b.bottom());
+    Rect::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+}
+
 pub fn draw(ui: &mut Ui, panel: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
@@ -202,6 +210,7 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
     // The wheel target covers the entire viewport, including gaps between
     // notification cards. Click targets remain higher priority.
     ui.scroll(body, Action::NotificationsScroll(0));
+    ui.p.clip(body);
     let mut y = body.y - scroll;
 
     for group in groups {
@@ -235,7 +244,8 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
                 ui.p.rect(card, t.rounding.medium, bg);
                 // Hit testing walks in reverse: register the parent first so
                 // the dedicated dismiss target below takes precedence.
-                ui.click(card, Action::ToggleNotificationExpand(item.id));
+                let visible_card = intersection(card, body);
+                ui.click(visible_card, Action::ToggleNotificationExpand(item.id));
 
                 let dismiss_sz = 28.0;
                 let dismiss_rect = Rect::new(
@@ -252,7 +262,10 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
                     1.0,
                     pal.on_surface_variant,
                 );
-                ui.click(dismiss_rect, Action::DismissNotification(item.id));
+                let visible_dismiss = intersection(dismiss_rect, body);
+                if visible_dismiss.w > 0.0 && visible_dismiss.h > 0.0 {
+                    ui.click(visible_dismiss, Action::DismissNotification(item.id));
+                }
 
                 let text_w = card.w - 48.0;
                 ui.p.text(
@@ -274,6 +287,7 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
         }
         y += t.spacing.small;
     }
+    ui.p.unclip();
 
     // A restrained scrollbar makes the scrollable area discoverable without
     // competing with the notification cards.
