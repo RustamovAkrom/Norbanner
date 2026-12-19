@@ -3582,7 +3582,7 @@ impl App {
             if i != index {
                 screen.launcher.set(false, scale, now);
                 screen.session.set(false, scale, now);
-                screen.sidebar.set(false, scale, now);
+                screen.sidebar.set_stable(false, scale, now);
                 screen.battery.set(false, scale, now);
                 screen
                     .dash_state
@@ -3593,7 +3593,7 @@ impl App {
         let screen = &mut self.screens[index];
         if launcher {
             screen.session.set(false, scale, now);
-            screen.sidebar.set(false, scale, now);
+            screen.sidebar.set_stable(false, scale, now);
             screen.battery.set(false, scale, now);
             screen
                 .dash_state
@@ -3650,7 +3650,7 @@ impl App {
         for screen in &mut self.screens {
             screen.launcher.set(false, scale, now);
             screen.session.set(false, scale, now);
-            screen.sidebar.set(false, scale, now);
+            screen.sidebar.set_stable(false, scale, now);
             screen.session_pinned = false;
             screen.wifi.set(false, scale, now);
             screen.bluetooth.set(false, scale, now);
@@ -7258,7 +7258,7 @@ impl App {
                         || (keep_right_drawers && screen.sidebar.wanted));
 
                 if want_notifications != screen.notifications.wanted {
-                    screen.notifications.set(want_notifications, scale, now);
+                    screen.notifications.set_stable(want_notifications, scale, now);
                     if want_notifications {
                         self.state.notifications.access =
                             Some(self.notifications_svc.access().clone());
@@ -7269,7 +7269,7 @@ impl App {
                     screen.dirty = true;
                 }
                 if want_sidebar != screen.sidebar.wanted {
-                    screen.sidebar.set(want_sidebar, scale, now);
+                    screen.sidebar.set_stable(want_sidebar, scale, now);
                     if want_sidebar {
                         self.state.usage = self.sampler.sample();
                     }
