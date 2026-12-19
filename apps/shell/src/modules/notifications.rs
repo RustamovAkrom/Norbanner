@@ -237,10 +237,10 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
                 // the dedicated dismiss target below takes precedence.
                 ui.click(card, Action::ToggleNotificationExpand(item.id));
 
-                let dismiss_sz = 22.0;
+                let dismiss_sz = 28.0;
                 let dismiss_rect = Rect::new(
-                    card.right() - dismiss_sz - 8.0,
-                    card.y + 8.0,
+                    card.right() - dismiss_sz - 6.0,
+                    card.y + 5.0,
                     dismiss_sz,
                     dismiss_sz,
                 );
@@ -254,7 +254,7 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
                 );
                 ui.click(dismiss_rect, Action::DismissNotification(item.id));
 
-                let text_w = card.w - 42.0;
+                let text_w = card.w - 48.0;
                 ui.p.text(
                     &item.title,
                     Rect::new(card.x + 12.0, card.y + 8.0, text_w, 20.0),
@@ -273,5 +273,20 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
             y += card_h + t.spacing.small;
         }
         y += t.spacing.small;
+    }
+
+    // A restrained scrollbar makes the scrollable area discoverable without
+    // competing with the notification cards.
+    if max_scroll > 0.0 {
+        let track = Rect::new(body.right() - 4.0, body.y + 4.0, 3.0, (body.h - 8.0).max(1.0));
+        let thumb_h = (track.h * body.h / content_height).clamp(28.0_f32.min(track.h), track.h);
+        let travel = (track.h - thumb_h).max(0.0);
+        let thumb_y = track.y + travel * (scroll / max_scroll);
+        ui.p.rect(track, 1.5, pal.surface_container_highest);
+        ui.p.rect(
+            Rect::new(track.x, thumb_y, track.w, thumb_h),
+            1.5,
+            pal.primary,
+        );
     }
 }
