@@ -299,6 +299,9 @@ pub struct Screen {
     pub window_overview: Drawer,
     pub notifications: Drawer,
     pub osd: Drawer,
+    /// Hover drawers stay open briefly while the pointer travels between
+    /// their trigger and content.
+    pub right_panel_close_at: Option<Instant>,
     /// The volume mixer, out of the OSD's side.
     pub mixer: Drawer,
     /// The small lyrics island at the top.
@@ -389,6 +392,9 @@ pub struct Placements {
     pub sidebar: Placement,
     pub window_overview: Placement,
     pub notifications: Placement,
+    /// Full-open geometry used for stable pointer hit-testing.
+    pub notifications_open: Rect,
+    pub sidebar_open: Rect,
     pub osd: Placement,
     pub mixer: Placement,
     pub lyrics: Placement,
@@ -502,6 +508,7 @@ impl Screen {
             window_overview: Drawer::default(),
             notifications: Drawer::default(),
             osd: Drawer::default(),
+            right_panel_close_at: None,
             mixer: Drawer::default(),
             wifi: Drawer::default(),
             bluetooth: Drawer::default(),
@@ -630,6 +637,8 @@ impl Screen {
         self.dashboard.animating(now)
             || self.launcher.animating(now)
             || self.session.animating(now)
+            || self.sidebar.animating(now)
+            || self.notifications.animating(now)
             || self.osd.animating(now)
             || self.mixer.animating(now)
             || self.lyrics.animating(now)
@@ -894,6 +903,11 @@ impl Screen {
                     k,
                 )
             },
+            notifications_open: {
+                let (nw, requested_h) = crate::modules::notifications::size(ctx);
+                let nh = requested_h.min((inner.h - 20.0).max(180.0) * 0.64);
+                place(inner, Edge::Right, inner.y + nh * 0.5, nw, nh, 1.0, radius, k).content
+            },
             sidebar: {
                 let (sw, requested_h) = crate::modules::sidebar::size(ctx);
                 let sh = requested_h.min((inner.h - 20.0).max(180.0) * 0.34);
@@ -907,6 +921,11 @@ impl Screen {
                     radius,
                     k,
                 )
+            },
+            sidebar_open: {
+                let (sw, requested_h) = crate::modules::sidebar::size(ctx);
+                let sh = requested_h.min((inner.h - 20.0).max(180.0) * 0.34);
+                place(inner, Edge::Right, inner.bottom() - sh * 0.5, sw, sh, 1.0, radius, k).content
             },
             window_overview: {
                 let (ww, wh) = crate::modules::window_overview::size(ctx);
