@@ -195,6 +195,9 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
                     pal.surface_container_high
                 };
                 ui.p.rect(card, t.rounding.medium, bg);
+                // Hit testing walks in reverse: register the parent first so
+                // the dedicated dismiss target below takes precedence.
+                ui.click(card, Action::ToggleNotificationExpand(item.id));
 
                 let dismiss_sz = 22.0;
                 let dismiss_rect = Rect::new(
@@ -228,7 +231,6 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
                         pal.on_surface_variant,
                     );
                 }
-                ui.click(card, Action::ToggleNotificationExpand(item.id));
             }
             y += card_h + t.spacing.small;
         }
