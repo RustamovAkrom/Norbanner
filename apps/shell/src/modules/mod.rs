@@ -18,16 +18,19 @@ pub mod lyrics;
 pub mod mixer;
 pub mod neon;
 pub mod notice;
+pub mod notifications;
 pub mod osd;
 pub mod overlay;
 pub mod session;
 pub mod shelf;
+pub mod sidebar;
 pub mod tray;
 pub mod update;
 pub mod weather;
 pub mod widgets;
 pub mod wifi;
 pub mod window_list;
+pub mod window_overview;
 
 use std::time::Instant;
 

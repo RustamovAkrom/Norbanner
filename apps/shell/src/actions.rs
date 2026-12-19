@@ -10,6 +10,16 @@ pub enum Action {
     ToggleLauncher,
     ToggleSession,
     ToggleDashboard,
+    ToggleSidebar,
+    ToggleWindowOverview,
+    FocusWindow(isize),
+    ToggleNotifications,
+    DismissNotification(u32),
+    ClearNotifications,
+    ToggleDnd,
+    ToggleNotificationExpand(u32),
+    RequestNotificationAccess,
+    NotificationsScroll(i32),
     /// Switches the dashboard category.
     DashboardPage(crate::modules::dashboard::Page),
     /// Opens the dashboard on its weather page (the bar's weather item).

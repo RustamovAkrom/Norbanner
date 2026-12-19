@@ -1139,6 +1139,7 @@ pub struct App {
     /// Files to drag out of the shelf, once this event is handled.
     pub drag_out: Option<Vec<PathBuf>>,
     state: SystemState,
+    notifications_svc: norbanner_shell::notifications::NotificationService,
     launcher: LauncherState,
     session: SessionState,
     audio: Option<AudioWatch>,
@@ -1366,6 +1367,7 @@ impl App {
                 shelf: crate::shelf::Shelf::load(),
                 ..Default::default()
             },
+            notifications_svc: norbanner_shell::notifications::NotificationService::new(),
             launcher: LauncherState::default(),
             session: SessionState::default(),
             audio: AudioWatch::new(control.0 as isize, WM_AUDIO),
@@ -4210,6 +4212,48 @@ impl App {
         }
     }
 
+    fn toggle_sidebar(&mut self) {
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        let now = Instant::now();
+        let open = !self.screens[i].sidebar.wanted;
+        if open {
+            self.state.usage = self.sampler.sample();
+            if self.notifications_svc.access().is_allowed() {
+                self.state.notifications.items = self.notifications_svc.fetch_all();
+            }
+        }
+        self.screens[i].sidebar.set(open, now);
+        self.screens[i].dirty = true;
+    }
+
+    fn toggle_window_overview(&mut self) {
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        let now = Instant::now();
+        let open = !self.screens[i].window_overview.wanted;
+        self.screens[i].window_overview.set(open, now);
+        self.screens[i].dirty = true;
+    }
+
+    fn toggle_notifications(&mut self) {
+        let Some(i) = self.pointer_screen() else {
+            return;
+        };
+        let now = Instant::now();
+        let open = !self.screens[i].notifications.wanted;
+        if open {
+            self.state.notifications.access = Some(self.notifications_svc.access().clone());
+            if self.notifications_svc.access().is_allowed() {
+                self.state.notifications.items = self.notifications_svc.fetch_all();
+            }
+        }
+        self.screens[i].notifications.set(open, now);
+        self.screens[i].dirty = true;
+    }
+
     fn toggle_dashboard(&mut self) {
         if !self.config.dashboard.enabled {
             return;
@@ -4448,6 +4492,54 @@ impl App {
             Action::ToggleLauncher => self.toggle_launcher(),
             Action::ToggleSession => self.toggle_session(),
             Action::ToggleDashboard => self.toggle_dashboard(),
+            Action::ToggleSidebar => self.toggle_sidebar(),
+            Action::ToggleWindowOverview => self.toggle_window_overview(),
+            Action::FocusWindow(hwnd) => {
+                for s in &mut self.screens {
+                    s.window_overview.set(false, now);
+                    s.dirty = true;
+                }
+                tracker::focus_window(hwnd);
+            }
+            Action::ToggleNotifications => self.toggle_notifications(),
+            Action::DismissNotification(id) => {
+                if self.notifications_svc.dismiss(id) {
+                    self.state.notifications.items.retain(|n| n.id != id);
+                    self.state.notifications.expanded.remove(&id);
+                    self.mark_all_dirty();
+                }
+            }
+            Action::ClearNotifications => {
+                if self.notifications_svc.clear_all() {
+                    self.state.notifications.items.clear();
+                    self.state.notifications.expanded.clear();
+                    self.state.notifications.scroll = 0.0;
+                    self.mark_all_dirty();
+                }
+            }
+            Action::ToggleDnd => {
+                self.state.notifications.dnd = !self.state.notifications.dnd;
+                self.mark_all_dirty();
+            }
+            Action::ToggleNotificationExpand(id) => {
+                if !self.state.notifications.expanded.remove(&id) {
+                    self.state.notifications.expanded.insert(id);
+                }
+                self.mark_all_dirty();
+            }
+            Action::RequestNotificationAccess => {
+                let access = self.notifications_svc.request_access().clone();
+                if access.is_allowed() {
+                    self.state.notifications.items = self.notifications_svc.fetch_all();
+                }
+                self.state.notifications.access = Some(access);
+                self.mark_all_dirty();
+            }
+            Action::NotificationsScroll(delta) => {
+                let step = (delta as f32 / 120.0) * -36.0;
+                self.state.notifications.scroll = (self.state.notifications.scroll + step).max(0.0);
+                self.mark_all_dirty();
+            }
             Action::DashboardPage(page) => {
                 let Some(i) = self.pointer_screen() else {
                     return;

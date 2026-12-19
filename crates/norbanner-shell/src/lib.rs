@@ -19,6 +19,7 @@ pub mod launcher;
 pub mod log;
 pub mod mixer;
 pub mod names;
+pub mod notifications;
 pub mod pins;
 pub mod plugins;
 pub mod power;

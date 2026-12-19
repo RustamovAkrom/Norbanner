@@ -295,6 +295,9 @@ pub struct Screen {
     pub dashboard: Drawer,
     pub launcher: Drawer,
     pub session: Drawer,
+    pub sidebar: Drawer,
+    pub window_overview: Drawer,
+    pub notifications: Drawer,
     pub osd: Drawer,
     /// The volume mixer, out of the OSD's side.
     pub mixer: Drawer,
@@ -383,6 +386,9 @@ pub struct Placements {
     pub dashboard: Placement,
     pub launcher: Placement,
     pub session: Placement,
+    pub sidebar: Placement,
+    pub window_overview: Placement,
+    pub notifications: Placement,
     pub osd: Placement,
     pub mixer: Placement,
     pub lyrics: Placement,
@@ -492,6 +498,9 @@ impl Screen {
             dashboard: Drawer::default(),
             launcher: Drawer::default(),
             session: Drawer::default(),
+            sidebar: Drawer::default(),
+            window_overview: Drawer::default(),
+            notifications: Drawer::default(),
             osd: Drawer::default(),
             mixer: Drawer::default(),
             wifi: Drawer::default(),
@@ -1140,6 +1149,9 @@ impl Screen {
             self.placements.dashboard,
             self.placements.launcher,
             self.placements.session,
+            self.placements.sidebar,
+            self.placements.window_overview,
+            self.placements.notifications,
             self.placements.osd,
             self.placements.mixer,
             self.placements.lyrics,
@@ -1411,6 +1423,15 @@ impl Screen {
             });
             drawer(&mut ui, &placements.session, |ui, r| {
                 session::draw(ui, r, session_state, monitor);
+            });
+            drawer(
+                &mut ui,
+                &placements.notifications,
+                crate::modules::notifications::draw,
+            );
+            drawer(&mut ui, &placements.sidebar, crate::modules::sidebar::draw);
+            drawer(&mut ui, &placements.window_overview, |ui, r| {
+                crate::modules::window_overview::draw(ui, r, "");
             });
             drawer(&mut ui, &placements.osd, |ui, r| {
                 osd::draw(ui, r, monitor, mixer_open);

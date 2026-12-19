@@ -246,6 +246,16 @@ pub struct Countdown {
     pub total: Duration,
 }
 
+/// Notification Center state.
+#[derive(Default)]
+pub struct NotificationState {
+    pub items: Vec<norbanner_shell::notifications::NotificationItem>,
+    pub access: Option<norbanner_shell::notifications::NotificationAccess>,
+    pub dnd: bool,
+    pub expanded: HashSet<u32>,
+    pub scroll: f32,
+}
+
 /// Everything the modules draw.
 #[derive(Default)]
 pub struct SystemState {
@@ -307,6 +317,7 @@ pub struct SystemState {
     /// A synced-lyrics lookup is in progress for the visible player.
     pub lyrics_loading: bool,
     pub usage: Usage,
+    pub notifications: NotificationState,
     pub user_name: String,
     pub avatar: Option<Arc<IconImage>>,
     pub logo: Option<Arc<IconImage>>,
