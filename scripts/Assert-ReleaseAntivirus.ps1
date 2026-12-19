@@ -50,6 +50,30 @@ function Wait-ReleaseDefender([int]$Attempts, [int]$DelaySeconds) {
     throw 'Microsoft Defender is unavailable or disabled. Antivirus verification cannot be skipped.'
 }
 
+# Update-MpSignature can fail on hosted Windows runners when the Defender
+# WMI provider/RPC layer is unhealthy. Fall back to MpCmdRun, which invokes
+# Defender's command-line update path independently of that PowerShell provider.
+# The caller still verifies the reported signature age; an update command
+# returning success alone never satisfies the release security gate.
+function Invoke-ReleaseDefenderSignatureUpdate {
+    $cmdletError = $null
+    try {
+        Update-MpSignature -ErrorAction Stop
+        return
+    } catch {
+        $cmdletError = $_.Exception.Message
+        Write-Warning "Update-MpSignature failed; trying MpCmdRun fallback: $cmdletError"
+    }
+
+    $scanner = Get-ReleaseDefenderScanner
+    $PSNativeCommandUseErrorActionPreference = $false
+    & $scanner -SignatureUpdate -MMPC | Out-Host
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -ne 0) {
+        throw "Both Defender update paths failed. Update-MpSignature: $cmdletError; MpCmdRun -SignatureUpdate -MMPC exit code: $exitCode."
+    }
+}
+
 # Definitions too old (or unknown) once Defender is up: the earlier update
 # step may have run before the service was ready, so try once more.
 function Update-ReleaseDefenderDefinitions($Status, [int]$Attempts = 3, [int]$DelaySeconds = 15) {
@@ -63,7 +87,7 @@ function Update-ReleaseDefenderDefinitions($Status, [int]$Attempts = 3, [int]$De
         }
 
         try {
-            Update-MpSignature -ErrorAction Stop
+            Invoke-ReleaseDefenderSignatureUpdate
         } catch {
             Write-Warning "Defender signature update attempt $attempt of $Attempts failed: $($_.Exception.Message)"
         }

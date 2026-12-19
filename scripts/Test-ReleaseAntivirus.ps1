@@ -18,6 +18,11 @@ function Get-ReleaseDefenderScanner { 'test-only scanner' }
 function Get-Service { [pscustomobject]@{ Status = 'Running' } }
 function Start-Service { throw 'Offline tests never start services.' }
 function Start-Sleep { }
+# Keep the orchestration test offline: this mock exercises retry behavior,
+# while the production helper's MpCmdRun fallback is checked structurally below.
+function Invoke-ReleaseDefenderSignatureUpdate {
+    Update-MpSignature -ErrorAction Stop
+}
 function Update-MpSignature {
     $state.updates++
     if ($state.updateFailures -gt 0) {
@@ -49,6 +54,11 @@ try {
         $null = [Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)
         if ($errors) { throw ($errors | Out-String) }
     }
+    $verifierSource = Get-Content -LiteralPath $verifier -Raw
+    if ($verifierSource -notmatch '(?s)function Invoke-ReleaseDefenderSignatureUpdate.*?-SignatureUpdate -MMPC') {
+        throw 'The independent MpCmdRun signature-update fallback is missing.'
+    }
+    Write-Host 'PASS: production updater includes the independent MpCmdRun fallback'
     Assert-ReleaseAntivirus -Path $fixture -ReportDirectory $reportDir
     $report = Read-Report
     if (-not $report.passed -or $report.files[0].sha256 -ne (Get-FileHash -LiteralPath $fixture).Hash -or
