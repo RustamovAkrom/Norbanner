@@ -138,6 +138,11 @@ const TIMER_LANGUAGE: usize = 42;
 const TIMER_START: usize = 43;
 /// The Windows key held for a moment: the bar's apps show their numbers.
 const TIMER_NUMBERS: usize = 44;
+/// Delayed close for the right-side hover drawers.
+const TIMER_RIGHT_PANEL: usize = 45;
+const RIGHT_PANEL_CLOSE_DELAY: Duration = Duration::from_millis(360);
+const RIGHT_PANEL_EDGE: f32 = 28.0;
+const RIGHT_PANEL_HIT_SLOP: f32 = 12.0;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
@@ -6101,6 +6106,14 @@ impl App {
                 }
                 self.hover(now);
             }
+            Event::Timer(TIMER_RIGHT_PANEL) => {
+                // SAFETY: One-shot timer; hover() re-arms it only while a
+                // close deadline is still pending.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_RIGHT_PANEL);
+                }
+                self.poll_pointer();
+            }
             Event::Timer(TIMER_NUMBERS) => {
                 // SAFETY: One-shot: stop it.
                 unsafe {
@@ -7210,24 +7223,34 @@ impl App {
             // bubble must never disable Notifications or Utilities.
             {
                 let (sw, sh) = screen.logical_size();
-                let notifications_rect = screen.placements.notifications.content;
-                let sidebar_rect = screen.placements.sidebar.content;
-                let over_notifications = screen.notifications.wanted
-                    && pointer.is_some_and(|(x, y)| notifications_rect.contains(x, y));
-                let over_sidebar = screen.sidebar.wanted
-                    && pointer.is_some_and(|(x, y)| sidebar_rect.contains(x, y));
-                let at_right_edge = pointer.is_some_and(|(x, _)| x >= sw - 14.0);
-                let at_top_trigger = pointer
-                    .is_some_and(|(x, y)| x >= sw - 14.0 && y <= sh * 0.42);
-                let at_bottom_trigger = pointer
-                    .is_some_and(|(x, y)| x >= sw - 14.0 && y >= sh * 0.58);
+                // Stable hitboxes are derived from fully-open geometry, not
+                // from the moving rectangle used to render the animation.
+                let notifications_rect = screen
+                    .placements
+                    .notifications_open
+                    .inset(-RIGHT_PANEL_HIT_SLOP);
+                let sidebar_rect = screen
+                    .placements
+                    .sidebar_open
+                    .inset(-RIGHT_PANEL_HIT_SLOP);
+                let over_notifications =
+                    pointer.is_some_and(|(x, y)| notifications_rect.contains(x, y));
+                let over_sidebar =
+                    pointer.is_some_and(|(x, y)| sidebar_rect.contains(x, y));
+                let at_right_edge =
+                    pointer.is_some_and(|(x, _)| x >= sw - RIGHT_PANEL_EDGE);
+                let at_top_trigger = pointer.is_some_and(|(x, y)| {
+                    x >= sw - RIGHT_PANEL_EDGE && y <= sh * 0.42
+                });
+                let at_bottom_trigger = pointer.is_some_and(|(x, y)| {
+                    x >= sw - RIGHT_PANEL_EDGE && y >= sh * 0.58
+                });
 
-                // The narrow gap between the two cards is a transition
-                // corridor. Without it, moving from one card to the other
-                // crosses an unowned hit region and closes both drawers.
-                let corridor_left = notifications_rect.x.min(sidebar_rect.x) - 12.0;
-                let corridor_top = notifications_rect.bottom() - 12.0;
-                let corridor_bottom = sidebar_rect.y + 12.0;
+                // The gap between the top and bottom drawers remains an
+                // intentional transition corridor.
+                let corridor_left = notifications_rect.x.min(sidebar_rect.x) - 8.0;
+                let corridor_top = notifications_rect.bottom() - 4.0;
+                let corridor_bottom = sidebar_rect.y + 4.0;
                 let in_transition_corridor = pointer.is_some_and(|(x, y)| {
                     (screen.notifications.wanted || screen.sidebar.wanted)
                         && x >= corridor_left
@@ -7246,16 +7269,34 @@ impl App {
                     || centre_stays
                     || carrying;
                 let can_show = !busy && !screen.osd.wanted;
-                let keep_right_drawers = at_right_edge || in_transition_corridor;
+                let direct_notifications =
+                    can_show && (at_top_trigger || over_notifications);
+                let direct_sidebar = can_show && (at_bottom_trigger || over_sidebar);
+                let direct_keep = can_show && (at_right_edge || in_transition_corridor);
 
-                let want_notifications = can_show
-                    && (at_top_trigger
-                        || over_notifications
-                        || (keep_right_drawers && screen.notifications.wanted));
-                let want_sidebar = can_show
-                    && (at_bottom_trigger
-                        || over_sidebar
-                        || (keep_right_drawers && screen.sidebar.wanted));
+                let (want_notifications, want_sidebar) = if !can_show {
+                    screen.right_panel_close_at = None;
+                    (false, false)
+                } else if direct_notifications || direct_sidebar || direct_keep {
+                    screen.right_panel_close_at = None;
+                    (
+                        direct_notifications || (direct_keep && screen.notifications.wanted),
+                        direct_sidebar || (direct_keep && screen.sidebar.wanted),
+                    )
+                } else if screen.notifications.wanted || screen.sidebar.wanted {
+                    let deadline = *screen
+                        .right_panel_close_at
+                        .get_or_insert(now + RIGHT_PANEL_CLOSE_DELAY);
+                    if now < deadline {
+                        (screen.notifications.wanted, screen.sidebar.wanted)
+                    } else {
+                        screen.right_panel_close_at = None;
+                        (false, false)
+                    }
+                } else {
+                    screen.right_panel_close_at = None;
+                    (false, false)
+                };
 
                 if want_notifications != screen.notifications.wanted {
                     screen.notifications.set_stable(want_notifications, scale, now);
@@ -7400,6 +7441,23 @@ impl App {
                     screen.bar_hovered = hovered;
                     screen.dirty = true;
                 }
+            }
+        }
+        let next_right_panel_close = self
+            .screens
+            .iter()
+            .filter_map(|screen| screen.right_panel_close_at)
+            .min();
+        // SAFETY: One-shot timer on our own control window.
+        unsafe {
+            if let Some(deadline) = next_right_panel_close {
+                let delay = deadline
+                    .saturating_duration_since(now)
+                    .as_millis()
+                    .clamp(1, u32::MAX as u128) as u32;
+                SetTimer(Some(self.control), TIMER_RIGHT_PANEL, delay, None);
+            } else {
+                let _ = KillTimer(Some(self.control), TIMER_RIGHT_PANEL);
             }
         }
         if wanted_keyboard {
