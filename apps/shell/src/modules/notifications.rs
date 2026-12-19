@@ -33,7 +33,25 @@ pub fn draw(ui: &mut Ui, panel: Rect) {
     let header = Rect::new(panel.x + pad, panel.y + pad, panel.w - pad * 2.0, header_h);
 
     let title_style = TextStyle::new(t.font.large).weight(600.0);
-    ui.p.text("Notifications", header, title_style, pal.on_surface);
+    let title_icon = if state.dnd {
+        icons::NOTIFICATIONS_OFF
+    } else {
+        icons::NOTIFICATIONS
+    };
+    ui.p.icon(
+        title_icon,
+        header.x + 10.0,
+        header.y + header_h * 0.5,
+        19.0,
+        1.0,
+        if state.dnd { pal.primary } else { pal.on_surface },
+    );
+    ui.p.text(
+        "Notifications",
+        Rect::new(header.x + 28.0, header.y, header.w - 28.0, header.h),
+        title_style,
+        pal.on_surface,
+    );
 
     // DND toggle button
     let btn_sz = 30.0;
