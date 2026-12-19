@@ -4215,23 +4215,6 @@ impl App {
         }
     }
 
-    fn toggle_sidebar(&mut self) {
-        let Some(i) = self.pointer_screen() else {
-            return;
-        };
-        let now = Instant::now();
-        let anim_scale = 1.0;
-        let open = !self.screens[i].sidebar.wanted;
-        if open {
-            self.state.usage = self.sampler.sample();
-            if self.notifications_svc.access().is_allowed() {
-                self.state.notifications.items = self.notifications_svc.fetch_all();
-            }
-        }
-        self.screens[i].sidebar.set(open, anim_scale, now);
-        self.screens[i].dirty = true;
-    }
-
     fn toggle_window_overview(&mut self) {
         let Some(i) = self.pointer_screen() else {
             return;
@@ -4240,23 +4223,6 @@ impl App {
         let anim_scale = 1.0;
         let open = !self.screens[i].window_overview.wanted;
         self.screens[i].window_overview.set(open, anim_scale, now);
-        self.screens[i].dirty = true;
-    }
-
-    fn toggle_notifications(&mut self) {
-        let Some(i) = self.pointer_screen() else {
-            return;
-        };
-        let now = Instant::now();
-        let anim_scale = 1.0;
-        let open = !self.screens[i].notifications.wanted;
-        if open {
-            self.state.notifications.access = Some(self.notifications_svc.access().clone());
-            if self.notifications_svc.access().is_allowed() {
-                self.state.notifications.items = self.notifications_svc.fetch_all();
-            }
-        }
-        self.screens[i].notifications.set(open, anim_scale, now);
         self.screens[i].dirty = true;
     }
 
@@ -4498,9 +4464,7 @@ impl App {
             Action::ToggleLauncher => self.toggle_launcher(),
             Action::ToggleSession => self.toggle_session(),
             Action::ToggleDashboard => self.toggle_dashboard(),
-            Action::ToggleSidebar => self.toggle_sidebar(),
             Action::ToggleWindowOverview => self.toggle_window_overview(),
-            Action::ToggleNotifications => self.toggle_notifications(),
             Action::DismissNotification(id) => {
                 if self.notifications_svc.dismiss(id) {
                     self.state.notifications.items.retain(|n| n.id != id);
@@ -7230,16 +7194,79 @@ impl App {
                     screen.session.set(want, scale, now);
                     screen.dirty = true;
                 }
+            }
+
+            // The right-side drawers have their own hover lifecycle. Keep this
+            // outside the Session feature gate: disabling the power/session
+            // bubble must never disable Notifications or Utilities.
+            {
                 let (sw, sh) = screen.logical_size();
-                let at_right_corner =
-                    pointer.is_some_and(|(px, py)| px >= sw - 14.0 && py >= sh * 0.55);
+                let notifications_rect = screen.placements.notifications.content;
+                let sidebar_rect = screen.placements.sidebar.content;
+                let over_notifications = screen.notifications.wanted
+                    && pointer.is_some_and(|(x, y)| notifications_rect.contains(x, y));
                 let over_sidebar = screen.sidebar.wanted
-                    && pointer
-                        .is_some_and(|(px, py)| screen.placements.sidebar.content.contains(px, py));
-                let want_sidebar =
-                    !busy && !screen.osd.wanted && (at_right_corner || over_sidebar || want);
+                    && pointer.is_some_and(|(x, y)| sidebar_rect.contains(x, y));
+                let at_right_edge = pointer.is_some_and(|(x, _)| x >= sw - 14.0);
+                let at_top_trigger = pointer
+                    .is_some_and(|(x, y)| x >= sw - 14.0 && y <= sh * 0.42);
+                let at_bottom_trigger = pointer
+                    .is_some_and(|(x, y)| x >= sw - 14.0 && y >= sh * 0.58);
+
+                // The narrow gap between the two cards is a transition
+                // corridor. Without it, moving from one card to the other
+                // crosses an unowned hit region and closes both drawers.
+                let corridor_left = notifications_rect.x.min(sidebar_rect.x) - 12.0;
+                let corridor_top = notifications_rect.bottom() - 12.0;
+                let corridor_bottom = sidebar_rect.y + 12.0;
+                let in_transition_corridor = pointer.is_some_and(|(x, y)| {
+                    (screen.notifications.wanted || screen.sidebar.wanted)
+                        && x >= corridor_left
+                        && x <= sw
+                        && y >= corridor_top
+                        && y <= corridor_bottom.max(corridor_top)
+                });
+                let busy = screen.wifi.wanted
+                    || screen.bluetooth.wanted
+                    || screen.battery.wanted
+                    || screen.keyboard.wanted
+                    || screen.mixer.wanted
+                    || screen.launcher.wanted
+                    || screen.windows.wanted
+                    || screen.session.wanted
+                    || centre_stays
+                    || carrying;
+                let can_show = !busy && !screen.osd.wanted;
+                let keep_right_drawers = at_right_edge || in_transition_corridor;
+
+                let want_notifications = can_show
+                    && (at_top_trigger
+                        || over_notifications
+                        || (keep_right_drawers && screen.notifications.wanted));
+                let want_sidebar = can_show
+                    && (at_bottom_trigger
+                        || over_sidebar
+                        || (keep_right_drawers && screen.sidebar.wanted));
+
+                if want_notifications != screen.notifications.wanted {
+                    screen.notifications.set(want_notifications, scale, now);
+                    if want_notifications {
+                        self.state.notifications.access =
+                            Some(self.notifications_svc.access().clone());
+                        if self.notifications_svc.access().is_allowed() {
+                            self.state.notifications.items = self.notifications_svc.fetch_all();
+                        }
+                    }
+                    screen.dirty = true;
+                }
                 if want_sidebar != screen.sidebar.wanted {
                     screen.sidebar.set(want_sidebar, scale, now);
+                    if want_sidebar {
+                        self.state.usage = self.sampler.sample();
+                        if self.notifications_svc.access().is_allowed() {
+                            self.state.notifications.items = self.notifications_svc.fetch_all();
+                        }
+                    }
                     screen.dirty = true;
                 }
             }
