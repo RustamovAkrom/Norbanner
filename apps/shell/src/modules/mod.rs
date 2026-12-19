@@ -92,6 +92,19 @@ impl Drawer {
         }
     }
 
+    /// Stable, non-overshooting transition for hover-driven utility drawers.
+    /// Unlike the expressive curve used by large panels, this curve never
+    /// overshoots the target and avoids the visible bounce at the screen edge.
+    pub fn set_stable(&mut self, open: bool, anim_scale: f32, now: Instant) {
+        if self.wanted == open {
+            return;
+        }
+        self.wanted = open;
+        let duration_scale = if open { 0.9 } else { 0.75 };
+        self.open
+            .set(if open { 1.0 } else { 0.0 }, Curve::Emphasized, anim_scale * duration_scale, now);
+    }
+
     /// Closes at once: another drawer takes its place.
     pub fn close_now(&mut self) {
         self.wanted = false;
