@@ -4498,6 +4498,12 @@ impl App {
                 self.state.notifications.access = Some(access);
                 self.mark_all_dirty();
             }
+            Action::NotificationsScroll(delta) => {
+                const SCROLL_STEP: f32 = 56.0;
+                self.state.notifications.scroll =
+                    (self.state.notifications.scroll + delta as f32 * SCROLL_STEP).max(0.0);
+                self.mark_all_dirty();
+            }
             Action::DashboardPage(page) => {
                 let Some(i) = self.pointer_screen() else {
                     return;
@@ -5776,6 +5782,9 @@ impl App {
                     Some(Action::ShelfScroll(_)) => self.perform(Action::ShelfScroll(-step)),
                     Some(Action::LauncherListScroll(_)) => {
                         self.perform(Action::LauncherListScroll(-step));
+                    }
+                    Some(Action::NotificationsScroll(_)) => {
+                        self.perform(Action::NotificationsScroll(-step));
                     }
                     Some(Action::LauncherSelect(_)) => {
                         self.launcher.scroll(-step);
@@ -7263,9 +7272,6 @@ impl App {
                     screen.sidebar.set(want_sidebar, scale, now);
                     if want_sidebar {
                         self.state.usage = self.sampler.sample();
-                        if self.notifications_svc.access().is_allowed() {
-                            self.state.notifications.items = self.notifications_svc.fetch_all();
-                        }
                     }
                     screen.dirty = true;
                 }
