@@ -886,7 +886,7 @@ impl Screen {
                 place(
                     inner,
                     Edge::Right,
-                    inner.y + nh * 0.5 + 12.0,
+                    inner.y + nh * 0.5,
                     nw,
                     nh,
                     self.notifications.progress(now),
@@ -900,7 +900,7 @@ impl Screen {
                 place(
                     inner,
                     Edge::Right,
-                    inner.bottom() - sh * 0.5 - 12.0,
+                    inner.bottom() - sh * 0.5,
                     sw,
                     sh,
                     self.sidebar.progress(now),
