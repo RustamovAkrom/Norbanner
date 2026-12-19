@@ -280,10 +280,7 @@ impl NotificationService {
         if !self.access.is_allowed() {
             return false;
         }
-        listener
-            .RemoveNotification(id)
-            .and_then(|operation| operation.join())
-            .is_ok()
+        listener.RemoveNotification(id).is_ok()
     }
 
     /// Clear all toast notifications.
@@ -294,10 +291,7 @@ impl NotificationService {
         if !self.access.is_allowed() {
             return false;
         }
-        listener
-            .ClearNotifications()
-            .and_then(|operation| operation.join())
-            .is_ok()
+        listener.ClearNotifications().is_ok()
     }
 }
 
