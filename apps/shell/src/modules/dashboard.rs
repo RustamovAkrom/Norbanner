@@ -440,7 +440,7 @@ fn layout(ui: &Ctx) -> Layout {
     // meters slim down to make it.
     let front = d.media_style != "classic";
     let media_w = t.dash_media_width
-        * if front { 1.3 } else { 1.0 }
+        * if front { 1.12 } else { 1.0 }
         * d.media_scale.clamp(0.75, 1.5)
         * if d.layout_style == "showcase" {
             1.35
@@ -448,7 +448,9 @@ fn layout(ui: &Ctx) -> Layout {
             1.0
         }
         * if compact { 0.94 } else { 1.0 };
-    let bongo_in_media = w.bongo && w.media && d.bongo_position == "media";
+    // Keep the mascot with the compact player whenever both widgets are
+    // enabled; the footer then remains a single, full-width Shelf surface.
+    let bongo_in_media = w.bongo && w.media;
     let show_bongo = w.bongo && !bongo_in_media;
     let shelf_h = t.font.normal * 4.4 * if compact { 0.88 } else { 1.0 };
     // Give the mascot enough visual weight to balance the music card while
@@ -2956,7 +2958,7 @@ mod tests {
             (size(&ctx), layout(&ctx))
         };
         let (base, base_layout) = measure(&norbanner_config::Config::default());
-        assert!(base_layout.show_media && base_layout.show_bongo && !base_layout.bongo_in_media);
+        assert!(base_layout.show_media && base_layout.show_bongo && base_layout.bongo_in_media);
 
         // Turning off pieces shrinks the drawer and the empty state stays valid.
         let mut config = norbanner_config::Config::default();
@@ -2996,7 +2998,7 @@ mod tests {
         config.dashboard.bongo_scale = 1.8;
         assert!(measure(&config).0.1 > base.1);
 
-        // The cat sits in the media card when asked, and falls back to the
+        // The cat joins the media card by default and falls back to the
         // footer when the media card is hidden.
         let mut config = norbanner_config::Config::default();
         config.dashboard.bongo_position = "media".into();
