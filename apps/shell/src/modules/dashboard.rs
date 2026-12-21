@@ -1893,8 +1893,8 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
             cat_h,
         );
         let cat_w = (cat_area.h * super::bongo::ASPECT)
-            .min(cat_area.w * 0.82)
-            .min(t.dash_cover * 1.12);
+            .min(cat_area.w * 0.94)
+            .min(t.dash_cover * 1.42);
         let cat_image_h = cat_w / super::bongo::ASPECT;
         let cat = Rect::new(
             cat_area.center().0 - cat_w * 0.5,
@@ -1902,7 +1902,29 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
             cat_w,
             cat_image_h,
         );
-        super::bongo::draw(ui, cat, bongo_anim(ui));
+        super::bongo::draw(
+            ui,
+            cat,
+            bongo_anim(ui),
+            &ui.config.dashboard.bongo_avatar,
+        );
+
+        let edit_size = (t.icon.small * 1.15).max(t.font.normal * 1.6);
+        let edit = Rect::new(
+            cat_area.right() - edit_size,
+            cat_area.bottom() - edit_size,
+            edit_size,
+            edit_size,
+        );
+        ui.icon_button(
+            edit,
+            icons::EDIT,
+            edit_size * 0.52,
+            1.0,
+            Some(pal.surface_container_high.with_alpha(0.92)),
+            pal.on_surface,
+            Action::PickBongoAvatar,
+        );
     }
 
     // A single, centered transport group sits beneath the mascot. The
