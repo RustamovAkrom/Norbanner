@@ -450,9 +450,11 @@ fn layout(ui: &Ctx) -> Layout {
         * if compact { 0.94 } else { 1.0 };
     let bongo_in_media = w.bongo && w.media && d.bongo_position == "media";
     let show_bongo = w.bongo && !bongo_in_media;
-    let shelf_h = t.font.normal * 4.0 * if compact { 0.82 } else { 1.0 };
+    let shelf_h = t.font.normal * 4.4 * if compact { 0.88 } else { 1.0 };
+    // Give the mascot enough visual weight to balance the music card while
+    // keeping its size user-adjustable and responsive to compact layouts.
     let bongo_h =
-        t.font.normal * 4.0 * d.bongo_scale.clamp(0.6, 1.8) * if compact { 0.82 } else { 1.0 };
+        t.font.normal * 5.0 * d.bongo_scale.clamp(0.6, 1.8) * if compact { 0.88 } else { 1.0 };
     let footer_h = if w.shelf { shelf_h } else { 0.0 }.max(if show_bongo { bongo_h } else { 0.0 });
     let empty = !(w.weather
         || w.profile
