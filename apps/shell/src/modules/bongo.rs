@@ -282,7 +282,11 @@ pub fn draw(ui: &mut Ui, rect: Rect, animate: bool, avatar_path: &str) {
     if !avatar_path.is_empty()
         && let Some(image) = custom_avatar(avatar_path)
     {
-        ui.p.image_fit(state::image_key(&format!("bongo-custom:{avatar_path}")), &image, rect);
+        ui.p.image_fit(
+            state::image_key(&format!("bongo-custom:{avatar_path}")),
+            &image,
+            rect,
+        );
         return;
     }
     // Keep the bundled mascot visible while a custom image is loading or if

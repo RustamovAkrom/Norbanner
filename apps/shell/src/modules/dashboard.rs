@@ -1725,11 +1725,17 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
     let controls_h = (t.icon.large * 1.55).min(area.h * 0.12).max(t.icon.medium);
     let controls_gap = t.spacing.small;
     let cat_h = if bongo_lane {
-        (area.h * 0.25).min(t.font.normal * 7.2).max(t.font.normal * 4.2)
+        (area.h * 0.25)
+            .min(t.font.normal * 7.2)
+            .max(t.font.normal * 4.2)
     } else {
         0.0
     };
-    let cat_gap = if bongo_lane { t.spacing.extra_small } else { 0.0 };
+    let cat_gap = if bongo_lane {
+        t.spacing.extra_small
+    } else {
+        0.0
+    };
     let controls_top = area.bottom() - controls_h - t.spacing.small;
     let cat_bottom = controls_top - controls_gap;
     let cat_top = cat_bottom - cat_h;
