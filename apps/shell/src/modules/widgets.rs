@@ -483,7 +483,8 @@ fn draw_one(
             let animate =
                 w_ui.config.appearance.anim() > 0.0 && w_ui.config.dashboard.bongo_animation;
             if crate::modules::bongo::ready() {
-                crate::modules::bongo::draw(&mut w_ui, inner, animate);
+                let avatar_path = w_ui.config.dashboard.bongo_avatar.clone();
+                crate::modules::bongo::draw(&mut w_ui, inner, animate, &avatar_path);
             }
         }
         _ => {}
