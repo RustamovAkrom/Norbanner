@@ -448,9 +448,9 @@ fn layout(ui: &Ctx) -> Layout {
             1.0
         }
         * if compact { 0.94 } else { 1.0 };
-    // Keep the mascot with the compact player whenever both widgets are
-    // enabled; the footer then remains a single, full-width Shelf surface.
-    let bongo_in_media = w.bongo && w.media;
+    // Respect the configured placement. If the media widget is hidden,
+    // fall back to the footer so an enabled mascot never disappears.
+    let bongo_in_media = w.bongo && w.media && d.bongo_position == "media";
     let show_bongo = w.bongo && !bongo_in_media;
     let shelf_h = t.font.normal * 4.4 * if compact { 0.88 } else { 1.0 };
     // Give the mascot enough visual weight to balance the music card while
@@ -2983,7 +2983,7 @@ mod tests {
             (size(&ctx), layout(&ctx))
         };
         let (base, base_layout) = measure(&norbanner_config::Config::default());
-        assert!(base_layout.show_media && base_layout.show_bongo && base_layout.bongo_in_media);
+        assert!(base_layout.show_media && base_layout.show_bongo && !base_layout.bongo_in_media);
 
         // Turning off pieces shrinks the drawer and the empty state stays valid.
         let mut config = norbanner_config::Config::default();
