@@ -3,7 +3,7 @@
 //! WIC on a worker thread; its frames keep their own transparency and delays.
 
 use std::{
-    sync::{OnceLock, mpsc},
+    sync::OnceLock,
     thread,
     time::{Duration, Instant},
 };
@@ -43,22 +43,25 @@ struct Frame {
 }
 
 static FRAMES: OnceLock<Vec<Frame>> = OnceLock::new();
+static STARTED: OnceLock<()> = OnceLock::new();
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 
-/// Decoded frames, loaded once in the background so the first draw never
-/// blocks on the image decoder.
-fn frames() -> &'static [Frame] {
-    FRAMES.get_or_init(|| {
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
+/// Starts decoding once on a worker and never waits on the UI thread.
+/// Until WIC finishes, the dashboard simply skips the image for that frame.
+fn frames() -> Option<&'static [Frame]> {
+    if let Some(frames) = FRAMES.get() {
+        return Some(frames);
+    }
+    STARTED.get_or_init(|| {
+        thread::spawn(|| {
             // SAFETY: This worker owns its COM apartment until it exits.
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
-            let _ = tx.send(decode());
+            let _ = FRAMES.set(decode());
         });
-        rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default()
-    })
+    });
+    FRAMES.get().map(Vec::as_slice)
 }
 
 fn gif_delay(hundredths: u32) -> Duration {
@@ -217,7 +220,7 @@ fn decode() -> Vec<Frame> {
 
 /// Index of the frame showing at `now`, honouring each frame's delay.
 pub fn frame_at(now: Instant, animate: bool) -> Option<usize> {
-    let frames = frames();
+    let frames = frames()?;
     if frames.is_empty() {
         return None;
     }
@@ -246,7 +249,9 @@ pub fn frame_at(now: Instant, animate: bool) -> Option<usize> {
 /// Draws the cat contained in `rect`, preserving the original aspect ratio.
 /// The caller decides `animate` from the motion settings of the surface.
 pub fn draw(ui: &mut Ui, rect: Rect, animate: bool) {
-    let frames = frames();
+    let Some(frames) = frames() else {
+        return;
+    };
     let Some(index) = frame_at(ui.now, animate) else {
         return;
     };
@@ -262,7 +267,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, animate: bool) {
 
 /// Whether the embedded animation decoded into at least one frame.
 pub fn ready() -> bool {
-    !frames().is_empty()
+    frames().is_some_and(|frames| !frames.is_empty())
 }
 
 #[cfg(test)]
