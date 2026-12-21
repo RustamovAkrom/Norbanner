@@ -440,7 +440,7 @@ fn layout(ui: &Ctx) -> Layout {
     // meters slim down to make it.
     let front = d.media_style != "classic";
     let media_w = t.dash_media_width
-        * if front { 1.3 } else { 1.0 }
+        * if front { 1.12 } else { 1.0 }
         * d.media_scale.clamp(0.75, 1.5)
         * if d.layout_style == "showcase" {
             1.35
@@ -448,7 +448,9 @@ fn layout(ui: &Ctx) -> Layout {
             1.0
         }
         * if compact { 0.94 } else { 1.0 };
-    let bongo_in_media = w.bongo && w.media && d.bongo_position == "media";
+    // Keep the mascot with the compact player whenever both widgets are
+    // enabled; the footer then remains a single, full-width Shelf surface.
+    let bongo_in_media = w.bongo && w.media;
     let show_bongo = w.bongo && !bongo_in_media;
     let shelf_h = t.font.normal * 4.4 * if compact { 0.88 } else { 1.0 };
     // Give the mascot enough visual weight to balance the music card while
@@ -1180,7 +1182,7 @@ fn media_page(ui: &mut Ui, area: Rect) {
         cover_side,
         cover_side,
     );
-    let spectrum = ui.state.spectrum.bands.clone();
+    let spectrum = ui.state.spectrum.bands;
     draw_cover_visualizer(
         ui,
         (cx, cy),
@@ -1716,24 +1718,28 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
     );
     let track = ui.state.media.as_ref();
     let accent = ui.state.cover_color.unwrap_or(pal.primary);
-    let bongo_when_media = show_bongo && super::bongo::ready();
-    let cover = (area.w * 0.55)
-        .min(area.h * 0.34)
-        .min(t.dash_cover * 1.10)
+    // Reserve a compact lane for BongoCat below the transport controls.
+    // Keeping the lane while the GIF decodes prevents a first-frame layout jump.
+    let bongo_lane = show_bongo;
+    let lane_h = if bongo_lane {
+        (area.h * 0.17)
+            .min(t.font.normal * 5.2)
+            .min(area.h * 0.28)
+            .max(1.0)
+    } else {
+        0.0
+    };
+    let lane_gap = if bongo_lane { t.spacing.small } else { 0.0 };
+    let content_bottom = area.bottom() - lane_h - lane_gap;
+    let content_h = (content_bottom - area.y).max(1.0);
+    let cover = (area.w * 0.46)
+        .min(content_h * 0.28)
+        .min(t.dash_cover * 0.92)
         .max(1.0);
-    if bongo_when_media {
-        // The mascot rests in whichever top corner the cover leaves open,
-        // keeping the original GIF's aspect and frame pacing.
-        let corner = ((area.w - cover) * 0.5 - t.padding.small).max(20.0);
-        let cat_w = corner.min(cover * 0.62).min(t.dash_cover * 0.55).max(20.0);
-        let cat_h = cat_w / super::bongo::ASPECT;
-        let cat = Rect::new(area.right() - cat_w, area.y, cat_w, cat_h);
-        super::bongo::draw(ui, cat, bongo_anim(ui));
-    }
     let cx = area.center().0;
-    let cover_y = area.y + cover * 0.84;
+    let cover_y = area.y + cover * 0.70;
     let cover_rect = Rect::new(cx - cover / 2.0, cover_y - cover / 2.0, cover, cover);
-    let spectrum = ui.state.spectrum.bands.clone();
+    let spectrum = ui.state.spectrum.bands;
     draw_cover_visualizer(
         ui,
         (cx, cover_y),
@@ -1767,7 +1773,7 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
     }
 
     let text_w = (area.w - t.padding.small * 2.0).max(1.0);
-    let title_y = cover_y + cover * 0.80 + t.spacing.medium;
+    let title_y = cover_y + cover * 0.66 + t.spacing.small;
     let title_h = t.font.normal * 1.45;
     let metadata_h = t.font.smaller * 1.25;
     let title = track.map_or_else(
@@ -1797,22 +1803,6 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
         },
     );
     let mut progress_y = title_y + title_h;
-    let album = track.map_or_else(String::new, |track| {
-        if track.album.is_empty() {
-            "Unknown album".to_string()
-        } else {
-            track.album.clone()
-        }
-    });
-    if track.is_some() {
-        ui.p.text(
-            &album,
-            Rect::new(area.x + t.padding.small, progress_y, text_w, metadata_h),
-            TextStyle::new(t.font.smaller).center(),
-            pal.on_surface_variant,
-        );
-        progress_y += metadata_h;
-    }
     if !artist.is_empty() {
         ui.p.text(
             &artist,
@@ -1889,14 +1879,39 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
         }
     }
 
-    let button = (t.icon.medium + t.padding.small * 1.6).min(area.w * 0.22);
+    let button = (t.icon.medium + t.padding.small * 1.4).min(area.w * 0.19);
+    let controls_bottom = if bongo_lane {
+        content_bottom - t.spacing.small
+    } else {
+        area.bottom() - t.spacing.small
+    };
     let controls = Rect::new(
         area.x + t.padding.small,
-        area.bottom() - t.spacing.small - button,
+        controls_bottom - button,
         (area.w - t.padding.small * 2.0).max(1.0),
         button,
     );
     dashboard_transport(ui, controls, accent);
+
+    if bongo_lane {
+        let cat_area = Rect::new(
+            area.x + t.padding.small,
+            content_bottom + lane_gap,
+            (area.w - t.padding.small * 2.0).max(1.0),
+            lane_h,
+        );
+        let cat_w = (cat_area.h * super::bongo::ASPECT)
+            .min(cat_area.w * 0.68)
+            .min(t.dash_cover * 0.76);
+        let cat_h = cat_w / super::bongo::ASPECT;
+        let cat = Rect::new(
+            cat_area.center().0 - cat_w * 0.5,
+            cat_area.center().1 - cat_h * 0.5,
+            cat_w,
+            cat_h,
+        );
+        super::bongo::draw(ui, cat, bongo_anim(ui));
+    }
 }
 
 fn visible_workspaces(desktops: &[Vec<state::DesktopApp>], current: usize) -> Vec<usize> {
@@ -2946,7 +2961,7 @@ mod tests {
             (size(&ctx), layout(&ctx))
         };
         let (base, base_layout) = measure(&norbanner_config::Config::default());
-        assert!(base_layout.show_media && base_layout.show_bongo && !base_layout.bongo_in_media);
+        assert!(base_layout.show_media && base_layout.show_bongo && base_layout.bongo_in_media);
 
         // Turning off pieces shrinks the drawer and the empty state stays valid.
         let mut config = norbanner_config::Config::default();
@@ -2986,7 +3001,7 @@ mod tests {
         config.dashboard.bongo_scale = 1.8;
         assert!(measure(&config).0.1 > base.1);
 
-        // The cat sits in the media card when asked, and falls back to the
+        // The cat joins the media card by default and falls back to the
         // footer when the media card is hidden.
         let mut config = norbanner_config::Config::default();
         config.dashboard.bongo_position = "media".into();
