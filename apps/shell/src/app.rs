@@ -5219,6 +5219,12 @@ impl App {
             }
             Action::SetWallpaper(path) => self.set_wallpaper(path),
             Action::NextWallpaper => self.next_wallpaper(),
+            Action::PickBongoAvatar => {
+                self.close_keyboard_drawers();
+                if let Some(path) = crate::picker::image(self.control, "Choose BongoCat image") {
+                    self.save_config(|config| config.dashboard.bongo_avatar = path);
+                }
+            }
             Action::PickLiveWallpaper => {
                 self.close_keyboard_drawers();
                 self.pick_live_wallpaper(self.control);

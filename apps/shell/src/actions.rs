@@ -173,6 +173,8 @@ pub enum Action {
     SetWallpaper(std::path::PathBuf),
     /// The wallpaper after the one set now, in the wallpapers folder.
     NextWallpaper,
+    /// Opens the image picker for the dashboard BongoCat avatar.
+    PickBongoAvatar,
     /// Asks for a GIF or a video to play as the wallpaper.
     PickLiveWallpaper,
     /// Takes the animated wallpaper off.
