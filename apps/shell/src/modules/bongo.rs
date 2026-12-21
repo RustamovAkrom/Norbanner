@@ -256,7 +256,7 @@ fn custom_avatar(path: &str) -> Option<IconImage> {
     let requested = AVATAR_REQUESTED.get_or_init(|| Mutex::new(String::new()));
     let loaded = AVATAR_IMAGE.get_or_init(|| Mutex::new(None));
     let mut requested_path = requested.lock().ok()?;
-    if requested_path != path {
+    if requested_path.as_str() != path {
         *requested_path = path.to_owned();
         let path = path.to_owned();
         thread::spawn(move || {
