@@ -91,13 +91,15 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         ui.p.rect(
             tile,
             t.rounding.small,
-            pal.surface_container_high.with_alpha(if over { 0.42 } else { 0.20 }),
+            pal.surface_container_high
+                .with_alpha(if over { 0.42 } else { 0.20 }),
         );
         ui.p.outline(
             tile.inset(0.5),
             t.rounding.small,
             1.0,
-            pal.outline_variant.with_alpha(if over { 0.34 } else { 0.12 }),
+            pal.outline_variant
+                .with_alpha(if over { 0.34 } else { 0.12 }),
         );
         let picture = Rect::new(tile.x, tile.y, tile.w, tile.h - label_h).inset(1.5);
         if let Some(image) = shelf.thumbs.get(path) {
