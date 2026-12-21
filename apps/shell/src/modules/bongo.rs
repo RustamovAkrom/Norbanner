@@ -3,7 +3,8 @@
 //! WIC on a worker thread; its frames keep their own transparency and delays.
 
 use std::{
-    sync::OnceLock,
+    path::Path,
+    sync::{Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -246,9 +247,44 @@ pub fn frame_at(now: Instant, animate: bool) -> Option<usize> {
     Some(frames.len() - 1)
 }
 
-/// Draws the cat contained in `rect`, preserving the original aspect ratio.
-/// The caller decides `animate` from the motion settings of the surface.
-pub fn draw(ui: &mut Ui, rect: Rect, animate: bool) {
+static AVATAR_REQUESTED: OnceLock<Mutex<String>> = OnceLock::new();
+static AVATAR_IMAGE: OnceLock<Mutex<Option<(String, IconImage)>>> = OnceLock::new();
+
+/// Loads a user-selected image off the render thread. The bundled animated
+/// GIF remains the fallback when no custom avatar is configured.
+fn custom_avatar(path: &str) -> Option<IconImage> {
+    let requested = AVATAR_REQUESTED.get_or_init(|| Mutex::new(String::new()));
+    let loaded = AVATAR_IMAGE.get_or_init(|| Mutex::new(None));
+    let mut requested_path = requested.lock().ok()?;
+    if requested_path != path {
+        *requested_path = path.to_owned();
+        let path = path.to_owned();
+        thread::spawn(move || {
+            // SAFETY: WIC thumbnail decoding owns this worker's COM apartment.
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            if let Some(image) = norbanner_shell::wallpaper::preview(Path::new(&path), 256)
+                && let Ok(mut slot) = loaded.lock()
+            {
+                *slot = Some((path, image));
+            }
+        });
+        return None;
+    }
+    drop(requested_path);
+    let slot = loaded.lock().ok()?;
+    let (loaded_path, image) = slot.as_ref()?;
+    (loaded_path == path).then(|| image.clone())
+}
+
+/// Draws the selected avatar, or the bundled animated cat when no custom
+/// image is configured. User image decoding never blocks the render thread.
+pub fn draw(ui: &mut Ui, rect: Rect, animate: bool, avatar_path: &str) {
+    if !avatar_path.is_empty() {
+        if let Some(image) = custom_avatar(avatar_path) {
+            ui.p.image_fit(state::image_key(&format!("bongo-custom:{avatar_path}")), &image, rect);
+        }
+        return;
+    }
     let Some(frames) = frames() else {
         return;
     };
