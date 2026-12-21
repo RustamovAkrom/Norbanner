@@ -279,12 +279,14 @@ fn custom_avatar(path: &str) -> Option<IconImage> {
 /// Draws the selected avatar, or the bundled animated cat when no custom
 /// image is configured. User image decoding never blocks the render thread.
 pub fn draw(ui: &mut Ui, rect: Rect, animate: bool, avatar_path: &str) {
-    if !avatar_path.is_empty() {
-        if let Some(image) = custom_avatar(avatar_path) {
-            ui.p.image_fit(state::image_key(&format!("bongo-custom:{avatar_path}")), &image, rect);
-        }
+    if !avatar_path.is_empty()
+        && let Some(image) = custom_avatar(avatar_path)
+    {
+        ui.p.image_fit(state::image_key(&format!("bongo-custom:{avatar_path}")), &image, rect);
         return;
     }
+    // Keep the bundled mascot visible while a custom image is loading or if
+    // the selected file cannot be decoded.
     let Some(frames) = frames() else {
         return;
     };
