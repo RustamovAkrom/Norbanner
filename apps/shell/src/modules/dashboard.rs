@@ -1144,9 +1144,9 @@ fn dashboard_transport(ui: &mut Ui, row: Rect, accent: norbanner_theme::Color) {
             ui.icon_button(
                 button,
                 glyph,
-                small * 0.75,
+                small * 0.72,
                 1.0,
-                None,
+                Some(pal.surface_container_high.with_alpha(0.78)),
                 pal.on_surface,
                 Action::Media(control),
             );
@@ -1902,12 +1902,8 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
             cat_w,
             cat_image_h,
         );
-        super::bongo::draw(
-            ui,
-            cat,
-            bongo_anim(ui),
-            &ui.config.dashboard.bongo_avatar,
-        );
+        let avatar_path = ui.config.dashboard.bongo_avatar.clone();
+        super::bongo::draw(ui, cat, bongo_anim(ui), &avatar_path);
 
         let edit_size = (t.icon.small * 1.15).max(t.font.normal * 1.6);
         let edit = Rect::new(
