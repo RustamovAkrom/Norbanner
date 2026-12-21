@@ -943,7 +943,8 @@ fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
                 bw,
                 bh,
             );
-            super::bongo::draw(ui, image, bongo_anim(ui));
+            let avatar_path = ui.config.dashboard.bongo_avatar.clone();
+            super::bongo::draw(ui, image, bongo_anim(ui), &avatar_path);
         }
         Rect::new(area.x, area.y, area.w, (area.h - l.footer_h - gap).max(1.0))
     } else {
