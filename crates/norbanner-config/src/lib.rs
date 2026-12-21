@@ -419,6 +419,8 @@ section!(
         responsive: bool = true,
         /// Where the bongo cat sits: `footer` or `media`.
         bongo_position: String = "footer".into(),
+        /// Optional custom image or GIF shown instead of the bundled BongoCat.
+        bongo_avatar: String = String::new(),
         /// Animates the bongo cat's frames.
         bongo_animation: bool = true,
     }
