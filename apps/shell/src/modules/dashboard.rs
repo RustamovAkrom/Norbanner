@@ -1100,9 +1100,9 @@ fn dashboard_transport(ui: &mut Ui, row: Rect, accent: norbanner_theme::Color) {
     let track = ui.state.media.clone();
     let track = track.as_ref();
     let (cx, cy) = row.center();
-    let size = row.h.min(row.w / 3.0);
-    let small = size * 0.72;
-    let step = (size * 1.5).min(row.w / 3.0);
+    let size = (row.h * 0.82).min(row.w * 0.25).max(1.0);
+    let small = (size * 0.78).max(row.h * 0.62);
+    let step = (size * 1.55).min(row.w * 0.34);
     let playing = track.is_some_and(|track| track.playing);
     let play = Rect::new(cx - size / 2.0, cy - size / 2.0, size, size);
 
@@ -1721,23 +1721,29 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
     // Reserve a compact lane for BongoCat below the transport controls.
     // Keeping the lane while the GIF decodes prevents a first-frame layout jump.
     let bongo_lane = show_bongo;
-    let lane_h = if bongo_lane {
-        (area.h * 0.17)
-            .min(t.font.normal * 5.2)
-            .min(area.h * 0.28)
-            .max(1.0)
+    let controls_h = (t.icon.large * 1.55).min(area.h * 0.12).max(t.icon.medium);
+    let controls_gap = t.spacing.small;
+    let cat_h = if bongo_lane {
+        (area.h * 0.25).min(t.font.normal * 7.2).max(t.font.normal * 4.2)
     } else {
         0.0
     };
-    let lane_gap = if bongo_lane { t.spacing.small } else { 0.0 };
-    let content_bottom = area.bottom() - lane_h - lane_gap;
+    let cat_gap = if bongo_lane { t.spacing.extra_small } else { 0.0 };
+    let controls_top = area.bottom() - controls_h - t.spacing.small;
+    let cat_bottom = controls_top - controls_gap;
+    let cat_top = cat_bottom - cat_h;
+    let content_bottom = if bongo_lane {
+        cat_top - cat_gap
+    } else {
+        controls_top - controls_gap
+    };
     let content_h = (content_bottom - area.y).max(1.0);
-    let cover = (area.w * 0.46)
-        .min(content_h * 0.28)
-        .min(t.dash_cover * 0.92)
+    let cover = (area.w * 0.48)
+        .min(content_h * 0.31)
+        .min(t.dash_cover * 0.96)
         .max(1.0);
     let cx = area.center().0;
-    let cover_y = area.y + cover * 0.70;
+    let cover_y = area.y + cover * 0.58;
     let cover_rect = Rect::new(cx - cover / 2.0, cover_y - cover / 2.0, cover, cover);
     let spectrum = ui.state.spectrum.bands;
     draw_cover_visualizer(
@@ -1773,7 +1779,7 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
     }
 
     let text_w = (area.w - t.padding.small * 2.0).max(1.0);
-    let title_y = cover_y + cover * 0.66 + t.spacing.small;
+    let title_y = cover_y + cover * 0.60 + t.spacing.extra_small;
     let title_h = t.font.normal * 1.45;
     let metadata_h = t.font.smaller * 1.25;
     let title = track.map_or_else(
@@ -1879,39 +1885,36 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
         }
     }
 
-    let button = (t.icon.medium + t.padding.small * 1.4).min(area.w * 0.19);
-    let controls_bottom = if bongo_lane {
-        content_bottom - t.spacing.small
-    } else {
-        area.bottom() - t.spacing.small
-    };
-    let controls = Rect::new(
-        area.x + t.padding.small,
-        controls_bottom - button,
-        (area.w - t.padding.small * 2.0).max(1.0),
-        button,
-    );
-    dashboard_transport(ui, controls, accent);
-
     if bongo_lane {
         let cat_area = Rect::new(
             area.x + t.padding.small,
-            content_bottom + lane_gap,
+            cat_top,
             (area.w - t.padding.small * 2.0).max(1.0),
-            lane_h,
+            cat_h,
         );
         let cat_w = (cat_area.h * super::bongo::ASPECT)
-            .min(cat_area.w * 0.68)
-            .min(t.dash_cover * 0.76);
-        let cat_h = cat_w / super::bongo::ASPECT;
+            .min(cat_area.w * 0.82)
+            .min(t.dash_cover * 1.12);
+        let cat_image_h = cat_w / super::bongo::ASPECT;
         let cat = Rect::new(
             cat_area.center().0 - cat_w * 0.5,
-            cat_area.center().1 - cat_h * 0.5,
+            cat_area.center().1 - cat_image_h * 0.5,
             cat_w,
-            cat_h,
+            cat_image_h,
         );
         super::bongo::draw(ui, cat, bongo_anim(ui));
     }
+
+    // A single, centered transport group sits beneath the mascot. The
+    // primary action has a solid accent surface and the skip actions use
+    // larger, softly filled hit targets for reliable pointer interaction.
+    let controls = Rect::new(
+        area.x + t.padding.small,
+        controls_top,
+        (area.w - t.padding.small * 2.0).max(1.0),
+        controls_h,
+    );
+    dashboard_transport(ui, controls, accent);
 }
 
 fn visible_workspaces(desktops: &[Vec<state::DesktopApp>], current: usize) -> Vec<usize> {
