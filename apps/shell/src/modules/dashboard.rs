@@ -1722,7 +1722,10 @@ fn dashboard_media(ui: &mut Ui, rect: Rect, show_bongo: bool) {
     // Keeping the lane while the GIF decodes prevents a first-frame layout jump.
     let bongo_lane = show_bongo;
     let lane_h = if bongo_lane {
-        (area.h * 0.17).clamp(t.font.normal * 3.2, t.font.normal * 5.2)
+        (area.h * 0.17)
+            .min(t.font.normal * 5.2)
+            .min(area.h * 0.28)
+            .max(1.0)
     } else {
         0.0
     };
