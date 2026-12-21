@@ -38,6 +38,16 @@ pub fn animation(owner: HWND, title: &str) -> Option<String> {
     )
 }
 
+/// Asks for an image to use as the dashboard mascot.
+pub fn image(owner: HWND, title: &str) -> Option<String> {
+    pick(
+        owner,
+        title,
+        w!("Images and GIFs"),
+        w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif"),
+    )
+}
+
 /// Asks for a folder and returns its path, or `None` when cancelled. Blocks
 /// until the picker closes; needs COM.
 pub fn folder(owner: HWND, title: &str) -> Option<String> {
