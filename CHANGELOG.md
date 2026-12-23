@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.38]
+
+### English
+
+- **Smoother notification popups**: the stack unfolds and folds up instead of jumping, a thin line shows the time left and stops while the pointer rests on it, and each popup is as tall as its text.
+- **App icons in the Notification Center**.
+
+### Español
+
+- **Avisos más fluidos**: la pila se abre y se pliega sin saltos, una línea fina muestra el tiempo que queda y se detiene bajo el puntero, y cada aviso mide lo que su texto.
+- **Iconos de las aplicaciones en el centro de notificaciones**.
+
 ## [0.2.37]
 
 ### English

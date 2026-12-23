@@ -1708,6 +1708,7 @@ fn corner_panels() -> Result<()> {
                 more: 2,
                 stay: Duration::from_secs(7),
             }),
+            life: crate::modules::notice::Life::default(),
         });
         // An earlier one stays under it.
         if let Some(mut before) = state.notice.clone() {

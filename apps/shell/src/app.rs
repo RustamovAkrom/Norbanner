@@ -5192,7 +5192,7 @@ impl App {
                 self.mark_all_dirty();
             }
             Action::CloseNotice(index) => {
-                self.state.close_notice(index);
+                self.state.dismiss_notice(index, Instant::now());
                 self.mark_all_dirty();
             }
             Action::MuteNotifications(application) => {
@@ -6823,9 +6823,11 @@ impl App {
                 }
                 if self.state.notice.is_some() {
                     let state = &mut self.state;
-                    if hovered {
-                        for notice in state.notice.iter_mut().chain(&mut state.earlier) {
+                    for notice in state.notice.iter_mut().chain(&mut state.earlier) {
+                        if hovered {
                             notice.hold(now);
+                        } else {
+                            notice.release();
                         }
                     }
                     state.earlier.retain(|notice| notice.alive(now));
@@ -7371,6 +7373,7 @@ impl App {
             at: Instant::now(),
             action: None,
             from: None,
+            life: crate::modules::notice::Life::default(),
         };
         let room = self.config.quick_actions.popup_stack as usize;
         self.state.push_notice(notice, room);
@@ -7440,11 +7443,7 @@ impl App {
                     body.push('\n');
                     body.push_str(&item.body.replace('\n', " "));
                 }
-                let icon = match item.app_id.as_str() {
-                    "" => String::new(),
-                    id if id.to_lowercase().ends_with(".exe") => id.to_string(),
-                    id => format!("shell:AppsFolder\\{id}"),
-                };
+                let icon = item.icon_key();
                 crate::modules::notice::Notice {
                     kind: crate::modules::notice::Kind::Message,
                     title: item.title.clone(),
@@ -7457,6 +7456,7 @@ impl App {
                         more: 0,
                         stay,
                     }),
+                    life: crate::modules::notice::Life::default(),
                 }
             })
             .collect();

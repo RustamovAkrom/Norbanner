@@ -794,6 +794,16 @@ impl<'a> Painter<'a> {
         (metrics.widthIncludingTrailingWhitespace, metrics.height)
     }
 
+    /// The height `text` takes in `style` wrapped to `width`.
+    pub fn wrapped_height(&mut self, text: &str, style: TextStyle, width: f32) -> f32 {
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        match self.layout(text, style.wrap(), width, 2048.0) {
+            // SAFETY: Out-pointer is a valid local.
+            Some(layout) if unsafe { layout.GetMetrics(&mut metrics) }.is_ok() => metrics.height,
+            _ => style.size * 1.2,
+        }
+    }
+
     /// Draws `text` in `rect`, vertically centred, aligned horizontally per
     /// `style`, ellipsised if too wide.
     pub fn text(&mut self, text: &str, rect: Rect, style: TextStyle, c: Color) {

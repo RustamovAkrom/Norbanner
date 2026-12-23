@@ -2,7 +2,10 @@
 //! corner of the main screen: a new notification, what was done, or why
 //! something could not be done. It stays a moment and leaves on its own.
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 use norbanner_core::geom::Rect;
 use norbanner_theme::Color;
@@ -61,6 +64,18 @@ pub struct Notice {
     pub action: Option<Action>,
     /// Set for another app's notification.
     pub from: Option<Source>,
+    pub life: Life,
+}
+
+/// What happened to a notice since it came.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Life {
+    /// Its age while the pointer rests on the stack.
+    held: Option<Duration>,
+    /// Closed by hand: on its way out, whatever rests on it.
+    closing: bool,
+    /// The lines its text takes, measured when first drawn; 0 until then.
+    lines: Cell<u8>,
 }
 
 impl Notice {
@@ -77,11 +92,45 @@ impl Notice {
         }
     }
 
-    /// Keeps it up, as long as the pointer rests on it.
+    /// Keeps it as it is while the pointer rests on it, with at least a
+    /// second left once it goes.
     pub fn hold(&mut self, now: Instant) {
-        if let Some(fresh) = now.checked_sub(Duration::from_secs(1)) {
-            self.at = self.at.max(fresh);
+        if self.life.closing {
+            return;
         }
+        let age = now.saturating_duration_since(self.at);
+        let most = self.shown().saturating_sub(Duration::from_secs(1));
+        let held = *self.life.held.get_or_insert(age.min(most));
+        if let Some(at) = now.checked_sub(held) {
+            self.at = at;
+        }
+    }
+
+    /// The pointer has left: time runs again.
+    pub fn release(&mut self) {
+        self.life.held = None;
+    }
+
+    /// Sends it back the way it came.
+    pub fn dismiss(&mut self, now: Instant) {
+        let out = self.shown().saturating_sub(LEAVING);
+        if !self.life.closing
+            && let Some(at) = now.checked_sub(out)
+        {
+            self.at = self.at.min(at);
+            self.life.closing = true;
+        }
+    }
+
+    #[must_use]
+    pub fn closing(&self) -> bool {
+        self.life.closing
+    }
+
+    /// The part of its time still to run, from 1 down to 0.
+    fn left(&self, now: Instant) -> f32 {
+        let age = now.saturating_duration_since(self.at).as_secs_f32();
+        (1.0 - age / self.shown().as_secs_f32().max(0.001)).clamp(0.0, 1.0)
     }
 
     /// Whether it still shows (with a frame to spare, which clears it).
@@ -97,7 +146,7 @@ impl Notice {
         let age = now.saturating_duration_since(self.at).as_secs_f32();
         let left = (self.shown().as_secs_f32() - age).max(0.0);
         let come = 1.0 - (1.0 - (age / 0.32).min(1.0)).powi(3);
-        let go = (left / 0.22).min(1.0);
+        let go = (left / LEAVING.as_secs_f32()).min(1.0);
         come * go * (2.0 - go)
     }
 
@@ -105,16 +154,40 @@ impl Notice {
     #[must_use]
     pub fn size(&self, t: &Tokens) -> (f32, f32) {
         let w = t.font.normal * 25.0;
-        // Without a painter the lines are counted by their letters.
-        let per_line = ((w - text_left(t) - pad(t)) / (t.font.small * 0.55)).max(1.0);
-        let lines: f32 = self
-            .body
-            .lines()
-            .map(|line| (line.chars().count() as f32 / per_line).ceil().max(1.0))
-            .sum();
-        let text = t.font.normal * 1.5 + lines.min(4.0) * t.font.small * 1.4;
+        // Until it has been drawn, the lines are guessed by the letters.
+        let lines = match self.life.lines.get() {
+            0 => {
+                let per_line = (body_width(t, w) / (t.font.small * 0.55)).max(1.0);
+                self.body
+                    .lines()
+                    .map(|line| (line.chars().count() as f32 / per_line).ceil().max(1.0))
+                    .sum()
+            }
+            measured => f32::from(measured),
+        };
+        let text = t.font.normal * 1.5 + lines.min(LINES) * t.font.small * 1.4;
         (w, text.max(dot(t)) + pad(t) * 2.0)
     }
+}
+
+/// How long a notice takes to leave.
+const LEAVING: Duration = Duration::from_millis(220);
+
+/// The most lines of body a notice shows.
+const LINES: f32 = 4.0;
+
+fn body_width(t: &Tokens, width: f32) -> f32 {
+    width - text_left(t) - pad(t)
+}
+
+/// How much of each notice of a stack is unfolded: all of one that is out as
+/// far as the furthest, less of one still coming or already going.
+#[must_use]
+pub fn shares<'a>(stack: impl Iterator<Item = &'a Notice>, now: Instant) -> (f32, Vec<f32>) {
+    let out: Vec<f32> = stack.map(|notice| notice.progress(now)).collect();
+    let most = out.iter().copied().fold(0.0, f32::max);
+    let shares = out.iter().map(|p| if most > 0.0 { p / most } else { 0.0 });
+    (most, shares.collect())
 }
 
 fn pad(t: &Tokens) -> f32 {
@@ -153,21 +226,45 @@ pub fn draw(ui: &mut Ui, area: Rect) {
         ui.p.rect(plate, t.rounding.large, tint.with_alpha(0.72));
         ui.p.outline(plate, t.rounding.large, 1.5, pal.primary.with_alpha(0.6));
     }
-    let mut y = area.y;
     let earlier = ui.state.earlier.clone();
-    for (index, notice) in std::iter::once(&newest).chain(&earlier).enumerate() {
+    let stack = || std::iter::once(&newest).chain(&earlier);
+    // Measured once, on the real text, for the next layout.
+    let originals = ui.state.notice.iter().chain(&ui.state.earlier);
+    let style = TextStyle::new(t.font.small).wrap();
+    for notice in originals.filter(|n| n.life.lines.get() == 0 && !n.body.is_empty()) {
+        let width = body_width(&t, area.w);
+        let height = ui.p.wrapped_height(&notice.body, style, width);
+        let lines = (height / (t.font.small * 1.33)).round().clamp(1.0, LINES);
+        notice.life.lines.set(lines as u8);
+    }
+    let now = Instant::now();
+    let (_, shares) = shares(stack(), now);
+    let mut y = area.y;
+    for ((index, notice), share) in stack().enumerate().zip(shares) {
         let h = notice.size(&t).1;
-        if index > 0 {
-            let line = Rect::new(area.x + pad(&t), y, area.w - pad(&t) * 2.0, 1.0);
-            ui.p.rect(line, 0.0, look.dim.fade(0.25));
+        let slot = Rect::new(area.x, y, area.w, h * share);
+        if slot.h >= 1.0 {
+            ui.p.clip(slot);
+            if index > 0 {
+                let line = Rect::new(area.x + pad(&t), y, area.w - pad(&t) * 2.0, 1.0);
+                ui.p.rect(line, 0.0, look.dim.fade(0.25));
+            }
+            entry(
+                ui,
+                Rect::new(area.x, y, area.w, h),
+                notice,
+                index,
+                &look,
+                now,
+            );
+            ui.p.unclip();
         }
-        entry(ui, Rect::new(area.x, y, area.w, h), notice, index, &look);
-        y += h;
+        y += slot.h;
     }
 }
 
 /// One notice of the stack, `index` from the newest.
-fn entry(ui: &mut Ui, area: Rect, notice: &Notice, index: usize, look: &Look) {
+fn entry(ui: &mut Ui, area: Rect, notice: &Notice, index: usize, look: &Look, now: Instant) {
     let t = *ui.t;
     let pal = *ui.pal;
     let (glyph, ink) = match notice.kind {
@@ -228,6 +325,14 @@ fn entry(ui: &mut Ui, area: Rect, notice: &Notice, index: usize, look: &Look) {
         TextStyle::new(t.font.normal).weight(650.0),
         look.text,
     );
+    // The time a popup has left, running out along its foot.
+    if notice.from.is_some() && !notice.closing() {
+        let full = area.w - pad(&t) * 2.0;
+        let bar = Rect::new(area.x + pad(&t), area.bottom() - 9.0, full, 2.0);
+        ui.p.rect(bar, 1.0, look.dim.fade(0.18));
+        let run = Rect::new(bar.x, bar.y, full * notice.left(now), bar.h);
+        ui.p.rect(run, 1.0, ink.with_alpha(0.8));
+    }
     if !notice.body.is_empty() {
         ui.p.text(
             &notice.body,
@@ -261,12 +366,36 @@ mod tests {
             at: Instant::now(),
             action: None,
             from: None,
+            life: crate::modules::notice::Life::default(),
         };
         let done = notice(Kind::Done, "");
         let failed = notice(Kind::Failed, "why");
         assert!(failed.shown() > done.shown());
         assert!(done.alive(done.at));
         assert!(!done.alive(done.at + done.shown() + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn time_stands_still_under_the_pointer_and_a_closed_one_leaves() {
+        let start = Instant::now();
+        let mut notice = Notice {
+            kind: Kind::Message,
+            title: "t".into(),
+            body: String::new(),
+            at: start,
+            action: None,
+            from: None,
+            life: Life::default(),
+        };
+        notice.hold(start + Duration::from_secs(2));
+        let left = notice.left(start + Duration::from_secs(2));
+        notice.hold(start + Duration::from_secs(30));
+        assert!((notice.left(start + Duration::from_secs(30)) - left).abs() < 0.001);
+        let gone = start + Duration::from_secs(31);
+        notice.release();
+        notice.dismiss(gone);
+        notice.hold(gone + Duration::from_secs(1));
+        assert!(!notice.alive(gone + Duration::from_secs(1)));
     }
 
     #[test]
@@ -279,6 +408,7 @@ mod tests {
             at: start,
             action: None,
             from: None,
+            life: crate::modules::notice::Life::default(),
         };
         let later = start + Duration::from_secs(60);
         notice.hold(later);
