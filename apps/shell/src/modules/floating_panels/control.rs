@@ -1,7 +1,10 @@
 //! The Control Center: one sheet with Keep Awake, the Screen Recorder, the
 //! saved recordings and the quick toggles.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use norbanner_core::geom::Rect;
 use norbanner_shell::quick_toggles::{ToggleKind, ToggleValue};
@@ -448,14 +451,52 @@ fn quick(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, state: &SystemState) {
     }
 }
 
+/// How long a switch takes to turn over.
+const TURN: Duration = Duration::from_millis(220);
+
+thread_local! {
+    /// Each switch as last drawn, and when it turned.
+    static TURNS: RefCell<Vec<(&'static str, bool, Option<Instant>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// How far the switch `name` is towards on, from 0 to 1: it travels there
+/// after a change, and is simply there when first seen.
+fn turned(name: &'static str, on: bool, now: Instant) -> f32 {
+    TURNS.with_borrow_mut(|turns| {
+        let at = turns.iter().position(|turn| turn.0 == name);
+        let at = at.unwrap_or_else(|| {
+            turns.push((name, on, None));
+            turns.len() - 1
+        });
+        let turn = &mut turns[at];
+        if turn.1 != on {
+            (turn.1, turn.2) = (on, Some(now));
+        }
+        let gone = turn.2.map_or(1.0, |since| {
+            (now.saturating_duration_since(since).as_secs_f32() / TURN.as_secs_f32()).min(1.0)
+        });
+        let eased = 1.0 - (1.0 - gone).powi(3);
+        if on { eased } else { 1.0 - eased }
+    })
+}
+
+/// Whether a switch is still turning over, so frames are wanted.
+pub fn settling(now: Instant) -> bool {
+    TURNS.with_borrow(|turns| {
+        turns
+            .iter()
+            .filter_map(|turn| turn.2)
+            .any(|since| now.saturating_duration_since(since) < TURN + TURN / 4)
+    })
+}
+
 /// The shell's own switch, drawn like Windows' toggles beside it.
 fn game_mode(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, on: bool, font: f32) {
-    let radius = if on { RADIUS } else { rect.h / 2.0 };
-    let (fill, ink) = if on {
-        (look.accent, look.on_accent)
-    } else {
-        (look.tile, look.text)
-    };
+    let part = turned("game", on, ui.now);
+    let radius = rect.h / 2.0 + (RADIUS - rect.h / 2.0) * part;
+    let fill = look.tile.mix(look.accent, part);
+    let ink = look.text.mix(look.on_accent, part);
     ui.p.rect(rect, radius, fill);
     ui.button(rect, radius, ink, Action::ToggleGameMode);
     let (cx, cy) = rect.center();
@@ -498,21 +539,10 @@ fn toggle(
     };
     let fade = if gone { 0.45 } else { 1.0 };
     // A pill when off; its corners tighten and it fills when on.
-    let radius = if on { RADIUS } else { rect.h / 2.0 };
-    ui.p.rect(
-        rect,
-        radius,
-        if on {
-            look.accent
-        } else {
-            look.tile.fade(fade)
-        },
-    );
-    let ink = if on {
-        look.on_accent
-    } else {
-        look.text.fade(fade)
-    };
+    let part = turned(label, on, ui.now);
+    let radius = rect.h / 2.0 + (RADIUS - rect.h / 2.0) * part;
+    ui.p.rect(rect, radius, look.tile.fade(fade).mix(look.accent, part));
+    let ink = look.text.fade(fade).mix(look.on_accent, part);
     if !view.busy && !gone {
         ui.button(rect, radius, ink, Action::QuickToggle(kind));
     }

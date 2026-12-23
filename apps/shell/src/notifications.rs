@@ -52,6 +52,18 @@ pub struct NotificationItem {
     pub created_unix_seconds: i64,
 }
 
+impl NotificationItem {
+    /// The sending app's key among the shell's app icons; empty when unknown.
+    #[must_use]
+    pub fn icon_key(&self) -> String {
+        match self.app_id.as_str() {
+            "" => String::new(),
+            id if id.to_lowercase().ends_with(".exe") => id.to_string(),
+            id => format!("shell:AppsFolder\\{id}"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotificationState {
     pub access: NotificationAccess,

@@ -631,6 +631,7 @@ impl SystemState {
     pub fn push_notice(&mut self, mut notice: crate::modules::notice::Notice, room: usize) {
         if let Some(before) = self.notice.take()
             && before.from.is_some()
+            && !before.closing()
         {
             self.earlier.insert(0, before);
         }
@@ -653,6 +654,15 @@ impl SystemState {
             }
         } else {
             self.notice = (!self.earlier.is_empty()).then(|| self.earlier.remove(0));
+        }
+    }
+
+    /// Sends a notice away, counted from the newest: it folds up, then
+    /// goes.
+    pub fn dismiss_notice(&mut self, index: usize, now: std::time::Instant) {
+        let mut stack = self.notice.iter_mut().chain(&mut self.earlier);
+        if let Some(notice) = stack.nth(index) {
+            notice.dismiss(now);
         }
     }
 
@@ -791,6 +801,7 @@ mod notice_stack {
                 more: 0,
                 stay: Duration::from_secs(7),
             }),
+            life: crate::modules::notice::Life::default(),
         }
     }
 

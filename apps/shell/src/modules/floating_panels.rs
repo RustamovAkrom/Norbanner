@@ -3,6 +3,7 @@
 //! sharing one look.
 
 mod control;
+pub use control::settling;
 mod notices;
 pub mod style;
 

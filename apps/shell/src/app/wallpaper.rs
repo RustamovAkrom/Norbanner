@@ -51,6 +51,7 @@ impl App {
                 at: Instant::now(),
                 action: None,
                 from: None,
+                life: crate::modules::notice::Life::default(),
             });
         }
         self.mark_all_dirty();

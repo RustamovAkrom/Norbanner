@@ -1106,8 +1106,11 @@ impl Screen {
                 // that is furthest.
                 let stack = || std::iter::once(notice).chain(&ctx.state.earlier);
                 let (width, _) = notice.size(ctx.t);
-                let height = stack().map(|n| n.size(ctx.t).1).sum();
-                let progress = stack().map(|n| n.progress(now)).fold(0.0, f32::max);
+                let (progress, shares) = crate::modules::notice::shares(stack(), now);
+                let height = stack()
+                    .zip(shares)
+                    .map(|(n, share)| n.size(ctx.t).1 * share)
+                    .sum();
                 let rect = in_corner(inner, corner, (width, height), (0.0, lift));
                 melt_into_frame(
                     floating_placement_from_corner(rect, progress, floating_radius, corner),

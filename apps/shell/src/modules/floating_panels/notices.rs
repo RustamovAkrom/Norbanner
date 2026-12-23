@@ -228,18 +228,27 @@ fn card(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, group: &Group<'_>, open: b
     );
 
     let badge = Rect::new(rect.x + CARD_PAD, rect.y + CARD_PAD, BADGE, BADGE);
-    ui.p.rect(badge, BADGE / 2.0, look.tonal);
-    let initial: String = group
-        .application
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .map_or_else(|| "•".into(), |c| c.to_uppercase().collect());
-    ui.p.text(
-        &initial,
-        badge,
-        TextStyle::new(font * 1.15).weight(700.0).center(),
-        look.on_tonal,
-    );
+    // The application's icon, or its initial while it has none.
+    let key = group.items[0].icon_key();
+    let logo = (!key.is_empty())
+        .then(|| ui.state.icons.get(&key))
+        .flatten();
+    if let Some(image) = logo {
+        ui.p.image_fit(crate::state::image_key(&key), &image, badge);
+    } else {
+        ui.p.rect(badge, BADGE / 2.0, look.tonal);
+        let initial: String = group
+            .application
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .map_or_else(|| "•".into(), |c| c.to_uppercase().collect());
+        ui.p.text(
+            &initial,
+            badge,
+            TextStyle::new(font * 1.15).weight(700.0).center(),
+            look.on_tonal,
+        );
+    }
 
     let x = badge.right() + 10.0;
     let right = rect.right() - CARD_PAD;
