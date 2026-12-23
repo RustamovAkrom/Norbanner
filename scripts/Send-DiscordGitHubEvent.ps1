@@ -17,7 +17,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $Webhook) { Write-Host 'DISCORD_WEBHOOK_GITHUB is not set; skipping.'; exit 0 }
+if (-not $Webhook) { Write-Host 'The Discord webhook is not set; skipping.'; exit 0 }
 
 $event = Get-Content $EventPath -Raw -Encoding utf8 | ConvertFrom-Json -Depth 20
 $action = $event.action

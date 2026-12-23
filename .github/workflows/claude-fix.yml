@@ -43,9 +43,27 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The Discord messages use the scripts of the commit this run started
+      # from, fetched again in each step: never files Claude may have edited.
+      - name: Tell Discord that Claude started
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$DISCORD_BOT_TOKEN" ] || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/contents/scripts/discord_reactions.py?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/discord_reactions.py"
+          python3 "$RUNNER_TEMP/discord_reactions.py" claude-start "$ISSUE" "$RUN_URL"
+
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # discord-reactions.yml starts this workflow with the workflow token.
+          # Only workflow_dispatch starts it, so no one else can.
+          allowed_bots: github-actions
           prompt: |
             Fix GitHub issue #${{ inputs.issue }} of this repository (Norbanner, a Windows desktop shell in Rust with a Tauri settings app).
 
@@ -57,10 +75,13 @@ jobs:
                If the repository keeps a CHANGELOG entry for unreleased changes, add one in English and Spanish like the others.
             4. Create the branch `claude/issue-${{ inputs.issue }}`, commit with a clear message, and push it.
             5. Open a pull request against main with `gh pr create`, in English, whose body starts with
-               "Fixes #${{ inputs.issue }}" and explains what changed and why.
+               "Fixes #${{ inputs.issue }}" and explains what changed and why. End the body with a section
+               `## Resumen en español`: 2 to 5 short bullets in Spanish for the team, saying what changes for
+               the user and which parts of the app were touched.
 
             If the issue is unclear, is not a bug or request for this code, or you cannot fix it with confidence,
-            do not open a pull request: leave a short comment on the issue with `gh issue comment` explaining why.
+            do not open a pull request: leave a short comment on the issue with `gh issue comment`, in English
+            followed by Spanish, explaining why.
           claude_args: |
             --permission-mode default
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr create:*),Bash(gh pr view:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git checkout:*),Bash(git switch:*),Bash(git add:*),Bash(git commit:*),Bash(git push:*),Bash(git branch:*)"
@@ -84,32 +105,29 @@ jobs:
           # The label puts it in the next `!version` from Discord.
           gh pr edit "$branch" --add-label claude
 
-      # Tells the admins' Discord channel how it went. A pull request opened
-      # with the Claude app already reaches it through discord-github.yml; one
-      # opened with this workflow's token does not, so it is announced here.
-      - name: Tell Discord
+      # Tells the admins how it went: the pull request card goes to
+      # 🔀┃pull-requests (one opened with the Claude app already gets there
+      # through discord-github.yml; one opened with this workflow's token does
+      # not), and what changed goes to 🤖┃bot-actividad.
+      - name: Tell Discord what Claude did
         if: always()
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_GITHUB }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_PRS }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if (-not $env:DISCORD_WEBHOOK) { exit 0 }
-          $pr = gh pr list --head "claude/issue-$env:ISSUE" --state all --json number,author -q '.[0]' | ConvertFrom-Json
-          if ($pr -and $pr.author.login -notmatch 'github-actions') {
-            Write-Host "PR #$($pr.number) was opened by $($pr.author.login); discord-github.yml announces it."; exit 0
-          }
-          if ($pr) {
-            $event = @{
-              action       = 'opened'
-              pull_request = (gh api "repos/$env:GITHUB_REPOSITORY/pulls/$($pr.number)" | ConvertFrom-Json)
-              repository   = @{ full_name = $env:GITHUB_REPOSITORY }
-            }
-            $event | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 event.json
-            ./scripts/Send-DiscordGitHubEvent.ps1 -EventName pull_request_target -EventPath event.json -Webhook $env:DISCORD_WEBHOOK
-          } else {
-            $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-            $text = "⚠️ Claude no abrió un pull request para el issue #$env:ISSUE. Mira si dejó un comentario en el issue o revisa la ejecución: $run"
-            Invoke-RestMethod -Method Post -Uri $env:DISCORD_WEBHOOK -ContentType 'application/json; charset=utf-8' `
-              -Body ([Text.Encoding]::UTF8.GetBytes((@{ username = 'GitHub · Norbanner'; content = $text; allowed_mentions = @{ parse = @() } } | ConvertTo-Json)))
-          }
+          tools="$RUNNER_TEMP/discord-tools"; rm -rf "$tools"; mkdir -p "$tools"
+          for f in discord_reactions.py Send-DiscordGitHubEvent.ps1; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/scripts/$f?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' > "$tools/$f"
+          done
+          pr=$(gh pr list --head "claude/issue-$ISSUE" --state all --json number,author -q '.[0]')
+          if [ -n "$pr" ] && [ -n "$DISCORD_WEBHOOK" ] && jq -e '.author.login | test("github-actions")' <<< "$pr" > /dev/null; then
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$(jq -r .number <<< "$pr")" \
+              | jq '{action: "opened", pull_request: ., repository: {full_name: env.GITHUB_REPOSITORY}}' > "$RUNNER_TEMP/event.json"
+            pwsh -NoProfile -File "$tools/Send-DiscordGitHubEvent.ps1" -EventName pull_request_target \
+              -EventPath "$RUNNER_TEMP/event.json" -Webhook "$DISCORD_WEBHOOK" || echo 'The pull request card failed.'
+          fi
+          [ -n "$DISCORD_BOT_TOKEN" ] || exit 0
+          python3 "$tools/discord_reactions.py" claude-done "$ISSUE" "$RUN_URL"

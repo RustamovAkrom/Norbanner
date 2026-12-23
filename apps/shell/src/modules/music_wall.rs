@@ -162,15 +162,19 @@ fn sung(state: &SystemState) -> Option<&str> {
     (!bare.is_empty()).then_some(bare)
 }
 
-/// `c` as lively as it gets with the same hue; a grey stays grey.
+/// `c` as lively as it gets with the same hue; a grey, black too, is as
+/// light as it gets: over the dark, anything less would not be seen.
 fn lively(c: Color) -> Color {
+    if c.r.max(c.g).max(c.b) < 0.04 {
+        return WHITE;
+    }
     let most = c.r.max(c.g).max(c.b).max(0.001);
     let least = c.r.min(c.g).min(c.b);
     let spread = (most - least) / most;
     let part = |v: f32| {
         let v = v / most;
         if spread < 0.12 {
-            v * 0.92
+            v * 0.95
         } else {
             // The weakest of the three at a tenth of the strongest.
             let low = least / most;
@@ -181,6 +185,8 @@ fn lively(c: Color) -> Color {
     };
     Color::rgba(part(c.r), part(c.g), part(c.b), 1.0)
 }
+
+const WHITE: Color = Color::rgba(0.95, 0.95, 0.95, 1.0);
 
 fn dimmed(c: Color, by: f32) -> Color {
     Color::rgba(c.r * by, c.g * by, c.b * by, 1.0)
@@ -196,8 +202,30 @@ pub fn own(desktop: &Desktop) -> bool {
 fn base(desktop: &Desktop, state: &SystemState, pal: &Palette) -> Color {
     lively(match desktop.music_color.as_str() {
         "theme" => pal.primary,
-        _ => state.cover_color.unwrap_or(pal.primary),
+        _ => match state.cover_color {
+            Some(colour) => colour,
+            // A cover with no colour, in black and white.
+            None if state.ambient.is_some() => WHITE,
+            None => pal.primary,
+        },
     })
+}
+
+/// Whether what plays has a white cover: its black and white starts from the
+/// white.
+fn white_cover(desktop: &Desktop, state: &SystemState) -> bool {
+    let Some((_, wash)) = &state.ambient else {
+        return false;
+    };
+    if state.cover_color.is_some() || own(desktop) || desktop.music_color == "theme" {
+        return false;
+    }
+    let pixels = wash.bgra.as_chunks::<4>().0;
+    let sum: u32 = pixels
+        .iter()
+        .map(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+        .sum();
+    sum as f32 > pixels.len() as f32 * 3.0 * 255.0 * 0.55
 }
 
 /// The two colours of the gradient, at the left and at the right.
@@ -249,7 +277,7 @@ fn reads(ink: Color, left: Color, right: Color) -> f32 {
 fn looks(desktop: &Desktop, state: &SystemState, pal: &Palette) -> [Look; 2] {
     if !own(desktop) {
         let base = base(desktop, state, pal);
-        return [
+        let mut looks = [
             Look {
                 left: dimmed(base, 0.03),
                 right: dimmed(base, 0.36),
@@ -263,6 +291,11 @@ fn looks(desktop: &Desktop, state: &SystemState, pal: &Palette) -> [Look; 2] {
                 rim: None,
             },
         ];
+        if white_cover(desktop, state) {
+            looks.reverse();
+            looks[0].left = dimmed(base, 0.8);
+        }
+        return looks;
     }
     let (left, right) = pair(desktop, state, pal);
     let dressed = |left: Color, right: Color| {
@@ -577,6 +610,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A white cover, a black one and a black theme all show their letters.
+    #[test]
+    fn covers_without_colour_are_black_and_white() {
+        let black = Color::rgba(0.0, 0.0, 0.0, 1.0);
+        let pal = Palette {
+            primary: black,
+            ..Default::default()
+        };
+        let desktop = |from: &str| Desktop {
+            music_color: from.into(),
+            ..Default::default()
+        };
+        let playing = |shade: u8| {
+            let cover = norbanner_shell::icons::IconImage {
+                width: 40,
+                height: 40,
+                bgra: [shade, shade, shade, 255].repeat(1600),
+            };
+            let wash = crate::backdrop::ambient(&cover);
+            SystemState {
+                cover_color: crate::backdrop::cover_color(&wash),
+                ambient: Some((1, Arc::new(wash))),
+                ..Default::default()
+            }
+        };
+        let (white, dark) = (playing(250), playing(8));
+        for (from, state) in [
+            ("song", &white),
+            ("song", &dark),
+            ("theme", &white),
+            ("song", &SystemState::default()),
+        ] {
+            for look in looks(&desktop(from), state, &pal) {
+                let reads = reads(look.ink, look.left, look.right);
+                assert!(reads > 4.0, "{from}: {reads}");
+            }
+        }
+        // The white one rests on white, the black one on black.
+        assert!(light(looks(&desktop("song"), &white, &pal)[0].left) > 0.5);
+        assert!(light(looks(&desktop("song"), &dark, &pal)[0].left) < 0.05);
     }
 
     #[test]

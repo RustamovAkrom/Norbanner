@@ -12,27 +12,30 @@ Report forums (reportes-y-fallos, bugs-and-issues), on a post's first message:
   ❌  noted: the post is closed as rejected at the next `!version`.
   When the linked issue is closed as completed, the post gets "Solved".
 
-🐙┃github channel, on an issue or pull request card:
+🐛┃issues and 🔀┃pull-requests, on an issue or pull request card:
   👀  at once: label "en revisión" and a comment on GitHub.
   ✅  issue, at once: Claude fixes it. Pull request: noted (label "aprobado")
       for the next version.
   ❌  noted (label "rechazado"): closed at the next `!version`.
   🌐  the whole issue or pull request, translated to Spanish.
 
-Commands, written in 🐙┃github:
+Commands, written in 🤖┃bot-actividad (or 🐛┃issues, 🔀┃pull-requests):
   !revision           a summary of everything waiting for a decision.
   !version [x.y.z]    closes what was rejected, then version-prepare.yml puts
                       every approved pull request (and Claude's fixes) on one
                       release branch with its CHANGELOG; once CI passes, the
-                      bot posts the changes here. ✅ on that message publishes
+                      bot posts the changes in 🤖┃bot-actividad. ✅ there publishes
                       the version (version-publish.yml), ❌ cancels it.
 
+What the bot does (approvals, Claude starting a fix, command answers, the
+version to approve) is told in 🤖┃bot-actividad, with a link to what started it.
 🌐 also works in every other text channel the bot can read.
 
 Usage:
-  python scripts/discord_reactions.py [--dry-run]
+  python scripts/discord_reactions.py [--dry-run] [--loop MINUTES]
   python scripts/discord_reactions.py report-release <info.json> <version> <prepare result> <ci result> <run url>
   python scripts/discord_reactions.py say <text>
+  python scripts/discord_reactions.py claude-start|claude-done <issue> <run url>
 Environment: DISCORD_BOT_TOKEN, GITHUB_TOKEN, GITHUB_REPOSITORY.
 """
 
@@ -55,7 +58,10 @@ REPO = os.environ.get('GITHUB_REPOSITORY', 'RustamovAkrom/Norbanner')
 
 GUILD = '1583338242122457121'
 ADMIN_ROLE = '1583347740283240581'
-GITHUB_CHANNEL = '1584751104485494855'
+ISSUES_CHANNEL = '1584751104485494855'    # 🐛┃issues: the issue cards
+PRS_CHANNEL = '1585379415112683806'       # 🔀┃pull-requests: the pull request cards
+CARD_CHANNELS = (ISSUES_CHANNEL, PRS_CHANNEL)
+ACTIVITY_CHANNEL = '1585373394717905089'  # 🤖┃bot-actividad: what the bot did, for the admins
 # Staff-only channels are skipped for 🌐 (the GitHub one is handled apart).
 SKIP_TRANSLATE = {'1583338482267590660', '1583346910637330442'}
 FORUMS = {
@@ -257,6 +263,19 @@ def say(channel_id, content, reply_to=None, embeds=None):
     return discord('POST', f'/channels/{channel_id}/messages', body)
 
 
+def link(channel_id, message_id):
+    return f'https://discord.com/channels/{GUILD}/{channel_id}/{message_id}'
+
+
+def notify(content, source=None, embeds=None):
+    """Tells the admins in 🤖┃bot-actividad; source is the (channel, message) it answers."""
+    if source and source[0] == ACTIVITY_CHANNEL:
+        return say(ACTIVITY_CHANNEL, content, source[1], embeds)
+    if source:
+        content = f'{content}\n-# ↪ {link(*source)}'
+    return say(ACTIVITY_CHANNEL, content, embeds=embeds)
+
+
 def reply_translation(channel_id, message_id, text, ui_lang):
     lang = language(text)
     if not lang:
@@ -452,15 +471,15 @@ def handle_forums(issues):
             open_thread(thread)
             set_tags(thread, tags, add=['approved'], remove=['review', 'rejected'])
             say(tid, TEXT[lang]['approved'].format(url=issue['html_url']))
-            say(GITHUB_CHANNEL, f'📥 **Reporte aprobado en Discord** → issue #{issue["number"]}: {issue["html_url"]}\n'
-                                f'🤖 Claude está trabajando en el arreglo; su PR entrará en la próxima `!version`. '
-                                f'Post: https://discord.com/channels/{GUILD}/{tid}')
+            notify(f'📥 **Reporte aprobado en Discord** → issue #{issue["number"]}: {issue["html_url"]}\n'
+                   f'🤖 Claude está trabajando en el arreglo; su PR entrará en la próxima `!version`. '
+                   f'Post: https://discord.com/channels/{GUILD}/{tid}')
             mark(tid, tid, CHECK)
         if CROSS in todo:
             if issue and issue['state'] == 'open':
                 set_labels(issue['number'], add=[LABEL_REJECTED], remove=[LABEL_CLAUDE])
-            say(GITHUB_CHANNEL, f'📝 Reporte del foro anotado como **rechazado**: «{thread["name"]}». '
-                                f'Se cierra con la próxima `!version`. https://discord.com/channels/{GUILD}/{tid}')
+            notify(f'📝 Reporte del foro anotado como **rechazado**: «{thread["name"]}». '
+                   f'Se cierra con la próxima `!version`. https://discord.com/channels/{GUILD}/{tid}')
             mark(tid, tid, CROSS)
 
 
@@ -491,13 +510,13 @@ def close_rejected_posts(issues):
 CARD_URL = re.compile(rf'https://github\.com/{re.escape(REPO)}/(issues|pull)/(\d+)')
 
 
-def translate_item(reply_to, is_pr, number):
+def translate_item(channel, reply_to, is_pr, number):
     """🌐 on a card: the whole issue or pull request, from GitHub, in Spanish."""
     item = github('GET', f'/pulls/{number}' if is_pr else f'/issues/{number}')
     name = f'{"PR" if is_pr else "Issue"} #{number}'
     text = f'# {item["title"]}\n\n{clean(item.get("body") or "")}'
     if language(text) == 'es':
-        say(GITHUB_CHANNEL, f'🌐 El {name} ya está escrito en español.', reply_to)
+        say(channel, f'🌐 El {name} ya está escrito en español.', reply_to)
         return True
     if len(text) > 3500:  # the free translator allows a limited amount a day
         text = text[:3500].rsplit('\n', 1)[0] + '\n…'
@@ -515,15 +534,15 @@ def translate_item(reply_to, is_pr, number):
         cur += para[:1900] + '\n'
     chunks.append(cur)
     for i, chunk in enumerate(chunks[:5]):
-        say(GITHUB_CHANNEL, chunk, reply_to if i == 0 else None)
+        say(channel, chunk, reply_to if i == 0 else None)
     return True
 
 
-def handle_card(msg, url, todo):
+def handle_card(channel, msg, url, todo):
     if GLOBE in todo:
         kind, number = CARD_URL.match(url).groups()
-        if translate_item(msg['id'], kind == 'pull', number):
-            mark(GITHUB_CHANNEL, msg['id'], GLOBE)
+        if translate_item(channel, msg['id'], kind == 'pull', number):
+            mark(channel, msg['id'], GLOBE)
     todo = todo - {GLOBE}
     if not todo:
         return
@@ -536,35 +555,35 @@ def handle_card(msg, url, todo):
         return
     item = github('GET', f'/pulls/{number}' if is_pr else f'/issues/{number}')
     if item.get('state') != 'open':
-        say(GITHUB_CHANNEL, f'ℹ️ {name} ya no está abierto en GitHub: no hice nada.', msg['id'])
+        notify(f'ℹ️ {name} ya no está abierto en GitHub: no hice nada.', (channel, msg['id']))
         for e in todo:
-            mark(GITHUB_CHANNEL, msg['id'], e)
+            mark(channel, msg['id'], e)
         return
     labels = labels_of(item)
     if EYES in todo:
         set_labels(number, add=[LABEL_REVIEW])
         comment(number, '👀 The team is reviewing this. / El equipo lo está revisando.')
-        say(GITHUB_CHANNEL, f'👀 {name} marcado **en revisión** en GitHub.', msg['id'])
-        mark(GITHUB_CHANNEL, msg['id'], EYES)
+        notify(f'👀 {name} marcado **en revisión** en GitHub.', (channel, msg['id']))
+        mark(channel, msg['id'], EYES)
     if CHECK in todo and is_pr:
         set_labels(number, add=[LABEL_APPROVED], remove=[LABEL_REJECTED, LABEL_REVIEW])
-        say(GITHUB_CHANNEL, f'📝 {name} **aprobado** para la próxima versión. Entra cuando escribas `!version`.', msg['id'])
-        mark(GITHUB_CHANNEL, msg['id'], CHECK)
+        notify(f'📝 {name} **aprobado** para la próxima versión. Entra cuando escribas `!version`.', (channel, msg['id']))
+        mark(channel, msg['id'], CHECK)
     elif CHECK in todo:
         if LABEL_CLAUDE not in labels:
             set_labels(number, add=[LABEL_CLAUDE], remove=[LABEL_REJECTED, LABEL_REVIEW])
             ask_claude(number)
-            say(GITHUB_CHANNEL, f'🤖 Claude está trabajando en el {name}. Su PR llegará aquí y entrará en la próxima `!version`.', msg['id'])
+            notify(f'🤖 {name} aprobado: se lo pasé a Claude. Aquí te aviso cuando empiece y qué cambió cuando termine.', (channel, msg['id']))
         else:
-            say(GITHUB_CHANNEL, f'🤖 Claude ya estaba trabajando en el {name}.', msg['id'])
-        mark(GITHUB_CHANNEL, msg['id'], CHECK)
+            notify(f'🤖 Claude ya estaba trabajando en el {name}.', (channel, msg['id']))
+        mark(channel, msg['id'], CHECK)
     if CROSS in todo:
         set_labels(number, add=[LABEL_REJECTED], remove=[LABEL_APPROVED, LABEL_REVIEW])
-        say(GITHUB_CHANNEL, f'📝 {name} anotado como **rechazado**. Se cierra con la próxima `!version`.', msg['id'])
-        mark(GITHUB_CHANNEL, msg['id'], CROSS)
+        notify(f'📝 {name} anotado como **rechazado**. Se cierra con la próxima `!version`.', (channel, msg['id']))
+        mark(channel, msg['id'], CROSS)
 
 
-def handle_release_message(msg, todo):
+def handle_release_message(channel, msg, todo):
     """✅ or ❌ on the message that version-prepare.yml left for the admins."""
     footer = ((msg.get('embeds') or [{}])[0].get('footer') or {}).get('text', '')
     m = RELEASE_FOOTER.search(footer)
@@ -575,52 +594,54 @@ def handle_release_message(msg, todo):
     if CHECK in todo and CROSS in todo:
         return
     if CROSS in todo:
-        say(GITHUB_CHANNEL, f'🛑 Versión {version} **cancelada**: no se publica nada. Lo aprobado sigue anotado para la próxima `!version`.', msg['id'])
-        mark(GITHUB_CHANNEL, msg['id'], CROSS)
+        say(channel, f'🛑 Versión {version} **cancelada**: no se publica nada. Lo aprobado sigue anotado para la próxima `!version`.', msg['id'])
+        mark(channel, msg['id'], CROSS)
         return
     if ci != 'success':
-        say(GITHUB_CHANNEL, f'⚠️ La versión {version} no se puede publicar porque el CI no pasó. Escribe `!version` de nuevo cuando esté arreglado.', msg['id'])
+        say(channel, f'⚠️ La versión {version} no se puede publicar porque el CI no pasó. Escribe `!version` de nuevo cuando esté arreglado.', msg['id'])
     else:
         github('POST', '/actions/workflows/version-publish.yml/dispatches',
                {'ref': 'main', 'inputs': {'version': version, 'sha': sha}})
-        say(GITHUB_CHANNEL, f'🚀 **Publicando la versión {version}**. Fusiono los cambios en main y arranca la compilación: '
-                            f'el anuncio sale en ✨┃changelog y ✨┃novedades en unos 15-20 minutos.', msg['id'])
-    mark(GITHUB_CHANNEL, msg['id'], CHECK)
+        say(channel, f'🚀 **Publicando la versión {version}**. Fusiono los cambios en main y arranca la compilación: '
+                     f'el anuncio sale en ✨┃changelog y ✨┃novedades en unos 15-20 minutos.', msg['id'])
+    mark(channel, msg['id'], CHECK)
 
 
 def handle_github_channel(issues):
+    """Commands (in either admin channel), card reactions and the version to approve."""
     me = bot_id()
-    for msg in reversed(discord('GET', f'/channels/{GITHUB_CHANNEL}/messages?limit=100')):
-        content = (msg.get('content') or '').strip()
-        # Commands from admins, oldest first.
-        if content.lower().startswith(('!revision', '!revisión', '!version', '!versión')) and not msg['author'].get('bot'):
-            if has_mark(msg, DONE) or not is_admin(msg['author']['id']):
+    for channel in (ISSUES_CHANNEL, PRS_CHANNEL, ACTIVITY_CHANNEL):
+        for msg in reversed(discord('GET', f'/channels/{channel}/messages?limit=100')):
+            content = (msg.get('content') or '').strip()
+            # Commands from admins, oldest first.
+            if content.lower().startswith(('!revision', '!revisión', '!version', '!versión')) and not msg['author'].get('bot'):
+                if has_mark(msg, DONE) or not is_admin(msg['author']['id']):
+                    continue
+                print(f'  command {content!r}')
+                source = (channel, msg['id'])
+                if content.split()[0].lower() in ('!revision', '!revisión'):
+                    command_revision(source, issues)
+                else:
+                    command_version(source, content.split()[1:], issues)
+                mark(channel, msg['id'], DONE)
                 continue
-            print(f'  command {content!r}')
-            word = content.split()[0].lower()
-            if word in ('!revision', '!revisión'):
-                command_revision(msg['id'], issues)
-            else:
-                command_version(msg['id'], content.split()[1:], issues)
-            mark(GITHUB_CHANNEL, msg['id'], DONE)
-            continue
-        if not msg.get('reactions'):
-            continue
-        todo = pending(GITHUB_CHANNEL, msg)
-        if not todo:
-            continue
-        if msg['author']['id'] == me and RELEASE_FOOTER.search(
-                ((msg.get('embeds') or [{}])[0].get('footer') or {}).get('text', '')):
-            handle_release_message(msg, todo)
-            continue
-        url = next((e.get('url') for e in msg.get('embeds', []) if e.get('url') and CARD_URL.match(e['url'])), None)
-        if url:
-            handle_card(msg, url, todo)
-        elif GLOBE in todo:
-            e = (msg.get('embeds') or [{}])[0]
-            text = '\n\n'.join(x for x in [e.get('title', ''), e.get('description', ''), msg.get('content', '')] if x)
-            if text and reply_translation(GITHUB_CHANNEL, msg['id'], text, 'es'):
-                mark(GITHUB_CHANNEL, msg['id'], GLOBE)
+            if not msg.get('reactions'):
+                continue
+            todo = pending(channel, msg)
+            if not todo:
+                continue
+            if msg['author']['id'] == me and RELEASE_FOOTER.search(
+                    ((msg.get('embeds') or [{}])[0].get('footer') or {}).get('text', '')):
+                handle_release_message(channel, msg, todo)
+                continue
+            url = next((e.get('url') for e in msg.get('embeds', []) if e.get('url') and CARD_URL.match(e['url'])), None)
+            if url and channel in CARD_CHANNELS:
+                handle_card(channel, msg, url, todo)
+            elif GLOBE in todo:
+                e = (msg.get('embeds') or [{}])[0]
+                text = '\n\n'.join(x for x in [e.get('title', ''), e.get('description', ''), msg.get('content', '')] if x)
+                if text and reply_translation(channel, msg['id'], text, 'es'):
+                    mark(channel, msg['id'], GLOBE)
 
 
 # ---------------------------------------------------------------- commands
@@ -656,7 +677,7 @@ def lines(items, limit=10, size=1050):
     return '\n'.join(shown) + (f'\n… y {extra} más' if extra > 0 else '')
 
 
-def command_revision(reply_to, issues_by_thread):
+def command_revision(source, issues_by_thread):
     issues, prs = open_items()
     embeds = []
 
@@ -740,7 +761,7 @@ def command_revision(reply_to, issues_by_thread):
         f'\n\nEscribe `!version` para preparar la versión {next_version()}.'
     embeds.append({'title': '📦 Próxima versión', 'color': ORANGE, 'description': desc[:4000]})
 
-    say(GITHUB_CHANNEL, '📋 **Pendiente de revisar**', reply_to, embeds=embeds)
+    notify('📋 **Pendiente de revisar**', source, embeds=embeds)
 
 
 def current_version():
@@ -757,14 +778,14 @@ def next_version():
         return '(la siguiente)'
 
 
-def command_version(reply_to, args, issues_by_thread):
+def command_version(source, args, issues_by_thread):
     version = args[0].lstrip('v') if args else next_version()
     if not VERSION.match(version):
-        say(GITHUB_CHANNEL, f'⚠️ «{version}» no es un número de versión válido. Escribe `!version` o, por ejemplo, `!version 0.3.0`.', reply_to)
+        notify(f'⚠️ «{version}» no es un número de versión válido. Escribe `!version` o, por ejemplo, `!version 0.3.0`.', source)
         return
     current = current_version()
     if tuple(map(int, version.split('.'))) <= tuple(map(int, current.split('.'))):
-        say(GITHUB_CHANNEL, f'⚠️ La versión {version} no es mayor que la actual ({current}).', reply_to)
+        notify(f'⚠️ La versión {version} no es mayor que la actual ({current}).', source)
         return
 
     # 1. What was rejected is closed now.
@@ -787,7 +808,7 @@ def command_version(reply_to, args, issues_by_thread):
     if closed:
         text += f'❌ **Cerré {len(closed)} rechazados:**\n' + lines([f'• {c}' for c in closed], 15) + '\n\n'
     if not approved:
-        say(GITHUB_CHANNEL, text + '📦 No hay cambios aprobados: no preparo ninguna versión.', reply_to)
+        notify(text + '📦 No hay cambios aprobados: no preparo ninguna versión.', source)
         return
     github('POST', '/actions/workflows/version-prepare.yml/dispatches', {'ref': 'main', 'inputs': {'version': version}})
     text += (f'🛠️ **Preparando la versión {version}** con {len(approved)} cambios:\n'
@@ -796,13 +817,13 @@ def command_version(reply_to, args, issues_by_thread):
         text += '\n\n⏳ Claude todavía trabaja en ' + ', '.join(f'#{i["number"]}' for i in waiting) + ': quedan para la siguiente.'
     text += ('\n\nClaude escribe el CHANGELOG y el CI comprueba todo. Cuando esté lista te dejo aquí los cambios '
              'para que la apruebes con ✅ (suele tardar 20-40 minutos).')
-    say(GITHUB_CHANNEL, text, reply_to)
+    notify(text, source)
 
 
 # ---------------------------------------------------------------- 🌐 everywhere else
 
 def handle_translations():
-    skip = SKIP_TRANSLATE | {GITHUB_CHANNEL}
+    skip = SKIP_TRANSLATE | set(CARD_CHANNELS) | {ACTIVITY_CHANNEL}
     for ch in discord('GET', f'/guilds/{GUILD}/channels'):
         if ch['type'] not in (0, 5) or ch['id'] in skip:
             continue
@@ -822,10 +843,61 @@ def handle_translations():
                 mark(ch['id'], msg['id'], GLOBE)
 
 
+# ---------------------------------------------------------------- called by claude-fix.yml
+
+def spanish_section(body):
+    """The "## Resumen en español" part that Claude adds to its pull requests."""
+    m = re.search(r'(?ims)^#{1,3}\s*resumen en espa[ñn]ol\s*$(.*?)(?=^#{1,3}\s|\Z)', body or '')
+    return m.group(1).strip() if m else ''
+
+
+def claude_start(number, run_url):
+    issue = github('GET', f'/issues/{number}')
+    say(ACTIVITY_CHANNEL, f'🛠️ **Claude empezó a trabajar en el issue #{number}**: «{spanish_title(issue["title"])[:150]}»\n'
+                          f'Míralo trabajar en vivo: {run_url}\n-# Cuando termine te digo aquí qué cambió.')
+
+
+def claude_done(number, run_url):
+    issue = github('GET', f'/issues/{number}')
+    title = spanish_title(issue['title'])[:150]
+    pr = claude_pr(number)
+    if not pr:
+        # Claude explains on the issue why it did not change anything.
+        notes = [c for c in github('GET', f'/issues/{number}/comments?per_page=100')
+                 if c['user']['type'] == 'Bot' and 'claude' in c['user']['login'].lower()]
+        why = clean(notes[-1]['body']) if notes else ''
+        if why and language(why) == 'en':
+            why = translate(why[:1500], 'es') or why
+        embed = {'title': f'⚠️ Claude no hizo cambios en el issue #{number}', 'url': issue['html_url'], 'color': 0xBF8700,
+                 'description': (f'«{title}»\n\n' + (f'**Lo que explicó:**\n{why[:2500]}' if why else
+                                 'No dejó explicación: revisa la ejecución.') + f'\n\n🔍 Ejecución: {run_url}')[:4000],
+                 'footer': {'text': 'El issue sigue abierto: puedes aclararlo en GitHub y volver a reaccionar ✅'}}
+        say(ACTIVITY_CHANNEL, '', embeds=[embed])
+        return
+    full = github('GET', f'/pulls/{pr["number"]}')
+    files = github('GET', f'/pulls/{pr["number"]}/files?per_page=100')
+    summary = spanish_section(full.get('body'))
+    if not summary:
+        body = re.sub(r'(?i)^\s*(fixes|closes|resolves) #\d+\.?\s*', '', clean(full.get('body') or '')).strip()
+        body = re.sub(r'(?s)```.*?```', '', body)
+        body = re.split(r'(?im)^#{1,3}\s*(how i tested|testing|cómo lo probé|pruebas)\b', body)[0].strip()[:1200]
+        summary = (translate(body[:1800], 'es') if language(body) == 'en' else body) or body
+    rows = [f'`{f["filename"]}` +{f["additions"]}/−{f["deletions"]}' for f in files]
+    embed = {'title': f'✅ Claude terminó el issue #{number}', 'url': full['html_url'], 'color': 0x2DA44E,
+             'description': (f'«{title}»\n\n**Qué cambió:**\n{summary[:2400]}').strip()[:4000],
+             'fields': [{'name': f'📁 Archivos ({len(files)}) · +{full["additions"]}/−{full["deletions"]}',
+                         'value': lines(rows, 12, 950) or '—'},
+                        {'name': '🔗 Dónde verlo',
+                         'value': f'[Pull request #{full["number"]}]({full["html_url"]}) · '
+                                  f'[ver los cambios línea por línea]({full["html_url"]}/files) · [ejecución]({run_url})'}],
+             'footer': {'text': 'Entra solo en la próxima !version · ❌ en su tarjeta de 🔀┃pull-requests para descartarlo'}}
+    say(ACTIVITY_CHANNEL, '', embeds=[embed])
+
+
 # ---------------------------------------------------------------- called by the version workflows
 
 def report_release(info_path, version, prepare_result, ci_result, run_url):
-    """Leaves the prepared version in 🐙┃github for the admins to approve."""
+    """Leaves the prepared version in 🤖┃bot-actividad for the admins to approve."""
     try:
         info = json.load(open(info_path, encoding='utf-8'))
     except (OSError, ValueError):
@@ -835,8 +907,8 @@ def report_release(info_path, version, prepare_result, ci_result, run_url):
     skipped = info.get('skipped', [])
     summary = (info.get('summary') or '').strip()
     if prepare_result != 'success' or not sha:
-        say(GITHUB_CHANNEL, f'⚠️ **No pude preparar la versión {version}.** No se publicó nada y lo aprobado sigue anotado. '
-                            f'Mira qué pasó: {run_url}')
+        say(ACTIVITY_CHANNEL, f'⚠️ **No pude preparar la versión {version}.** No se publicó nada y lo aprobado sigue anotado. '
+                              f'Mira qué pasó: {run_url}')
         return
     ok = ci_result == 'success'
     desc = (summary[:2600] + '\n\n') if summary else ''
@@ -851,18 +923,10 @@ def report_release(info_path, version, prepare_result, ci_result, run_url):
     embed = {'title': f'📦 Versión {version} lista para publicar' if ok else f'⚠️ Versión {version}: el CI falló',
              'description': desc[:4000], 'color': 0x2DA44E if ok else 0xCF222E,
              'footer': {'text': f'release {version} · {sha} · ci={ci_result}'}}
-    say(GITHUB_CHANNEL, '', embeds=[embed])
+    say(ACTIVITY_CHANNEL, '', embeds=[embed])
 
 
-def main():
-    if len(sys.argv) > 1 and sys.argv[1] == 'report-release':
-        report_release(*sys.argv[2:7])
-        return
-    if len(sys.argv) > 1 and sys.argv[1] == 'say':
-        say(GITHUB_CHANNEL, ' '.join(sys.argv[2:]))
-        return
-    ensure_labels()
-    issues = discord_issues()
+def run_once(issues):
     failed = False
     for step, args in ((handle_forums, (issues,)), (handle_github_channel, (issues,)), (handle_translations, ())):
         print(step.__name__)
@@ -871,7 +935,52 @@ def main():
         except Exception as e:  # one broken part should not stop the others
             failed = True
             print(f'  ERROR in {step.__name__}: {type(e).__name__}: {e}')
-    sys.exit(1 if failed else 0)
+    return failed
+
+
+def code_changed():
+    """True when main has a newer discord_reactions.py than the one running."""
+    running = os.environ.get('GITHUB_SHA')
+    if not running:
+        return False
+    try:
+        latest = github('GET', '/commits?sha=main&path=scripts/discord_reactions.py&per_page=1')[0]['sha']
+        return github('GET', f'/compare/{latest}...{running}')['status'] not in ('identical', 'ahead')
+    except (RuntimeError, IndexError, KeyError):
+        return False
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == 'report-release':
+        report_release(*sys.argv[2:7])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] in ('claude-start', 'claude-done'):
+        (claude_start if sys.argv[1] == 'claude-start' else claude_done)(sys.argv[2], sys.argv[3])
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == 'say':
+        say(ACTIVITY_CHANNEL, ' '.join(sys.argv[2:]))
+        return
+    ensure_labels()
+    if '--loop' not in sys.argv:
+        sys.exit(1 if run_once(discord_issues()) else 0)
+    # --loop MINUTES: look every minute until then (GitHub starts scheduled
+    # runs hours late, so the workflow keeps one of these going instead).
+    minutes = float(sys.argv[sys.argv.index('--loop') + 1])
+    end = time.time() + minutes * 60
+    rounds = 0
+    while time.time() < end:
+        started = time.time()
+        print(f'--- {datetime.now(timezone.utc):%H:%M:%S}')
+        try:
+            run_once(discord_issues())
+        except Exception as e:
+            print(f'  ERROR: {type(e).__name__}: {e}')
+        _admins.clear()  # roles may change
+        rounds += 1
+        if rounds % 10 == 0 and code_changed():
+            print('A newer version of this script is on main: stopping so the next run uses it.')
+            break
+        time.sleep(max(5, 60 - (time.time() - started)))
 
 
 if __name__ == '__main__':

@@ -1064,8 +1064,8 @@ fn music_wall() -> Result<()> {
     let tokens = Tokens::for_scale(&config, 1.0);
     let red = Color::from_u32(0x00d8_2020);
     let shown = [
-        ("callate", 0, "song", false),
-        ("callate", 1, "song", false),
+        ("callate", 0, "white", true),
+        ("callate", 1, "white", true),
         ("no", 0, "song", false),
         ("extraordinariamente", 0, "#0030a0/#00c0ff", false),
         ("", 0, "song", false),
@@ -1078,7 +1078,7 @@ fn music_wall() -> Result<()> {
     let mut hits = Vec::new();
     let states: Vec<_> = shown
         .iter()
-        .map(|(word, beats, _, fronted)| {
+        .map(|(word, beats, colour, fronted)| {
             let mut track = crate::media::Track::default();
             track.playing = true;
             let mut state = SystemState {
@@ -1099,6 +1099,16 @@ fn music_wall() -> Result<()> {
             };
             for _ in 0..*beats {
                 state.beats.hit(1.0, now);
+            }
+            if *colour == "white" {
+                let cover = norbanner_shell::icons::IconImage {
+                    width: 40,
+                    height: 40,
+                    bgra: vec![250; 6400],
+                };
+                let wash = crate::backdrop::ambient(&cover);
+                state.cover_color = crate::backdrop::cover_color(&wash);
+                state.ambient = Some((1, Arc::new(wash)));
             }
             if *fronted && let Some(picture) = &picture {
                 state.wallpaper = Some((1, picture.clone()));
