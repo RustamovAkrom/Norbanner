@@ -720,6 +720,18 @@ fn catalogue(config: &Config) -> Vec<Item> {
         icons::MOVIE,
         Kind::Run(Action::PickLiveWallpaper),
     );
+    add(
+        WALLPAPERS,
+        "music",
+        word(if config.desktop.music_wallpaper {
+            "music_wall_take_off"
+        } else {
+            "music_wall"
+        }),
+        word("music_wall_desc"),
+        icons::MUSIC_NOTE,
+        Kind::Run(Action::ToggleMusicWall),
+    );
     if !config.desktop.live_wallpaper.is_empty() {
         add(
             WALLPAPERS,

@@ -250,7 +250,7 @@ pub fn safe_area(config: &Config, t: &crate::tokens::Tokens, bounds: Rect) -> Re
 }
 
 /// The theme colour a widget is drawn in, and the one on top of it.
-fn accent(ui: &Ui, widget: &Widget) -> (Color, Color, Color) {
+pub(super) fn accent(ui: &Ui, widget: &Widget) -> (Color, Color, Color) {
     let p = ui.pal;
     // A colour of the user's own: dark or light text on it, as it reads.
     if let Some(rgb) = norbanner_config::parse_hex(&widget.color) {
@@ -287,7 +287,10 @@ pub fn draw(
     // Wallpaper Engine's wallpaper, when it runs, has priority: nothing is
     // drawn over it (its moving picture shows through).
     // Nor over the animated one, already painted.
-    if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
+    let music = crate::ui::music_wall(ui.config, ui.state);
+    if music {
+        super::music_wall::draw(ui, bounds);
+    } else if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
         wallpaper(ui, bounds);
     }
     // The wallpaper's subject covers the widgets in depth, and nothing else:
@@ -296,7 +299,7 @@ pub fn draw(
     let mut order = order.as_slice();
     if !view.editing {
         let (behind, rest) = order.split_at(order.partition_point(|&i| widgets[i].in_depth()));
-        for &i in behind {
+        for &i in behind.iter().filter(|_| !music) {
             draw_placed(ui, widgets, i, bounds, view, extras.palettes, &mut placed);
         }
         order = rest;
@@ -396,6 +399,9 @@ pub fn draw(
         grid(ui, bounds);
     }
     for &i in order {
+        if music && !view.editing && gives_way(&widgets[i]) {
+            continue;
+        }
         draw_placed(ui, widgets, i, bounds, view, extras.palettes, &mut placed);
     }
     if view.editing {
@@ -521,7 +527,7 @@ fn draw_one(
         "notes" => notes(&mut w_ui, widget, r, inner, i, view),
         "system" => system(&mut w_ui, widget, inner),
         "claude" => claude(&mut w_ui, widget, inner),
-        "visualizer" => visualizer(&mut w_ui, widget, inner),
+        "visualizer" => super::visualizer::draw(&mut w_ui, widget, inner, bounds),
         "bongo" => {
             let animate =
                 w_ui.config.appearance.anim() > 0.0 && w_ui.config.dashboard.bongo_animation;
@@ -558,6 +564,13 @@ pub fn moves_with_music(widget: &Widget) -> bool {
         ),
         _ => false,
     }
+}
+
+/// Whether a widget is put away while the musical wallpaper shows: it is
+/// where those in depth would be, and it says the lyrics itself.
+#[must_use]
+pub fn gives_way(widget: &Widget) -> bool {
+    widget.in_depth() || widget.kind == "lyrics"
 }
 
 /// The widgets that move with the music among those `placed`: their index,
@@ -632,7 +645,11 @@ pub fn draw_moving(
 ) {
     for &(i, r, reach) in which {
         ui.p.wipe(reach);
-        if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
+        if crate::ui::music_wall(ui.config, ui.state) {
+            ui.p.clip(reach);
+            super::music_wall::draw(ui, bounds);
+            ui.p.unclip();
+        } else if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
             ui.p.clip(reach);
             wallpaper(ui, bounds);
             ui.p.unclip();
@@ -813,7 +830,7 @@ fn draw_fence(ui: &mut Ui, fence: &Fence, bounds: Rect, palettes: (Palette, Pale
 /// Where dragged items can land: a soft glass slot in every free cell, and
 /// the cells they will take lit in the accent.
 /// Seconds since the shell started, for animations that run on their own.
-fn anim_time(now: Instant) -> f32 {
+pub fn anim_time(now: Instant) -> f32 {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     now.duration_since(*START.get_or_init(Instant::now))
         .as_secs_f32()
@@ -1402,7 +1419,7 @@ pub fn player_card(ui: &mut Ui, track: &crate::media::Track, r: Rect) {
         p.on_surface_variant,
     );
     let bars = Rect::new(x, r.y + r.h * 0.4, w, r.h * 0.28);
-    spectrum_bars(ui, track, bars, main, playing);
+    spectrum_bars(ui, None, track, bars, main, playing);
     let controls_h = r.h * 0.3;
     let row = Rect::new(x, r.bottom() - controls_h, w, controls_h);
     trio(ui, track, row, main, on_main, p.on_surface);
@@ -1901,8 +1918,11 @@ fn trio(
 
 /// The song as a row of bars of a fixed shape (each song its own), lit up
 /// to where it has played and breathing while it plays.
+/// The song as a row of bars, lit as far as it has played. They follow the
+/// sound (as `widget` says) while it is heard, or stand for the song.
 fn spectrum_bars(
     ui: &mut Ui,
+    widget: Option<&Widget>,
     track: Option<&crate::media::Track>,
     r: Rect,
     main: Color,
@@ -1921,7 +1941,19 @@ fn spectrum_bars(
         })
     });
     let (bar, gap) = (3.0_f32, 3.5_f32);
-    let count = ((r.w + gap) / (bar + gap)).floor().max(1.0) as usize;
+    let fits = ((r.w + gap) / (bar + gap)).floor().max(1.0) as usize;
+    let count = match widget.map_or(0, |w| w.bars as usize) {
+        0 => fits,
+        n => n.min((r.w / 2.5) as usize).max(1),
+    };
+    let slot = (r.w + gap) / count as f32;
+    let (bar, gap) = if count == fits {
+        (bar, gap)
+    } else {
+        (slot * 0.5, slot * 0.5)
+    };
+    let sound = (playing && ui.state.spectrum.level > 0.01)
+        .then(|| super::visualizer::Sound::new(&ui.state.spectrum, widget));
     let cy = r.y + r.h / 2.0;
     let time = anim_time(Instant::now());
     for i in 0..count {
@@ -1934,6 +1966,10 @@ fn spectrum_bars(
         let mut amp = (0.22 + 0.78 * rnd) * shape;
         if playing {
             amp *= 0.82 + 0.18 * (time * 6.0 + i as f32 * 0.7).sin();
+        }
+        if let Some(sound) = &sound {
+            // A little of the song's own shape under the sound.
+            amp = 0.06 + 0.12 * rnd + 0.82 * sound.bar(i, count);
         }
         let bh = (r.h * amp).max(bar);
         let x = r.x + i as f32 * (bar + gap);
@@ -2010,7 +2046,7 @@ fn music_spectrum(ui: &mut Ui, widget: &Widget, card: Rect, r: Rect) {
         (r.bottom() - controls_h - t.spacing.small - top).max(0.0),
     );
     if widget.shows("progress") && bars.h > 8.0 {
-        spectrum_bars(ui, track, bars, main, playing);
+        spectrum_bars(ui, Some(widget), track, bars, main, playing);
     }
     if controls_h > 0.0 {
         let row = Rect::new(x, r.bottom() - controls_h, w, controls_h);
@@ -2817,7 +2853,10 @@ fn equalizer(ui: &mut Ui, right: f32, top: f32, h: f32, playing: bool, c: Color)
     let second = position * 2.2;
     let (bar, gap) = (3.0, 3.0);
     for i in 0..4 {
-        let level = if playing {
+        let sound = &ui.state.spectrum;
+        let level = if playing && sound.level > 0.01 {
+            sound.bands[[6, 22, 42, 66][i]].clamp(0.15, 1.0)
+        } else if playing {
             0.35 + 0.65 * (((second * 1.7 + i as f32 * 2.3).sin() + 1.0) / 2.0)
         } else {
             0.25
@@ -3963,190 +4002,6 @@ fn notes_terminal(ui: &mut Ui, widget: &Widget, r: Rect, shown: &str, empty: boo
 }
 
 // ---- system --------------------------------------------------------------
-
-/// How loud the spectrum is at `u` (0–1, low to high), between bands.
-fn band_at(bands: &[f32], u: f32) -> f32 {
-    let x = u.clamp(0.0, 1.0) * (bands.len() - 1) as f32;
-    let i = x.floor() as usize;
-    let j = (i + 1).min(bands.len() - 1);
-    bands[i] + (bands[j] - bands[i]) * (x - i as f32)
-}
-
-/// The audio visualizer: the sound playing (whatever plays it) as bars,
-/// a wave, a ring, liquid, a few pills or a pulse. In the cover's colour
-/// unless the user picked another; it breathes quietly in silence.
-fn visualizer(ui: &mut Ui, widget: &Widget, r: Rect) {
-    let sound = ui.state.spectrum;
-    let clock = anim_time(ui.now);
-    let (picked, _, _) = accent(ui, widget);
-    let main = if widget.color == "primary" {
-        ui.state.cover_color.unwrap_or(picked)
-    } else {
-        picked
-    };
-    let light = main.mix(Color::rgba(1.0, 1.0, 1.0, 1.0), 0.35);
-    let quiet = sound.level < 0.01;
-    let level = |u: f32| -> f32 {
-        let idle = if quiet {
-            0.05 + 0.035 * (clock * 1.7 + u * 9.0).sin()
-        } else {
-            0.0
-        };
-        band_at(&sound.bands, u).max(idle).clamp(0.0, 1.0)
-    };
-    let (cx, cy) = r.center();
-    let side = r.w.min(r.h);
-    match widget.style.as_str() {
-        "wave" => {
-            let n = sound.wave.len();
-            let peak = sound.wave.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-            let gain = 1.0 / peak.max(0.25);
-            let amp = r.h * 0.42;
-            let points: Vec<(f32, f32)> = (0..n)
-                .map(|i| {
-                    let u = i as f32 / (n - 1) as f32;
-                    let edge = (u * PI).sin();
-                    let s = if quiet {
-                        0.06 * (u * TAU * 2.0 + clock * 2.0).sin()
-                    } else {
-                        sound.wave[i] * gain
-                    };
-                    (r.x + r.w * u, cy - s * amp * edge)
-                })
-                .collect();
-            let echo: Vec<(f32, f32)> = points
-                .iter()
-                .map(|&(x, y)| (x, cy + (cy - y) * 0.5))
-                .collect();
-            ui.p.polyline(&echo, 1.4, main.with_alpha(0.35));
-            ui.p.polyline(&points, 7.0, main.with_alpha(0.18));
-            ui.p.polyline(&points, 2.2, light);
-        }
-        "circle" => {
-            let base = side * 0.26 * (1.0 + sound.beat * 0.08);
-            let reach = side * 0.22;
-            let n = 72;
-            let width = (TAU * base / n as f32 * 0.55).max(1.5);
-            ui.p.radial(
-                cx,
-                cy,
-                base,
-                &[
-                    (0.0, main.with_alpha(0.2 + 0.3 * sound.beat)),
-                    (1.0, main.with_alpha(0.0)),
-                ],
-            );
-            for i in 0..n {
-                let u = i as f32 / n as f32;
-                // Mirrored: the low end at the top, the highs meet below.
-                let at = if u < 0.5 { u * 2.0 } else { (1.0 - u) * 2.0 };
-                let v = level(at);
-                let a = -PI / 2.0 + u * TAU;
-                let (c, s) = (a.cos(), a.sin());
-                let far = base + 2.0 + v * reach;
-                ui.p.line(
-                    (cx + c * base, cy + s * base),
-                    (cx + c * far, cy + s * far),
-                    width,
-                    main.mix(light, v),
-                );
-            }
-            ui.p.outline(
-                Rect::new(cx - base, cy - base, base * 2.0, base * 2.0),
-                base,
-                1.5,
-                light.with_alpha(0.6),
-            );
-        }
-        "fluid" => {
-            let layers = [
-                (main, 0.5, 0.0),
-                (light, 0.35, 1.7),
-                (ui.pal.tertiary.mix(main, 0.5), 0.28, 3.1),
-            ];
-            for (k, (colour, alpha, phase)) in layers.into_iter().enumerate() {
-                let k = k as f32;
-                let steps = 40;
-                let mut points: Vec<(f32, f32)> = (0..=steps)
-                    .map(|i| {
-                        let u = i as f32 / steps as f32;
-                        let swell =
-                            (u * TAU * (1.2 + k * 0.4) + clock * (0.9 + k * 0.35) + phase).sin();
-                        let h = r.h
-                            * (0.16 + 0.5 * level(u) + 0.07 * swell + 0.08 * sound.beat)
-                            * (1.0 - k * 0.18);
-                        (r.x + r.w * u, r.bottom() - h.max(4.0))
-                    })
-                    .collect();
-                points.push((r.right(), r.bottom()));
-                points.push((r.x, r.bottom()));
-                ui.p.shape(
-                    &points,
-                    colour.with_alpha(alpha),
-                    colour.with_alpha(alpha * 0.15),
-                    None,
-                );
-            }
-        }
-        "minimal" => {
-            let n = 5;
-            let bw = (r.h * 0.13).clamp(5.0, 14.0);
-            let gap = bw * 0.8;
-            let total = n as f32 * bw + (n - 1) as f32 * gap;
-            for i in 0..n {
-                let v = level((i as f32 + 0.5) / n as f32 * 0.8);
-                let h = (bw + v * r.h * 0.8).min(r.h);
-                let x = cx - total / 2.0 + i as f32 * (bw + gap);
-                ui.p.rect(
-                    Rect::new(x, cy - h / 2.0, bw, h),
-                    bw / 2.0,
-                    main.mix(light, v),
-                );
-            }
-        }
-        "pulse" => {
-            let base = side * 0.17;
-            let beat = sound.beat;
-            ui.p.radial(
-                cx,
-                cy,
-                side * 0.5 * (0.7 + 0.3 * beat),
-                &[
-                    (0.0, main.with_alpha(0.35 + 0.3 * beat)),
-                    (1.0, main.with_alpha(0.0)),
-                ],
-            );
-            for k in 0..3 {
-                let phase = (clock * 0.8 + k as f32 / 3.0).fract();
-                let radius = base + phase * side * 0.32;
-                ui.p.outline(
-                    Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0),
-                    radius,
-                    1.5,
-                    light.with_alpha((1.0 - phase) * (0.2 + 0.5 * sound.level)),
-                );
-            }
-            ui.p.circle(cx, cy, base * (1.0 + 0.35 * beat), light);
-            ui.p.circle(cx, cy, base * 0.55 * (1.0 + 0.2 * beat), main);
-        }
-        _ => {
-            let n = ((r.w / 11.0) as usize).clamp(12, 40);
-            let slot = r.w / n as f32;
-            let bw = (slot * 0.62).max(2.0);
-            for i in 0..n {
-                let v = level((i as f32 + 0.5) / n as f32);
-                let h = (v * r.h).max(bw.min(6.0));
-                let x = r.x + slot * i as f32 + (slot - bw) / 2.0;
-                ui.p.rect_vgradient(
-                    Rect::new(x, r.bottom() - h, bw, h),
-                    bw / 2.0,
-                    light,
-                    main.with_alpha(0.55),
-                );
-            }
-        }
-    }
-}
 
 fn system(ui: &mut Ui, widget: &Widget, r: Rect) {
     let t = *ui.t;

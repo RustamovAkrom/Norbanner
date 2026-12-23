@@ -4,7 +4,7 @@
 
 use std::{sync::Arc, thread, time::Instant};
 
-use norbanner_config::{WIDGET_PARTS, WIDGET_STYLES, Widget, widget_min_size, widget_size};
+use norbanner_config::{Visual, WIDGET_STYLES, Widget, widget_min_size, widget_parts, widget_size};
 use norbanner_core::geom::Rect;
 use norbanner_shell::desktop_items::{self, DesktopItem};
 use windows::Win32::{
@@ -21,12 +21,19 @@ use crate::{
     actions::{Action, Desk, Pick},
     desktop::{DesktopLayer, Drag, Grab},
     menu::Entry,
-    modules::widgets::{self, DeskIcon, DeskView, GRID},
+    modules::{
+        music_wall::{Choose, Panel, WALL},
+        visualizer,
+        widgets::{self, DeskIcon, DeskView, GRID},
+    },
     screen::BarDrop,
     strings::{self, word},
     tokens::Tokens,
     ui::{HitKind, Ui},
 };
+
+/// The first id of a widget's choices about the sound in its menu.
+const VISUAL_MENU: u32 = 20;
 
 /// Balances a successful COM apartment initialization on this worker thread.
 struct ComApartment;
@@ -373,7 +380,11 @@ impl App {
         if !shown {
             return false;
         }
-        self.desk_music_moves() || self.desk_bongo_moves() || self.desk_moving_else(now)
+        self.wall_listens()
+            || self.desk_music_moves()
+            || self.desk_bongo_moves()
+            || self.desk_eye_moves(now)
+            || self.desk_moving_else(now)
     }
 
     /// Whether a bongo cat widget shows its two frames on the desktop.
@@ -394,22 +405,57 @@ impl App {
             .as_ref()
             .is_some_and(crate::live_wallpaper::Live::moving)
             || self.desk_effects(now)
+            || (self.music_wall() && crate::modules::music_wall::moves(&self.state, now))
+    }
+
+    /// Whether the musical wallpaper listens for the next beat.
+    fn wall_listens(&self) -> bool {
+        self.music_wall() && self.state.media.as_ref().is_some_and(|t| t.playing)
     }
 
     /// Whether anything but the animated wallpaper moves.
     fn desk_moves_besides_live(&self, now: Instant) -> bool {
-        self.desk_effects(now) || self.desk_music_moves() || self.desk_bongo_moves()
+        self.desk_effects(now)
+            || self.desk_music_moves()
+            || self.desk_bongo_moves()
+            || self.desk_eye_moves(now)
+    }
+
+    /// Whether an eye blinks, or is still on its way to the pointer.
+    fn desk_eye_moves(&self, now: Instant) -> bool {
+        let (x, y) = (
+            self.eye_target.0 - self.eye_look.0,
+            self.eye_target.1 - self.eye_look.1,
+        );
+        self.desk_has_eye()
+            && (x.hypot(y) > 2.0
+                || crate::modules::mouth::until_blink(widgets::anim_time(now)) == 0.0)
+    }
+
+    fn desk_has_eye(&self) -> bool {
+        let mut all = self.config.desktop.widgets.iter();
+        all.any(crate::modules::visualizer::has_eye)
+    }
+
+    /// Where the eye looks, from a layer's corner.
+    fn gaze_on(&self, i: usize) -> Option<(f32, f32)> {
+        let desk = &self.desks[i];
+        Some((
+            (self.eye_look.0 - desk.rect.left as f32) / desk.scale,
+            (self.eye_look.1 - desk.rect.top as f32) / desk.scale,
+        ))
     }
 
     /// Whether a music widget moves: one that does, while a song plays.
     fn desk_music_moves(&self) -> bool {
+        let away = self.music_wall() && !self.desk_editing;
         self.state.media.as_ref().is_some_and(|t| t.playing)
             && self
                 .config
                 .desktop
                 .widgets
                 .iter()
-                .any(widgets::moves_with_music)
+                .any(|w| widgets::moves_with_music(w) && !(away && widgets::gives_way(w)))
     }
 
     /// Hovers and drops fading, items dragged, a wallpaper fading in.
@@ -452,6 +498,20 @@ impl App {
     /// second, only while something moves).
     pub(super) fn keep_desk_animating(&mut self, now: Instant) {
         let want = self.desk_moving(now);
+        // At rest, it wakes only for the next blink.
+        let shown = self.desks.iter().any(|d| !d.covered || d.raised());
+        if !want && shown && self.desk_has_eye() {
+            let wait = crate::modules::mouth::until_blink(widgets::anim_time(now));
+            // SAFETY: Sets, or sets again, a timer on our own window.
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                    Some(self.control),
+                    super::TIMER_BLINK,
+                    (wait * 1000.0) as u32 + 5,
+                    None,
+                );
+            }
+        }
         // Beautiful lyrics glide at 60 frames a second as a line starts;
         // the rest needs 30.
         let playing = self.state.media.as_ref().is_some_and(|t| t.playing);
@@ -473,7 +533,10 @@ impl App {
         let every = if video {
             33
         } else {
-            self.config.appearance.frame_ms(smooth)
+            // The musical wallpaper too, so a hit shows as it sounds.
+            self.config
+                .appearance
+                .frame_ms(smooth || self.wall_listens())
         };
         // Fewer frames while the shell uses too much.
         let every = crate::pace::frame(every);
@@ -516,6 +579,30 @@ impl App {
         if self.live.is_some() && !self.advance_live(now) && !self.desk_moves_besides_live(now) {
             return;
         }
+        // The sound at this very moment, so it moves with each frame.
+        if let Some(spectrum) = &self.spectrum {
+            self.state.spectrum = spectrum.frame(now);
+        }
+        // The musical wallpaper stands still between a beat or a word and
+        // the next: nothing is drawn then.
+        if self.music_wall() {
+            // Colours are chosen over the look they are for.
+            if self.state.wall_panel.is_none() {
+                self.state.beats.hear(&self.state.spectrum, now);
+            }
+            let moves = self.desk_music_moves()
+                || self.desk_bongo_moves()
+                || self.desk_eye_moves(now)
+                || self.desk_moving_else(now);
+            // Once more after the last move, for where it ends.
+            if !std::mem::replace(&mut self.wall_moved, moves) && !moves {
+                return;
+            }
+        }
+        // Quick to turn, and soft as it arrives.
+        let turn = 1.0 - (-(self.desk_anim_ms as f32) / 70.0).exp();
+        self.eye_look.0 += (self.eye_target.0 - self.eye_look.0) * turn;
+        self.eye_look.1 += (self.eye_target.1 - self.eye_look.1) * turn;
         for desk in &mut self.desks {
             if !desk.covered || desk.raised() {
                 desk.tick = true;
@@ -526,23 +613,25 @@ impl App {
     /// Whether a widget on the desktop shows what is playing.
     pub(super) fn desk_shows_media(&self) -> bool {
         !self.desks.is_empty()
-            && self
-                .config
-                .desktop
-                .widgets
-                .iter()
-                .any(|w| w.kind == "music" || w.kind == "lyrics")
+            && (self.music_wall()
+                || self
+                    .config
+                    .desktop
+                    .widgets
+                    .iter()
+                    .any(|w| w.kind == "music" || w.kind == "lyrics"))
     }
 
     /// Whether a widget on the desktop shows lyrics.
     pub(super) fn desk_wants_lyrics(&self) -> bool {
         !self.desks.is_empty()
-            && self
-                .config
-                .desktop
-                .widgets
-                .iter()
-                .any(|w| w.kind == "lyrics" || (w.kind == "music" && w.shows("lyrics")))
+            && (self.music_wall()
+                || self
+                    .config
+                    .desktop
+                    .widgets
+                    .iter()
+                    .any(|w| w.kind == "lyrics" || (w.kind == "music" && w.shows("lyrics"))))
     }
 
     fn desk_ids(&self) -> Vec<isize> {
@@ -607,6 +696,18 @@ impl App {
             .any(|d| (d.dirty || d.tick) && (!d.covered || d.raised()))
     }
 
+    /// Learns which layers windows cover. Seen again, the musical wallpaper
+    /// goes on with the word being sung now.
+    pub(super) fn look_for_cover(&mut self) {
+        let mut changed = false;
+        for desk in &mut self.desks {
+            changed |= desk.check_covered();
+        }
+        if changed && self.music_wall() {
+            self.sync_lyrics();
+        }
+    }
+
     /// Once a second: what changes with time redraws, the load is sampled
     /// for a system widget, and layers learn whether windows cover them.
     pub(super) fn desk_second(&mut self, clock_minute_changed: bool) {
@@ -615,9 +716,7 @@ impl App {
         }
         // Explorer, restarted, shows its icons again.
         crate::desktop::hide_windows_icons(self.config.desktop.icons);
-        for desk in &mut self.desks {
-            desk.check_covered();
-        }
+        self.look_for_cover();
         // Covered, the fade had no frames to end in.
         if self
             .state
@@ -708,6 +807,7 @@ impl App {
         // Where only widgets that follow the music move, only they are
         // drawn again.
         let alone = !self.desk_editing
+            && self.state.wall_panel.is_none()
             && self.live.is_none()
             && self.desk_note.is_none()
             && self.desk_band.is_none()
@@ -757,10 +857,12 @@ impl App {
             .map(|(id, since)| (id.clone(), 1.0 - fade(since)));
         let dragged_icon = self.desk_icon_drag.clone().filter(|d| d.moved);
         let live = self.live.as_ref();
+        let gazes: Vec<_> = (0..self.desks.len()).map(|i| self.gaze_on(i)).collect();
         for (i, desk) in self.desks.iter_mut().enumerate() {
             if !drawn[i] {
                 continue;
             }
+            self.state.gaze = gazes[i];
             let (icons, fences) = &icon_sets[i];
             let band = bands[i];
             // Dragged items follow the pointer together.
@@ -839,11 +941,18 @@ impl App {
                         palettes: (palette, other, dark),
                     },
                 );
+                if let Some(panel) = &state.wall_panel
+                    && panel.screen == numbers[i]
+                {
+                    crate::modules::music_wall::panel(&mut ui, bounds, panel);
+                }
                 // Under a panel's clear glass, the wallpaper alone.
                 for &part in &under_glass {
                     ui.p.wipe(part);
                     ui.p.clip(part);
-                    if let Some(live) = live {
+                    if crate::ui::music_wall(config, state) {
+                        crate::modules::music_wall::draw(&mut ui, bounds);
+                    } else if let Some(live) = live {
                         live.paint(ui.p, bounds);
                     } else if config.desktop.wallpaper && !state.engine {
                         widgets::wallpaper(&mut ui, bounds);
@@ -872,6 +981,7 @@ impl App {
     /// (or moves, when they are not `alone`), or another item sits too
     /// close to one of them.
     fn draw_moving_widgets(&mut self, i: usize, alone: bool, now: Instant) -> bool {
+        self.state.gaze = self.gaze_on(i);
         let config = &self.config;
         let state = &self.state;
         let palettes = (
@@ -950,6 +1060,7 @@ impl App {
         if unsafe { GetCursorPos(&mut point) }.is_err() {
             return;
         }
+        self.eye_target = (point.x as f32, point.y as f32);
         for desk in &mut self.desks {
             let r = desk.rect;
             let inside =
@@ -1090,6 +1201,13 @@ impl App {
             }
             return;
         }
+        if let Some(panel) = &mut self.state.wall_panel
+            && let Some((dx, dy)) = panel.held
+        {
+            panel.at = Some((lx - dx, ly - dy));
+            self.desks[i].dirty = true;
+            return;
+        }
         let Some(mut drag) = self.desks[i].drag else {
             return;
         };
@@ -1205,6 +1323,22 @@ impl App {
             self.desks[i].drag = Some(drag);
             return self.pick_colour(i, drag, (lx, ly));
         }
+        // The panel of the musical wallpaper's colours: a press between its
+        // buttons takes hold of it, and nothing under it is pressed.
+        if let Some(action @ Action::Desk(Desk::Wall(_))) = self.desk_action_at(i, lx, ly) {
+            if action == Action::Desk(Desk::Wall(Choose::Hold)) {
+                let hold =
+                    |h: &&crate::ui::Hit| matches!(&h.kind, HitKind::Click(a) if *a == action);
+                let at = self.desks[i].hits.iter().find(hold).map(|h| h.rect);
+                if let (Some(panel), Some(r)) = (&mut self.state.wall_panel, at) {
+                    panel.held = Some((lx - r.x, ly - r.y));
+                }
+            } else {
+                self.desks[i].pressed = Some(action);
+            }
+            self.desks[i].dirty = true;
+            return;
+        }
         if let Some(action) = self.desk_action_at(i, lx, ly) {
             self.desks[i].pressed = Some(action);
             self.desks[i].dirty = true;
@@ -1310,6 +1444,11 @@ impl App {
         let pressed = self.desks[i].pressed.take();
         self.desks[i].dirty = true;
         if self.state.brush.is_some() && (self.drop_tools() || self.end_stroke() || right) {
+            return;
+        }
+        if let Some(panel) = &mut self.state.wall_panel
+            && panel.held.take().is_some()
+        {
             return;
         }
         if let Some(drag) = self.desks[i].drag.take() {
@@ -1460,10 +1599,8 @@ impl App {
             .iter()
             .find(|(k, _)| *k == widget.kind)
             .map_or(&[], |(_, styles)| styles);
-        let parts: &[(&str, bool)] = WIDGET_PARTS
-            .iter()
-            .find(|(k, _)| *k == widget.kind)
-            .map_or(&[], |(_, parts)| parts);
+        let parts = widget_parts(&widget.kind, &widget.style);
+        let visuals = Visual::of(&widget.kind, &widget.style);
         let mut entries = Vec::new();
         if styles.len() > 1 {
             entries.push(Entry::SubIcon(
@@ -1474,6 +1611,25 @@ impl App {
                     .enumerate()
                     .map(|(n, style)| {
                         Entry::Check(100 + n as u32, word(style).into(), widget.style == *style)
+                    })
+                    .collect(),
+            ));
+        }
+        // Ids 20…69: ten for each.
+        for (n, &visual) in visuals.iter().enumerate() {
+            entries.push(Entry::SubIcon(
+                visualizer::name(visual).into(),
+                visualizer::glyph(visual),
+                visual
+                    .choices()
+                    .iter()
+                    .enumerate()
+                    .map(|(k, choice)| {
+                        Entry::Check(
+                            VISUAL_MENU + 10 * n as u32 + k as u32,
+                            visualizer::choice_name(visual, choice).into(),
+                            visual.chosen(&widget, choice),
+                        )
                     })
                     .collect(),
             ));
@@ -1668,6 +1824,14 @@ impl App {
                 self.save_desktop();
                 self.mark_desks_dirty();
             }
+            n if (VISUAL_MENU..100).contains(&n) => {
+                let n = (n - VISUAL_MENU) as usize;
+                if let Some(&visual) = visuals.get(n / 10)
+                    && let Some(choice) = visual.choices().get(n % 10)
+                {
+                    self.perform(Action::Desk(Desk::SetVisual(index, visual, choice)));
+                }
+            }
             n if n >= super::LYRICS_MENU => {
                 if let Some(song) = playing {
                     self.lyrics_chosen(&song, n);
@@ -1798,6 +1962,7 @@ impl App {
             Entry::Icon(4, word("open_desktop_folder").into(), crate::icons::FOLDER),
             Entry::Icon(6, word("wallpapers").into(), crate::icons::WALLPAPER),
             Entry::Icon(12, word("live_wallpaper").into(), crate::icons::WALLPAPER),
+            self.music_wall_entry(),
             Entry::Icon(8, word("norbanner_settings").into(), crate::icons::SETTINGS),
         ];
         // With more than one arrangement of screens saved: copy this one.
@@ -1805,7 +1970,7 @@ impl App {
         // What goes in front, for the widgets in depth: also without going
         // through one of them.
         if self.state.wallpaper.is_some()
-            && crate::ui::still_wallpaper(&self.config, &self.state)
+            && crate::ui::has_front(&self.config, &self.state)
             && let Some(at) = entries.iter().position(|e| matches!(e, Entry::Icon(6, ..)))
         {
             entries.insert(
@@ -1887,9 +2052,95 @@ impl App {
                 self.pick_live_wallpaper(self.desks[i].hwnd);
             }
             13 => self.stop_live_wallpaper(),
+            17 => self.perform(Action::ToggleMusicWall),
+            18 => self.colour_music_wall("song"),
+            19 => self.colour_music_wall("theme"),
+            20 => {
+                // Chosen over the wallpaper itself.
+                self.set_music_wall(true);
+                if self.music_wall() {
+                    self.take_desk_keys();
+                    self.state.beats = Default::default();
+                    self.state.wall_panel = Some(Panel::on(self.desk_number(i)));
+                    self.mark_desks_dirty();
+                }
+            }
             16 => self.perform(Action::Desk(Desk::DepthByHand(true))),
             _ => {}
         }
+    }
+
+    /// The musical wallpaper's part of the desktop's menu: its switch and
+    /// where its colour comes from.
+    fn music_wall_entry(&self) -> Entry {
+        let desktop = &self.config.desktop;
+        let colour = desktop.music_color.as_str();
+        let own = crate::modules::music_wall::own(desktop);
+        Entry::SubIcon(
+            word("music_wall").into(),
+            crate::icons::MUSIC_NOTE,
+            vec![
+                Entry::Check(
+                    17,
+                    word("music_wall_switch").into(),
+                    desktop.music_wallpaper,
+                ),
+                Entry::Separator,
+                Entry::Check(
+                    18,
+                    word("music_wall_song").into(),
+                    !own && colour != "theme",
+                ),
+                Entry::Check(19, word("music_wall_theme").into(), colour == "theme"),
+                Entry::Check(20, word("music_wall_own").into(), own),
+            ],
+        )
+    }
+
+    /// What was chosen in the panel of the musical wallpaper's colours.
+    pub(super) fn choose_wall(&mut self, choose: Choose) {
+        match choose {
+            Choose::Hold => {}
+            Choose::Side(right) => {
+                if let Some(panel) = &mut self.state.wall_panel {
+                    panel.right = right;
+                }
+            }
+            Choose::Song => self.colour_music_wall("song"),
+            Choose::Theme => self.colour_music_wall("theme"),
+            Choose::Own => {
+                self.own_wall_colours();
+                self.colour_music_wall("own");
+            }
+            Choose::Done => self.state.wall_panel = None,
+        }
+        self.mark_desks_dirty();
+    }
+
+    /// The user's own colours, from the ones there are until they change.
+    fn own_wall_colours(&mut self) {
+        if crate::modules::music_wall::own(&self.config.desktop) {
+            return;
+        }
+        let (left, right) = crate::modules::music_wall::pair(
+            &self.config.desktop,
+            &self.state,
+            &self.theme.palette,
+        );
+        let desktop = &mut self.config.desktop;
+        let kept = |hex: &str| norbanner_config::parse_hex(hex).is_some();
+        // Picked before: those come back.
+        if !kept(&desktop.music_left) || !kept(&desktop.music_right) {
+            desktop.music_left = format!("#{}", left.hex());
+            desktop.music_right = format!("#{}", right.hex());
+        }
+        desktop.music_color = "own".into();
+    }
+
+    fn colour_music_wall(&mut self, colour: &str) {
+        self.config.desktop.music_color = colour.into();
+        self.save_config(|c| c.desktop.music_color = colour.into());
+        self.mark_desks_dirty();
     }
 
     /// After a widget changed size from the inspector: on the screen it
@@ -1969,6 +2220,16 @@ impl App {
             Grab::Shade(hue, sat) => shade_colour(drag.start, x, hue, sat),
             _ => return,
         };
+        if drag.widget >= WALL {
+            self.own_wall_colours();
+            let desktop = &mut self.config.desktop;
+            if drag.widget == WALL {
+                desktop.music_left = colour;
+            } else {
+                desktop.music_right = colour;
+            }
+            return self.mark_desks_dirty();
+        }
         if let Some(w) = self.config.desktop.widgets.get_mut(drag.widget)
             && w.color != colour
         {
@@ -2014,6 +2275,7 @@ impl App {
             }
             Desk::DepthByHand(custom) => self.depth_by_hand(custom),
             Desk::Pick(pick) => self.pick_depth(pick),
+            Desk::Wall(choose) => self.choose_wall(choose),
             Desk::Edit(on) => {
                 if !self.config.desktop.enabled {
                     return;
@@ -2149,6 +2411,13 @@ impl App {
                     let on = w.shows(&part);
                     w.set_part(&part, !on);
                     self.save_desktop();
+                }
+            }
+            Desk::SetVisual(index, visual, choice) => {
+                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
+                    visual.choose(w, choice);
+                    self.save_desktop();
+                    self.mark_desks_dirty();
                 }
             }
             Desk::ResetSize(index) => {

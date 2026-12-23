@@ -34,7 +34,7 @@ impl App {
     /// Looks for what stands out in the wallpaper while a widget is behind
     /// it, on a worker.
     pub(super) fn keep_subject(&mut self) {
-        let still = crate::ui::still_wallpaper(&self.config, &self.state);
+        let still = crate::ui::has_front(&self.config, &self.state);
         let number = self.state.wallpaper.as_ref().map(|(n, _)| *n);
         // Another wallpaper: what was chosen was for the one before.
         if self.state.depth_choice.as_ref().map(|(n, _)| *n) != number || !still {
@@ -49,6 +49,7 @@ impl App {
         let wanted = still
             && (self.state.brush.is_some()
                 || unkept
+                || crate::ui::music_wall(&self.config, &self.state)
                 || self.config.desktop.widgets.iter().any(Widget::in_depth));
         if !wanted {
             if self.state.subject.is_some() {
@@ -157,8 +158,7 @@ impl App {
         if !custom {
             return self.choose_depth(|choice| choice.custom = false);
         }
-        if !crate::ui::still_wallpaper(&self.config, &self.state) || self.state.wallpaper.is_none()
-        {
+        if !crate::ui::has_front(&self.config, &self.state) || self.state.wallpaper.is_none() {
             return;
         }
         let alone = !self.desk_editing;

@@ -352,6 +352,13 @@ pub struct SystemState {
     /// The sound playing, analysed, while something shows it (an audio
     /// visualizer or the neon frame).
     pub spectrum: norbanner_shell::spectrum::Frame,
+    /// Where the pointer is from the desktop being drawn, even out of it: the
+    /// visualizer's eye follows it.
+    pub gaze: Option<(f32, f32)>,
+    /// Where the musical wallpaper is with the beats.
+    pub beats: crate::modules::music_wall::Beats,
+    /// The panel of its colours, while it is open.
+    pub wall_panel: Option<crate::modules::music_wall::Panel>,
     /// Claude Code's tokens, for the desktop's Claude widget.
     pub claude: Option<norbanner_shell::claude_usage::Usage>,
     /// Claude Code's plan quota, as its status line last saved it.

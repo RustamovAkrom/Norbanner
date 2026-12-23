@@ -932,3 +932,7 @@ page::before {
 .colour-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .colour-foot .text-input { width: 110px; font-family: "Cascadia Code", monospace; direction: ltr; }
 .colour-foot .text-input[aria-invalid="true"] { border-color: var(--m3-error); }
+
+.colour-picker { display: contents; }
+.gradient-editor { display: grid; gap: 14px; padding: 16px; }
+.gradient-strip { height: 34px; border-radius: 12px; box-shadow: inset 0 0 0 1px rgb(127 127 127 / .3); }

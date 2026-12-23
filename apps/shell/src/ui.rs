@@ -96,8 +96,20 @@ pub fn liquid(tint: f32, colour: Color) -> Liquid {
 /// Whether the still wallpaper is what shows behind the shell: a moving one
 /// (a GIF, a video, Wallpaper Engine) would not match its own picture.
 pub fn still_wallpaper(config: &Config, state: &SystemState) -> bool {
-    config.desktop.live_wallpaper.is_empty()
+    !music_wall(config, state)
+        && config.desktop.live_wallpaper.is_empty()
         && (!state.engine || (config.desktop.sample_screen && !config.desktop.wallpaper))
+}
+
+/// Whether the musical wallpaper shows. Wallpaper Engine's comes first.
+pub fn music_wall(config: &Config, state: &SystemState) -> bool {
+    config.desktop.enabled && config.desktop.music_wallpaper && !state.engine
+}
+
+/// Whether the wallpaper's picture has a front that shows: over the still
+/// wallpaper, and over the musical one.
+pub fn has_front(config: &Config, state: &SystemState) -> bool {
+    still_wallpaper(config, state) || music_wall(config, state)
 }
 
 /// How much of the theme's colour veils a panel or a menu that shows live
