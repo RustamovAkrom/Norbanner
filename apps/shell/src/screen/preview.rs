@@ -1689,6 +1689,11 @@ fn corner_panels() -> Result<()> {
                    🔥 если нет"
                 .into(),
             at: Instant::now(),
+            from: Some(crate::modules::notice::Source {
+                app: "Unigram".into(),
+                icon: String::new(),
+                more: 2,
+            }),
         });
         let tokens = Tokens::for_scale(&config, 1.0);
         for _ in 0..3 {

@@ -984,56 +984,65 @@ export function App() {
       </Card>
     </>,
     panels: <>
-      <Card id="control-center" title="Control Center" hint="Keep Awake, Screen Recorder and Quick Toggles in one corner; notifications in the corner above or below it.">
-        <Row label="Enabled">
-          <Toggle label="Control Center" checked={config.controlCenter?.enabled ?? true}
+      <Card id="control-center" title={t.controlCenterTitle} hint={t.controlCenterHint}>
+        <Row label={t.enabled}>
+          <Toggle label={t.controlCenterTitle} checked={config.controlCenter?.enabled ?? true}
             onChange={(enabled) => change({ controlCenter: { enabled } })} />
         </Row>
-        <Row label="Notification Center">
-          <Toggle label="Notification Center" checked={config.quickActions?.notificationsEnabled ?? true}
+        <Row label={t.notificationCenterTitle}>
+          <Toggle label={t.notificationCenterTitle} checked={config.quickActions?.notificationsEnabled ?? true}
             onChange={(notificationsEnabled) => change({ quickActions: { notificationsEnabled } })} />
         </Row>
         <Row label={t.notificationPopups} hint={t.notificationPopupsHint}>
           <Toggle label={t.notificationPopups} checked={config.quickActions?.notificationPopups ?? true}
             onChange={(notificationPopups) => change({ quickActions: { notificationPopups } })} />
         </Row>
-        <SubRow open label="Screen corner" stacked>
-          <Segmented<"topLeft" | "topRight" | "bottomLeft" | "bottomRight"> label="Screen corner"
+        <SubRow open={(config.quickActions?.mutedApps?.length ?? 0) > 0} label={t.mutedApps} stacked>
+          <p>{t.mutedAppsHint}</p>
+          {(config.quickActions?.mutedApps ?? []).map((app) => (
+            <button key={app} type="button" className="tonal-button"
+              onClick={() => change({ quickActions: {
+                mutedApps: (config.quickActions?.mutedApps ?? []).filter((muted) => muted !== app),
+              } })}>{app} · {t.unmute}</button>
+          ))}
+        </SubRow>
+        <SubRow open label={t.screenCorner} stacked>
+          <Segmented<"topLeft" | "topRight" | "bottomLeft" | "bottomRight"> label={t.screenCorner}
             value={config.controlCenter?.corner ?? "bottomRight"}
             options={[
-              { value: "topLeft", label: "Top left" },
-              { value: "topRight", label: "Top right" },
-              { value: "bottomLeft", label: "Bottom left" },
-              { value: "bottomRight", label: "Bottom right" },
+              { value: "topLeft", label: t.cornerTopLeft },
+              { value: "topRight", label: t.cornerTopRight },
+              { value: "bottomLeft", label: t.cornerBottomLeft },
+              { value: "bottomRight", label: t.cornerBottomRight },
             ]}
             onChange={(corner) => change({ controlCenter: { corner } })} />
         </SubRow>
-        <SubRow open label="Appearance" stacked>
-          <VisualChoices label="Appearance" hideLabel columns={3}
+        <SubRow open label={t.panelStyle} stacked>
+          <VisualChoices label={t.panelStyle} hideLabel columns={3}
             value={config.controlCenter?.style ?? "theme"}
             options={[
-              { value: "theme", label: "Norbanner theme", preview: <Glyph name="sparkles" size={20} /> },
-              { value: "glassLight", label: "Glass Light", preview: <Glyph name="sun" size={20} /> },
-              { value: "glassDark", label: "Glass Dark", preview: <Glyph name="eye" size={20} /> },
-              { value: "white", label: "White", preview: <Glyph name="sparkles" size={20} /> },
-              { value: "neon", label: "Neon", preview: <Glyph name="bolt" size={20} /> },
+              { value: "theme", label: t.styleTheme, preview: <Glyph name="sparkles" size={20} /> },
+              { value: "glassLight", label: t.styleGlassLight, preview: <Glyph name="sun" size={20} /> },
+              { value: "glassDark", label: t.styleGlassDark, preview: <Glyph name="eye" size={20} /> },
+              { value: "white", label: t.styleWhite, preview: <Glyph name="sparkles" size={20} /> },
+              { value: "neon", label: t.styleNeon, preview: <Glyph name="bolt" size={20} /> },
             ]}
             onChange={(style) => change({ controlCenter: { style } })} />
         </SubRow>
-        <SubRow open={config.controlCenter?.enabled ?? true} label="Horizontal offset">
-          <Slider label="Horizontal offset" unit=" px" min={0} max={400} value={config.controlCenter?.offsetX ?? 0}
+        <SubRow open={config.controlCenter?.enabled ?? true} label={t.panelOffsetX}>
+          <Slider label={t.panelOffsetX} unit=" px" min={0} max={400} value={config.controlCenter?.offsetX ?? 0}
             onChange={(offsetX) => change({ controlCenter: { offsetX } })} />
         </SubRow>
-        <SubRow open={config.controlCenter?.enabled ?? true} label="Vertical offset">
-          <Slider label="Vertical offset" unit=" px" min={0} max={400} value={config.controlCenter?.offsetY ?? 0}
+        <SubRow open={config.controlCenter?.enabled ?? true} label={t.panelOffsetY}>
+          <Slider label={t.panelOffsetY} unit=" px" min={0} max={400} value={config.controlCenter?.offsetY ?? 0}
             onChange={(offsetY) => change({ controlCenter: { offsetY } })} />
         </SubRow>
-        <SubRow open label="Open delay">
-          <Stepper label="Open delay" min={180} max={1200} step={50} value={config.controlCenter?.openDelay ?? 280}
+        <SubRow open label={t.panelOpenDelay}>
+          <Stepper label={t.panelOpenDelay} min={180} max={1200} step={50} value={config.controlCenter?.openDelay ?? 280}
             format={(v) => `${v} ms`} onChange={(openDelay) => change({ controlCenter: { openDelay } })} />
         </SubRow>
-        <SubRow open label="Hide delay">
-          <Stepper label="Hide delay" min={400} max={2500} step={100} value={config.controlCenter?.hideDelay ?? 850}
+        <SubRow open label={t.panelHideDelay}>
+          <Stepper label={t.panelHideDelay} min={400} max={2500} step={100} value={config.controlCenter?.hideDelay ?? 850}
             format={(v) => `${v} ms`} onChange={(hideDelay) => change({ controlCenter: { hideDelay } })} />
         </SubRow>
       </Card>

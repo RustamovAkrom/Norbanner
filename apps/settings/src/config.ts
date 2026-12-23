@@ -173,6 +173,7 @@ export interface Config {
     notificationsEnabled?: boolean;
     /** A popup of Norbanner's own for a new notification. */
     notificationPopups?: boolean;
+    mutedApps?: string[];
   };
   services: {
     useTwelveHourClock: boolean; maxVolume: number; audioIncrement: number;

@@ -821,6 +821,16 @@ impl Screen {
         self.covered || self.scene.contains(x, y) || self.hits.iter().any(|h| h.rect.contains(x, y))
     }
 
+    /// Whether the pointer rests on the short notice.
+    #[must_use]
+    pub fn notice_hovered(&self) -> bool {
+        let toast = self.placements.toast;
+        toast.blob.is_some()
+            && self
+                .pointer
+                .is_some_and(|(x, y)| toast.content.contains(x, y))
+    }
+
     /// Lets the mouse through everywhere except where the shell is.
     pub fn update_transparency(&mut self, cursor: Option<(f32, f32)>) {
         let owned = self.drag.is_some()

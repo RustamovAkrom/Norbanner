@@ -33,6 +33,17 @@ pub fn battery_warning(before: (u8, bool), after: (u8, bool)) -> Option<u8> {
     (before.1 || before.0 > level).then_some(level)
 }
 
+/// The app a notification popup speaks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    /// Its name, as the Notification Center shows it.
+    pub app: String,
+    /// Its icon's key among the shell's app icons; empty when unknown.
+    pub icon: String,
+    /// The other notifications that came while this one showed.
+    pub more: usize,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub kind: Kind,
@@ -42,6 +53,8 @@ pub struct Notice {
     pub at: Instant,
     /// What a click on it does.
     pub action: Option<Action>,
+    /// Set for another app's notification.
+    pub from: Option<Source>,
 }
 
 impl Notice {
@@ -52,6 +65,13 @@ impl Notice {
             (Kind::Message, _) => Duration::from_millis(7000),
             (_, false) => Duration::from_millis(5000),
             _ => Duration::from_millis(2800),
+        }
+    }
+
+    /// Keeps it up, as long as the pointer rests on it.
+    pub fn hold(&mut self, now: Instant) {
+        if let Some(fresh) = now.checked_sub(Duration::from_secs(1)) {
+            self.at = self.at.max(fresh);
         }
     }
 
@@ -118,8 +138,37 @@ pub fn draw(ui: &mut Ui, area: Rect) {
     }
     let dot = dot(&t);
     let (cx, cy) = (area.x + pad(&t) + dot / 2.0, area.y + area.h / 2.0);
-    ui.p.circle(cx, cy, dot / 2.0, ink.with_alpha(0.16));
-    ui.p.icon(glyph, cx, cy, dot * 0.6, 1.0, ink);
+    let logo = notice
+        .from
+        .as_ref()
+        .filter(|from| !from.icon.is_empty())
+        .and_then(|from| Some((&from.icon, ui.state.icons.get(&from.icon)?)));
+    if let Some((id, image)) = logo {
+        let rect = Rect::new(cx - dot / 2.0, cy - dot / 2.0, dot, dot);
+        ui.p.image_fit(crate::state::image_key(id), &image, rect);
+    } else {
+        ui.p.circle(cx, cy, dot / 2.0, ink.with_alpha(0.16));
+        ui.p.icon(glyph, cx, cy, dot * 0.6, 1.0, ink);
+    }
+    // Close it, and for an app's notification, stop that app's popups.
+    let side = t.font.normal * 1.7;
+    let mut right = area.right() - pad(&t) / 2.0;
+    let mute = notice.from.as_ref().map(|from| {
+        (
+            icons::VOLUME_OFF,
+            Action::MuteNotifications(from.app.clone()),
+        )
+    });
+    for (glyph, action) in [Some((icons::CLOSE, Action::CloseNotice)), mute]
+        .into_iter()
+        .flatten()
+    {
+        let rect = Rect::new(right - side, area.y + pad(&t) * 0.6, side, side);
+        ui.button(rect, side / 2.0, pal.on_surface, action);
+        let (bx, by) = rect.center();
+        ui.p.icon(glyph, bx, by, side * 0.6, 0.0, pal.on_surface_variant);
+        right -= side;
+    }
     let x = area.x + text_left(&t);
     let w = area.right() - pad(&t) - x;
     let title_h = t.font.normal * 1.5;
@@ -132,7 +181,7 @@ pub fn draw(ui: &mut Ui, area: Rect) {
     };
     ui.p.text(
         &notice.title,
-        Rect::new(x, y, w, title_h),
+        Rect::new(x, y, right - x - 4.0, title_h),
         TextStyle::new(t.font.normal).weight(650.0),
         pal.on_surface,
     );
@@ -168,11 +217,29 @@ mod tests {
             body: body.into(),
             at: Instant::now(),
             action: None,
+            from: None,
         };
         let done = notice(Kind::Done, "");
         let failed = notice(Kind::Failed, "why");
         assert!(failed.shown() > done.shown());
         assert!(done.alive(done.at));
         assert!(!done.alive(done.at + done.shown() + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_notice_under_the_pointer_stays() {
+        let start = Instant::now();
+        let mut notice = Notice {
+            kind: Kind::Message,
+            title: "t".into(),
+            body: String::new(),
+            at: start,
+            action: None,
+            from: None,
+        };
+        let later = start + Duration::from_secs(60);
+        notice.hold(later);
+        assert!(notice.alive(later));
+        assert!((notice.progress(later) - 1.0).abs() < 0.001);
     }
 }

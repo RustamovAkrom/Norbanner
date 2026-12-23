@@ -1057,6 +1057,9 @@ section!(
         notifications_enabled: bool = true,
         /// Show a popup of Norbanner's own when a notification arrives.
         notification_popups: bool = true,
+        /// Apps (by the name the list shows) whose notifications do not
+        /// pop up.
+        muted_apps: Vec<String> = Vec::new(),
         hover_activation: bool = true,
         /// Milliseconds the pointer may leave a panel before it closes.
         hide_delay: u32 = 500,

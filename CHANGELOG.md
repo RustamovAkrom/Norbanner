@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.33]
+
+### English
+
+- **Notification popups grow out of the frame** at the Notification Center's corner, with the app's icon.
+- **They wait for you**: a popup stays while the pointer is on it, has a close button and a button to mute its app, and counts the others that came with it.
+- **No interruptions**: messages do not pop up in game mode or over a full-screen app. Muted apps can be unmuted in Settings.
+- **Settings**: the Control Center card is translated.
+- **The depth tools read in the dark theme** with liquid glass.
+
+### Español
+
+- **Los avisos salen del marco** en la esquina del centro de notificaciones, con el icono de la aplicación.
+- **Te esperan**: un aviso permanece mientras el puntero está encima, tiene un botón para cerrarlo y otro para silenciar su aplicación, y cuenta los demás que llegaron.
+- **Sin interrupciones**: los mensajes no aparecen en modo juego ni sobre una aplicación a pantalla completa. Las apps silenciadas se reactivan en Ajustes.
+- **Ajustes**: la tarjeta del centro de control está traducida.
+- **Las herramientas de profundidad se leen en el tema oscuro** con el cristal líquido.
+
 ## [0.2.32]
 
 ### English

@@ -2835,6 +2835,10 @@ impl App {
             saved.quick_actions.recording_system_audio =
                 config.quick_actions.recording_system_audio;
             saved.quick_actions.recording_microphone = config.quick_actions.recording_microphone;
+            saved
+                .quick_actions
+                .muted_apps
+                .clone_from(&config.quick_actions.muted_apps);
             // The desktop is the shell's to keep (widgets, icon places).
             saved.desktop.widgets.clone_from(&config.desktop.widgets);
             saved.desktop.icons = config.desktop.icons;
@@ -2894,6 +2898,7 @@ impl App {
                 self.config.paths.wallpaper_dir = saved.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = saved.appearance.neon_frame;
                 self.config.appearance.game_mode = saved.appearance.game_mode;
+                self.config.quick_actions.muted_apps = saved.quick_actions.muted_apps;
             }
             Err(error) => {
                 norbanner_shell::log::line(&format!("could not save the configuration: {error}"));
@@ -2910,6 +2915,7 @@ impl App {
                 self.config.paths.wallpaper_dir = config.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = config.appearance.neon_frame;
                 self.config.appearance.game_mode = config.appearance.game_mode;
+                self.config.quick_actions.muted_apps = config.quick_actions.muted_apps;
                 self.config.desktop.widgets = config.desktop.widgets;
                 self.config.desktop.icons = config.desktop.icons;
                 self.config.desktop.live_wallpaper = config.desktop.live_wallpaper;
@@ -5085,6 +5091,20 @@ impl App {
                 self.open_app(source);
                 self.mark_all_dirty();
             }
+            Action::CloseNotice => {
+                self.state.notice = None;
+                self.mark_all_dirty();
+            }
+            Action::MuteNotifications(application) => {
+                self.save_config(|c| {
+                    let muted = &mut c.quick_actions.muted_apps;
+                    if !muted.contains(&application) {
+                        muted.push(application.clone());
+                    }
+                });
+                self.state.notice = None;
+                self.mark_all_dirty();
+            }
             Action::DismissNotification(id) => {
                 self.state.notifications.action_error = None;
                 self.notification_service.dismiss(vec![id]);
@@ -6678,8 +6698,20 @@ impl App {
                         screen.dirty = true;
                     }
                 }
-                // So does a notice.
-                if let Some(notice) = &self.state.notice {
+                // So does a notice. It waits under the pointer, and a
+                // message gives way to the list it is in.
+                let hovered = self.screens.iter().any(Screen::notice_hovered);
+                let listed = self.screens.iter().any(|s| s.notifications.wanted);
+                if listed && self.state.notice.as_ref().is_some_and(|n| n.from.is_some()) {
+                    self.state.notice = None;
+                    for screen in &mut self.screens {
+                        screen.dirty = true;
+                    }
+                }
+                if let Some(notice) = &mut self.state.notice {
+                    if hovered {
+                        notice.hold(now);
+                    }
                     if !notice.alive(now) {
                         self.state.notice = None;
                     }
@@ -7212,6 +7244,7 @@ impl App {
             body: body.into(),
             at: Instant::now(),
             action: None,
+            from: None,
         });
         self.mark_all_dirty();
     }
@@ -7223,24 +7256,60 @@ impl App {
         let Some(seen) = self.seen_notifications.replace(ids) else {
             return;
         };
-        let panel_open = self.screens.iter().any(|s| s.notifications.wanted);
-        if panel_open || !self.config.quick_actions.notification_popups {
+        // Not over a game or a film, nor beside the list that shows it.
+        let busy = self.state.game_mode
+            || self
+                .screens
+                .iter()
+                .any(|s| s.rect.left == 0 && s.rect.top == 0 && s.is_fullscreen)
+            || self.screens.iter().any(|s| s.notifications.wanted);
+        if busy || !self.config.quick_actions.notification_popups {
             return;
         }
-        let Some(item) = items.iter().find(|i| !seen.contains(&i.id)) else {
+        let muted = &self.config.quick_actions.muted_apps;
+        let new: Vec<_> = items
+            .iter()
+            .filter(|i| !seen.contains(&i.id) && !muted.contains(&i.application))
+            .collect();
+        // Newest first.
+        let Some(item) = new.first() else {
             return;
         };
-        let body = if item.body.is_empty() {
-            item.application.clone()
-        } else {
-            format!("{}\n{}", item.application, item.body.replace('\n', " "))
+        let waiting = self
+            .state
+            .notice
+            .as_ref()
+            .and_then(|n| n.from.as_ref())
+            .map_or(0, |from| from.more + 1);
+        let more = new.len() - 1 + waiting;
+        let mut body = item.application.clone();
+        if more > 0 {
+            body.push_str(&format!("  ·  +{more}"));
+        }
+        if !item.body.is_empty() {
+            body.push('\n');
+            body.push_str(&item.body.replace('\n', " "));
+        }
+        let icon = match item.app_id.as_str() {
+            "" => String::new(),
+            id if id.to_lowercase().ends_with(".exe") => id.to_string(),
+            id => format!("shell:AppsFolder\\{id}"),
         };
+        // Asked for now, so that it is there when the popup is out.
+        if !icon.is_empty() {
+            let _ = self.state.icons.get(&icon);
+        }
         self.state.notice = Some(crate::modules::notice::Notice {
             kind: crate::modules::notice::Kind::Message,
             title: item.title.clone(),
             body,
             at: Instant::now(),
             action: Some(Action::OpenNotification(item.id)),
+            from: Some(crate::modules::notice::Source {
+                app: item.application.clone(),
+                icon,
+                more,
+            }),
         });
         self.mark_all_dirty();
     }
