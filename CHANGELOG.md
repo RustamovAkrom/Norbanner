@@ -6,6 +6,18 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.31]
+
+### English
+
+- **Game mode**: a switch beside the quick toggles, and a launcher command you can give a shortcut. It turns off the shell's effects and stops the animated wallpaper.
+- **System notices**: a low battery at 20, 10 and 5 per cent, a new sound output, Caps Lock and Num Lock. One switch in Settings turns them off.
+
+### Español
+
+- **Modo juego**: un interruptor junto a los ajustes rápidos y un comando del lanzador al que puedes dar un atajo. Apaga los efectos y detiene el fondo animado.
+- **Avisos del sistema**: batería baja al 20, 10 y 5 por ciento, otra salida de sonido, Bloq Mayús y Bloq Num. Un interruptor en Ajustes los desactiva.
+
 ## [0.2.30]
 
 ### English
