@@ -13,6 +13,8 @@ pub enum Action {
     KeepAwakeSleep(bool),
     /// Prevents the display from sleeping while Keep Awake is active.
     KeepAwakeDisplay(bool),
+    /// Stays awake for so many minutes, or with `None` until switched off.
+    KeepAwakeFor(Option<u32>),
     /// Changes a Quick Actions control or opens its associated settings page.
     QuickToggle(norbanner_shell::quick_toggles::ToggleKind),
     /// Starts a Windows Graphics Capture recording from the chosen source.

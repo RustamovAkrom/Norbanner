@@ -606,6 +606,28 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("lyrics_title", ["Lyrics", "Letra", "Paroles", "Letra"]),
     (
+        "cc_awake_left",
+        ["{} left", "Quedan {}", "Encore {}", "Restam {}"],
+    ),
+    (
+        "notice_awake_over",
+        [
+            "Keep awake is off",
+            "Ya se puede suspender",
+            "Rester actif est terminé",
+            "Manter ativo terminou",
+        ],
+    ),
+    (
+        "notice_awake_over_body",
+        [
+            "The chosen time is up: the PC can sleep again",
+            "Se acabó el tiempo elegido: el PC puede suspenderse",
+            "Le temps choisi est écoulé : le PC peut se mettre en veille",
+            "O tempo escolhido acabou: o PC já pode suspender",
+        ],
+    ),
+    (
         "cc_keep_awake",
         ["Keep awake", "No suspender", "Rester actif", "Manter ativo"],
     ),

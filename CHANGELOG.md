@@ -10,11 +10,13 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
+- **Keep awake for a while**: choose 30 minutes, 1, 2 or 4 hours in the Control Center; the time left is shown, and when it is up the computer can sleep again.
 - **The bar waits before showing an app's windows**: crossing the bar no longer covers what is behind it with the windows' card. Rest the pointer on an app for about 0.4 seconds and the card comes out; with a card already open, moving to another app switches at once, as before.
 - **The musical wallpaper shows with white covers**: a song whose cover has no colour left the screen black when the theme was black too. It now turns black and white: black letters over white for a white cover, white over black for a dark one.
 
 ### Español
 
+- **No suspender durante un rato**: elige 30 minutos, 1, 2 o 4 horas en el Centro de control; se ve el tiempo que queda y, al acabar, el equipo puede volver a suspenderse.
 - **La barra espera antes de mostrar las ventanas de una app**: al cruzar la barra ya no sale al instante la tarjeta de ventanas tapando lo que hay detrás. Deja el puntero unos 0,4 segundos sobre una app y la tarjeta aparece; con una tarjeta ya abierta, pasar a otra app la cambia al momento, como antes.
 - **El fondo musical se ve con las portadas blancas**: una canción con una portada sin color dejaba la pantalla en negro si el tema también era negro. Ahora pasa a blanco y negro: letras negras sobre blanco si la portada es blanca, y blancas sobre negro si es oscura.
 

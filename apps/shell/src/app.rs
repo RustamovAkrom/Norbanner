@@ -5021,9 +5021,7 @@ impl App {
                 if let Err(error) = self.keep_awake.set_prevent_sleep(on) {
                     norbanner_shell::log::line(&format!("could not update Keep Awake: {error}"));
                 }
-                self.state.keep_awake = self.keep_awake.state();
-                self.state.keep_awake_failed = self.keep_awake.last_failed();
-                self.mark_all_dirty();
+                self.keep_awake_changed();
             }
             Action::KeepAwakeDisplay(on) => {
                 if let Err(error) = self.keep_awake.set_keep_display_on(on) {
@@ -5031,9 +5029,20 @@ impl App {
                         "could not update Keep Awake display state: {error}"
                     ));
                 }
-                self.state.keep_awake = self.keep_awake.state();
-                self.state.keep_awake_failed = self.keep_awake.last_failed();
-                self.mark_all_dirty();
+                self.keep_awake_changed();
+            }
+            Action::KeepAwakeFor(minutes) => {
+                // A time chosen with both switches off turns the first on.
+                if !self.keep_awake.state().active()
+                    && let Err(error) = self.keep_awake.set_prevent_sleep(true)
+                {
+                    norbanner_shell::log::line(&format!("could not update Keep Awake: {error}"));
+                }
+                self.state.keep_awake_timer = minutes.map(|minutes| {
+                    let span = Duration::from_secs(u64::from(minutes) * 60);
+                    (minutes, now + span)
+                });
+                self.keep_awake_changed();
             }
             Action::QuickToggle(kind) => {
                 use norbanner_shell::quick_toggles::{ToggleKind, ToggleValue};
@@ -8022,7 +8031,40 @@ impl App {
         }
     }
 
-    /// Once a second: the clock, battery, resources and the config file.
+    /// Shows what Windows now holds; with both switches off, no time is
+    /// left to count.
+    fn keep_awake_changed(&mut self) {
+        self.state.keep_awake = self.keep_awake.state();
+        self.state.keep_awake_failed = self.keep_awake.last_failed();
+        if !self.state.keep_awake.active() {
+            self.state.keep_awake_timer = None;
+        }
+        self.mark_all_dirty();
+    }
+
+    /// Lets the computer sleep again once the chosen time is up, and counts
+    /// it down in an open Control Center.
+    fn keep_awake_tick(&mut self, now: Instant) {
+        let Some((_, until)) = self.state.keep_awake_timer else {
+            return;
+        };
+        if now < until {
+            for screen in &mut self.screens {
+                screen.dirty |= screen.quick_actions.wanted;
+            }
+            return;
+        }
+        self.keep_awake.restore();
+        self.keep_awake_changed();
+        if !self.keep_awake.state().active() {
+            self.system_notice(
+                crate::modules::notice::Kind::Info,
+                strings::word("notice_awake_over"),
+                strings::word("notice_awake_over_body"),
+            );
+        }
+    }
+
     /// Runs the idle timers, unless something is being watched or kept up.
     fn keep_idle(&mut self) {
         let config = &self.config.idle;
@@ -8087,7 +8129,9 @@ impl App {
         }
     }
 
+    /// Once a second: the clock, battery, resources and the config file.
     fn second(&mut self) {
+        self.keep_awake_tick(Instant::now());
         self.keep_idle();
         self.keep_announcements();
         self.timer_tick(Instant::now());

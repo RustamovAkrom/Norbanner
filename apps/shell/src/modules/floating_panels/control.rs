@@ -33,7 +33,17 @@ const LABEL: f32 = 16.0;
 /// Recordings shown without scrolling.
 pub const RECORDINGS: usize = 3;
 
-const KEEP: f32 = PAD + HEAD + STEP + HEAD + PAD;
+const KEEP: f32 = PAD + HEAD + STEP + HEAD + STEP + CHIP + PAD;
+/// A choice of how long to stay awake.
+const CHIP: f32 = 28.0;
+/// Those choices, in minutes; `None` is until switched off.
+const AWAKE_TIMES: [(&str, Option<u32>); 5] = [
+    ("30 m", Some(30)),
+    ("1 h", Some(60)),
+    ("2 h", Some(120)),
+    ("4 h", Some(240)),
+    ("\u{221e}", None),
+];
 /// The recorder's card without its recordings.
 const RECORDER: f32 = PAD + HEAD + STEP + BUTTON + PAD;
 const TOGGLES: f32 = PAD + TITLE + GAP + TOGGLE + 4.0 + LABEL + PAD;
@@ -168,14 +178,48 @@ fn keep_awake(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, state: &SystemState)
     ];
     for (i, (glyph, title, on, (yes, no), action)) in lines.into_iter().enumerate() {
         let line = Rect::new(area.x, area.y + i as f32 * (HEAD + STEP), area.w, HEAD);
+        // With a time chosen, the first switch that is on says what is left.
+        let left = state
+            .keep_awake_timer
+            .filter(|_| on && (i == 0 || !sleep))
+            .map(|(_, until)| {
+                let left = until.saturating_duration_since(ui.now).as_secs();
+                word("cc_awake_left").replace("{}", &clock(left))
+            });
         let status = if state.keep_awake_failed {
             (word("cc_refused"), look.error)
+        } else if let Some(left) = &left {
+            (left.as_str(), look.dim)
         } else {
             (if on { yes } else { no }, look.dim)
         };
         head(ui, look, line, (glyph, on), title, status, 56.0);
         let track = Rect::new(line.right() - 46.0, line.y + 7.0, 46.0, 26.0);
         look.switch(ui, track, on, action);
+    }
+
+    let y = area.y + 2.0 * (HEAD + STEP);
+    let chosen = state.keep_awake_timer.map(|(minutes, _)| minutes);
+    let font = ui.t.font.small;
+    for ((label, minutes), rect) in
+        AWAKE_TIMES
+            .into_iter()
+            .zip(row_of(area, y, CHIP, AWAKE_TIMES.len()))
+    {
+        let on = (sleep || display) && chosen == minutes;
+        let (fill, ink) = if on {
+            (look.accent, look.on_accent)
+        } else {
+            (look.tile, look.text)
+        };
+        ui.p.rect(rect, CHIP / 2.0, fill);
+        ui.button(rect, CHIP / 2.0, ink, Action::KeepAwakeFor(minutes));
+        ui.p.text(
+            label,
+            rect,
+            TextStyle::new(font * 0.82).weight(600.0).center(),
+            ink,
+        );
     }
 }
 
