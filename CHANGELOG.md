@@ -6,6 +6,88 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.29]
+
+### English
+
+- **Depth for every widget**: any desktop widget, not only the clock, can go behind the figure in your wallpaper. The switch is in its panel while editing the desktop and in its right-click menu, and widgets in depth can now be tilted too.
+- **Choose what goes in front**: next to *Automatic* there is now *Custom*. It opens from the widget's panel or menu, or with *Edit the wallpaper's depth* in the desktop's right-click menu. Paint over the wallpaper with the Front and Back brushes; each stroke follows the edges of what it touches, or stays exact if you prefer. The wheel changes the brush's size, Ctrl+Z undoes and Escape ends. The tools can be dragged anywhere and shrunk to their icons. Each wallpaper keeps its own choice.
+- **Better cut-outs, less work**: the automatic mode looks a second time, closer, at small figures and fits the cut to the picture's edges. What it finds is kept on disk, so each wallpaper is analysed only once, not every time Norbanner starts.
+- **Panels keep the theme's colour over the desktop too**: with liquid glass, panels and menus opened over a dark widget or wallpaper turned grey in the light theme, and over a bright one in the dark theme. They now match the bar there as well, also over animated wallpapers.
+- **The visualizer can be added from the desktop's menu**: *Add widget → Visualizer* did nothing.
+
+### Español
+
+- **Profundidad para todos los widgets**: cualquier widget del escritorio, no solo el reloj, puede ir detrás de la figura de tu fondo. El interruptor está en su panel al editar el escritorio y en su menú de clic derecho, y los widgets con profundidad ahora también se pueden inclinar.
+- **Elige lo que va delante**: junto a *Automática* ahora está *Personalizada*. Se abre desde el panel o el menú del widget, o con *Editar profundidad del fondo* en el menú de clic derecho del escritorio. Pinta sobre el fondo con los pinceles Frente y Fondo; cada trazo sigue los bordes de lo que toca, o se queda exacto si lo prefieres. La rueda cambia el tamaño del pincel, Ctrl+Z deshace y Escape termina. Las herramientas se pueden arrastrar a cualquier sitio y reducir a sus iconos. Cada fondo guarda su propia selección.
+- **Mejores recortes con menos trabajo**: el modo automático mira una segunda vez, más de cerca, las figuras pequeñas y ajusta el corte a los bordes de la imagen. Lo que encuentra se guarda en el disco: cada fondo se analiza una sola vez, no cada vez que se inicia Norbanner.
+- **Los paneles conservan el color del tema también sobre el escritorio**: con el cristal líquido, los paneles y menús abiertos sobre un widget o un fondo oscuro se veían grises en el tema claro, y sobre uno claro en el tema oscuro. Ahora también ahí van a juego con la barra, incluso con fondos animados.
+- **El visualizador se puede añadir desde el menú del escritorio**: *Añadir widget → Visualizador* no hacía nada.
+
+## [0.2.28]
+
+### English
+
+- **Change desktop with Win + number, as on Linux**: in Settings, under Shortcuts, *Win + number* has two modes. *Standard* stays as it was: Win + number for the apps of the bar, Ctrl + Win + number for the desktops. In *Linux style*, Win + number goes to that desktop at once, and Ctrl + Win + number is for the apps.
+
+### Español
+
+- **Cambia de escritorio con Win + número, como en Linux**: en Ajustes, en Atajos, *Win + número* tiene dos modos. *Estándar* sigue como estaba: Win + número para las aplicaciones de la barra y Ctrl + Win + número para los escritorios. En *Estilo Linux*, Win + número va a ese escritorio al instante, y Ctrl + Win + número es para las aplicaciones.
+
+## [0.2.27]
+
+### English
+
+- **Panels keep the theme's colour over a window**: with liquid glass, panels and menus opened over an app turned grey in the light theme when the window was dark, and in the dark theme when it was white, and its words showed through. They are now as light or as dark as the bar.
+
+### Español
+
+- **Los paneles conservan el color del tema sobre una ventana**: con el cristal líquido, los paneles y menús abiertos sobre una aplicación se veían grises en el tema claro si la ventana era oscura, y en el tema oscuro si era blanca, y se transparentaban sus letras. Ahora son tan claros o tan oscuros como la barra.
+
+## [0.2.26]
+
+### English
+
+- **Pinned shortcuts keep opening**: when you drag a shortcut from the desktop to the bar or one of its folders, Norbanner keeps its own copy, as Windows' taskbar does. You can then move or delete the one on the desktop. Shortcuts already in the bar are copied too, and those that had stopped opening are looked for in the folders of the desktop and among your apps.
+
+### Español
+
+- **Los accesos fijados siguen abriendo**: cuando arrastras un acceso directo del escritorio a la barra o a una de sus carpetas, Norbanner guarda su propia copia, como la barra de tareas de Windows. Después puedes mover o borrar el del escritorio. También se copian los que ya estaban en la barra, y los que habían dejado de abrir se buscan en las carpetas del escritorio y entre tus aplicaciones.
+
+## [0.2.25]
+
+### English
+
+- **Drag files from the desktop into any app**: take one or several icons from the desktop to a chat, an email or a folder and let go there. The app gets a copy and the original stays in its place.
+- **The right-click menu always fits**: when it is taller than the screen, it scrolls with the wheel or the arrow keys.
+- **Right-click with several icons selected**: Windows' options also show when some of the shortcuts are yours and others belong to every user of the computer. Before, that mix left the menu without them.
+- **The Delete key on the desktop**: it sends the selected icons to the Recycle Bin and, while editing the desktop, removes the selected widget.
+- **VPN next to Wi-Fi**: the Wi-Fi panel has a button that opens Windows' VPN connections.
+
+### Español
+
+- **Arrastra archivos del escritorio a cualquier app**: lleva uno o varios iconos del escritorio a un chat, un correo o una carpeta y suéltalos ahí. La app recibe una copia y el original se queda en su sitio.
+- **El menú del clic derecho siempre cabe**: cuando es más alto que la pantalla, se desplaza con la rueda o con las flechas.
+- **Clic derecho con varios iconos seleccionados**: las opciones de Windows también salen cuando unos accesos directos son tuyos y otros de todos los usuarios del equipo. Antes, esa mezcla dejaba el menú sin ellas.
+- **La tecla Supr en el escritorio**: envía los iconos seleccionados a la Papelera de reciclaje y, al editar el escritorio, quita el widget seleccionado.
+- **VPN junto al Wi-Fi**: el panel de Wi-Fi tiene un botón que abre las conexiones VPN de Windows.
+
+## [0.2.24]
+
+### English
+
+- **Administrator prompts in front**: Windows' "Do you want to allow this app…?" prompt now comes up in front instead of waiting out of sight in the taskbar Norbanner hides, whichever app asks for it.
+- **No more freezing on Run as administrator**: choosing *Run as administrator* or *Open* in the right-click menu no longer freezes the bar and the desktop until the prompt is answered.
+- **No line of wallpaper around the frame**: with Windows at 125 % or 175 %, as many laptops are, the frame ended half a pixel short of the windows and the wallpaper showed there. It now ends exactly where they start, at any size and scale. Norbanner also checks that it covers every screen whole, and corrects itself if Windows moves it when waking up, plugging in a display or changing the scale.
+- **Opens on a freshly installed Windows**: Norbanner needed a Microsoft Visual C++ file that Windows 10 and 11 do not include, and did not open where no other program had installed it. It now carries it inside.
+
+### Español
+
+- **Los avisos de administrador, al frente**: el aviso de Windows "¿Quieres permitir que esta aplicación…?" ahora sale al frente en vez de quedarse esperando sin verse en la barra de tareas que Norbanner oculta, lo pida la app que lo pida.
+- **Ejecutar como administrador ya no congela**: elegir *Ejecutar como administrador* o *Abrir* en el menú del clic derecho ya no congela la barra y el escritorio hasta que respondes el aviso.
+- **Sin líneas del fondo alrededor del marco**: con Windows al 125 % o al 175 %, como están muchas laptops, el marco terminaba a medio píxel de las ventanas y ahí se veía el fondo. Ahora termina justo donde ellas empiezan, con cualquier tamaño y escala. Norbanner también comprueba que cubre cada pantalla completa, y se corrige solo si Windows lo mueve al despertar, al conectar un monitor o al cambiar la escala.
+- **Abre en un Windows recién instalado**: Norbanner necesitaba un archivo de Microsoft Visual C++ que Windows 10 y 11 no incluyen, y no abría si ningún otro programa lo había instalado. Ahora lo lleva dentro.
+
 ## [0.2.23]
 
 ### English

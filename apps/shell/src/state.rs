@@ -332,9 +332,13 @@ pub struct SystemState {
     pub wallpaper: Option<(u32, Arc<IconImage>)>,
     /// The one it took the place of, while it fades in over it.
     pub wallpaper_before: Option<(u32, Arc<IconImage>, Instant)>,
-    /// What stands out in that wallpaper, for the depth clock, with the
+    /// What stands out in that wallpaper, for the widgets in depth, with the
     /// wallpaper's number; none when nothing does.
     pub subject: Option<(u32, Option<Arc<norbanner_shell::subject::Subject>>)>,
+    /// How the user wants that found, with the wallpaper's number.
+    pub depth_choice: Option<(u32, norbanner_shell::subject::Choice)>,
+    /// The brush, while the user paints what stands out.
+    pub brush: Option<crate::modules::depth::Brush>,
     /// The playing song's cover as a soft wash of colour, for the music
     /// widgets' backgrounds: the cover's identity and the wash.
     pub ambient: Option<(usize, Arc<IconImage>)>,

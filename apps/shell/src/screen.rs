@@ -28,14 +28,14 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-                GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW,
-                MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-                SetLayeredWindowAttributes, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-                WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
-                WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-                WS_POPUP,
+                GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA,
+                LoadCursorW, MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
+                SWP_NOACTIVATE, SetLayeredWindowAttributes, SetPropW, SetWindowLongPtrW,
+                SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE,
+                WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
+                WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -103,6 +103,35 @@ fn not_a_full_screen_app(hwnd: HWND) {
     }
 }
 
+/// `depth` (logical) of the frame or the bar in whole pixels of a screen at
+/// `scale`. What is drawn and what is reserved for the windows both use it:
+/// at 125 % a frame of 10 is 12.5 pixels, and drawn like that beside windows
+/// that end at 13 it left a line of wallpaper between them.
+pub(crate) fn edge_px(depth: f32, scale: f32) -> i32 {
+    (depth * scale).round() as i32
+}
+
+/// The hole for the windows in a `w`×`h` screen, with a bar `bar` deep on
+/// `side` and a frame of `border` on the other edges.
+fn hole(w: f32, h: f32, side: Side, bar: f32, border: f32) -> Rect {
+    let on = |edge: Side| if side == edge { bar } else { border };
+    let (left, top) = (on(Side::Left), on(Side::Top));
+    Rect::new(
+        left,
+        top,
+        (w - left - on(Side::Right)).max(0.0),
+        (h - top - on(Side::Bottom)).max(0.0),
+    )
+}
+
+/// Whether Windows has `hwnd` somewhere other than `rect`: it moves and
+/// resizes windows by itself as displays come, go, sleep or change scale.
+pub(crate) fn out_of_place(hwnd: HWND, rect: RECT) -> bool {
+    let mut now = RECT::default();
+    // SAFETY: Reads our own window's rectangle into a local.
+    unsafe { GetWindowRect(hwnd, &raw mut now) }.is_ok() && now != rect
+}
+
 fn lo(lparam: LPARAM) -> i32 {
     i32::from((lparam.0 & 0xffff) as u16 as i16)
 }
@@ -119,6 +148,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         return result;
     }
     match msg {
+        // The size comes from the monitor, not from what Windows suggests.
+        WM_DPICHANGED => {
+            events::push(Event::DisplayChange);
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -831,7 +865,8 @@ impl Screen {
         let t = ctx.t;
         let (w, h) = self.logical_size();
         let fs = self.fullscreen.value(now).clamp(0.0, 1.0);
-        let border = config.border.thickness * (1.0 - fs);
+        let whole = |depth: f32| edge_px(depth, self.scale) as f32 / self.scale;
+        let border = whole(config.border.thickness * (1.0 - fs));
         let full_bar = bar::width_for(config, self.scale);
         let bar_target = if config.bar.persistent || self.bar_hovered {
             full_bar
@@ -849,33 +884,8 @@ impl Screen {
             self.bar_width
                 .set(bar_target, curve, config.appearance.anim(), now);
         }
-        let bar_w = self.bar_width.value(now).max(border);
-        let inner = match config.bar.side {
-            Side::Left => Rect::new(
-                bar_w,
-                border,
-                (w - bar_w - border).max(0.0),
-                (h - border * 2.0).max(0.0),
-            ),
-            Side::Right => Rect::new(
-                border,
-                border,
-                (w - bar_w - border).max(0.0),
-                (h - border * 2.0).max(0.0),
-            ),
-            Side::Top => Rect::new(
-                border,
-                bar_w,
-                (w - border * 2.0).max(0.0),
-                (h - bar_w - border).max(0.0),
-            ),
-            Side::Bottom => Rect::new(
-                border,
-                border,
-                (w - border * 2.0).max(0.0),
-                (h - bar_w - border).max(0.0),
-            ),
-        };
+        let bar_w = whole(self.bar_width.value(now)).max(border);
+        let inner = hole(w, h, config.bar.side, bar_w, border);
         let radius = t.rounding.extra_large;
         let k = config.border.smoothing;
         let bar_edge = Edge::from(config.bar.side);
@@ -1986,6 +1996,254 @@ mod preview;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Screens people have: sizes and Windows' scales, common and odd.
+    const SIZES: [(i32, i32); 12] = [
+        (1280, 720),
+        (1366, 768),
+        (1440, 900),
+        (1536, 864),
+        (1600, 900),
+        (1920, 1080),
+        (1920, 1200),
+        (2256, 1504),
+        (2560, 1600),
+        (2880, 1800),
+        (3440, 1440),
+        (3840, 2160),
+    ];
+    const SCALES: [f32; 10] = [1.0, 1.1, 1.2, 1.25, 1.33, 1.5, 1.75, 2.0, 2.25, 3.0];
+    const SIDES: [Side; 4] = [Side::Left, Side::Right, Side::Top, Side::Bottom];
+
+    /// The hole in pixels, as `layout` and `draw` make it.
+    fn hole_px(size: (i32, i32), scale: f32, side: Side, bar: f32, border: f32) -> Rect {
+        let whole = |depth: f32| edge_px(depth, scale) as f32 / scale;
+        let (w, h) = (size.0 as f32 / scale, size.1 as f32 / scale);
+        hole(w, h, side, whole(bar), whole(border)).scale(scale)
+    }
+
+    #[test]
+    fn the_frame_ends_where_the_windows_start_on_every_screen() {
+        for size in SIZES {
+            for scale in SCALES {
+                for side in SIDES {
+                    for depth in 4..=60 {
+                        let (bar, border) = (depth as f32 * 1.37 + 40.0, depth as f32 * 0.5);
+                        let r = hole_px(size, scale, side, bar, border);
+                        let px = |edge| edge_px(if side == edge { bar } else { border }, scale);
+                        let drawn = [r.x, r.y, r.right(), r.bottom()];
+                        let reserved = [
+                            px(Side::Left),
+                            px(Side::Top),
+                            size.0 - px(Side::Right),
+                            size.1 - px(Side::Bottom),
+                        ];
+                        for (drawn, reserved) in drawn.into_iter().zip(reserved) {
+                            assert!(
+                                (drawn - reserved as f32).abs() < 0.01,
+                                "{size:?} at {scale}, {side:?}: {drawn} for {reserved}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The same on the graphics card: every pixel from the screen's edge to
+    /// the windows is covered.
+    #[test]
+    #[ignore = "draws at many screen sizes; needs a GPU"]
+    fn no_wallpaper_shows_beside_the_frame() -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE;
+        let gpu = Gpu::new()?;
+        // SAFETY: A window of our own, never shown and destroyed here.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("Static"),
+                w!("NorbannerTest"),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )?
+        };
+        let mut surface = gpu.surface(hwnd, 10, 10)?;
+        let mut see_through = |size: (i32, i32), inner: Rect, frame: [i32; 4]| -> Result<u8> {
+            surface.resize(&gpu, size.0 as u32, size.1 as u32)?;
+            let scene = BlobScene {
+                scene: Scene {
+                    screen: Rect::new(0.0, 0.0, size.0 as f32, size.1 as f32),
+                    inner,
+                    inner_radius: 20.0,
+                    smoothing: 18.0,
+                    blobs: Vec::new(),
+                },
+                color: norbanner_theme::Color::rgba(0.2, 0.2, 0.2, 1.0),
+                ..BlobScene::default()
+            };
+            gpu.frame(&mut surface, &scene, 96.0, None, |_| {})?;
+            // The frame drawn is the other buffer now.
+            gpu.frame_parts(&mut surface, 96.0, &[], |_| {})?;
+            let image = surface.pixels(&gpu)?;
+            let alpha = |x: i32, y: i32| image.bgra[((y * size.0 + x) * 4 + 3) as usize];
+            let (cx, cy) = (size.0 / 2, size.1 / 2);
+            let [left, top, right, bottom] = frame;
+            let across = (0..left).chain(right..size.0).map(|x| alpha(x, cy));
+            let down = (0..top).chain(bottom..size.1).map(|y| alpha(cx, y));
+            Ok(255 - across.chain(down).min().unwrap_or(255))
+        };
+        let mut count = 0;
+        for size in SIZES {
+            for scale in SCALES {
+                for side in SIDES {
+                    let (bar, border) = (58.3, 10.0);
+                    let px = |edge| edge_px(if side == edge { bar } else { border }, scale);
+                    let frame = [
+                        px(Side::Left),
+                        px(Side::Top),
+                        size.0 - px(Side::Right),
+                        size.1 - px(Side::Bottom),
+                    ];
+                    let gap = see_through(size, hole_px(size, scale, side, bar, border), frame)?;
+                    assert!(gap <= 1, "{size:?} at {scale}, {side:?}: {gap}/255 shows");
+                    count += 1;
+                }
+            }
+        }
+        // What it was before: the frame drawn at its fraction of a pixel.
+        let size = (1920, 1080);
+        let old = hole(1536.0, 864.0, Side::Left, 58.0, 10.0).scale(1.25);
+        let gap = see_through(size, old, [73, 13, 1920 - 13, 1080 - 13])?;
+        println!("{count} screens covered; unrounded at 125 %: {gap}/255 of the wallpaper shows");
+        assert!(gap > 60);
+        drop(surface);
+        // SAFETY: The window made above.
+        unsafe { DestroyWindow(hwnd)? };
+        Ok(())
+    }
+
+    /// A panel or a menu looks like its theme whatever it opens over, an
+    /// app's window or the desktop, live or as a picture: light in a light one, dark in a dark one.
+    #[test]
+    #[ignore = "draws every kind of glass; needs a GPU"]
+    fn glass_keeps_the_themes_colour_over_anything() -> Result<()> {
+        use norbanner_theme::{Theme, Variant};
+        use windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE;
+        let gpu = Gpu::new()?;
+        // SAFETY: A window of our own, never shown and destroyed here.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("Static"),
+                w!("NorbannerTest"),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )?
+        };
+        let (w, h) = (640_u32, 480_u32);
+        let mut surface = gpu.surface(hwnd, w, h)?;
+        let flat = |v: u8| norbanner_shell::icons::IconImage {
+            width: 64,
+            height: 64,
+            bgra: [v, v, v, 255].repeat(64 * 64),
+        };
+        let panel = Rect::new(60.0, 160.0, 380.0, 150.0);
+        let mut off_by = [0_u8; 2];
+        for dark in [false, true] {
+            for wall in [None, Some(0_u8), Some(255)] {
+                let wallpaper = wall.and_then(|v| gpu.picture(&flat(v), w, h));
+                for (style, tint, menu, behind) in ["soft", "pane", "clear"]
+                    .into_iter()
+                    .flat_map(|style| [0.0, 0.23, 1.0].map(|tint| (style, tint)))
+                    .flat_map(|(style, tint)| [(style, tint, false), (style, tint, true)])
+                    // Live, and over a picture of what is behind.
+                    .flat_map(|kind| [None, Some(0), Some(128), Some(255)].map(|v| (kind, v)))
+                    .map(|((style, tint, menu), behind)| (style, tint, menu, behind))
+                {
+                    let palette =
+                        Theme::from_source(0x0030_60d0, dark, Variant::Monochrome).palette;
+                    let look = Liquid {
+                        clear: style == "clear",
+                        frosted: style == "pane",
+                        wallpaper: wallpaper.clone().filter(|_| !menu),
+                        behind: behind.and_then(|v| gpu.picture(&flat(v), w, h)),
+                        veil: if behind.is_none() {
+                            crate::ui::VEIL
+                        } else {
+                            0.0
+                        },
+                        ..crate::ui::liquid(tint, palette.surface)
+                    };
+                    let scene = BlobScene {
+                        scene: Scene {
+                            screen: Rect::new(0.0, 0.0, w as f32, h as f32),
+                            inner: Rect::new(60.0, 10.0, 570.0, 460.0),
+                            inner_radius: 20.0,
+                            smoothing: 18.0,
+                            blobs: vec![norbanner_core::sdf::Blob {
+                                rect: panel,
+                                radius: 20.0,
+                            }],
+                        },
+                        color: palette.surface,
+                        liquid: Some(look.clone()),
+                        ..BlobScene::default()
+                    };
+                    for _ in 0..2 {
+                        if menu {
+                            gpu.frame_clear(&mut surface, 96.0, |p| {
+                                p.glass = Some((look.clone(), palette.surface));
+                                p.lens(panel, 14.0);
+                            })?;
+                        } else {
+                            gpu.frame(&mut surface, &scene, 96.0, None, |_| {})?;
+                        }
+                    }
+                    let image = surface.pixels(&gpu)?;
+                    let at = (235 * w + 250) as usize * 4;
+                    let (seen, alpha) = (image.bgra[at + 1], image.bgra[at + 3]);
+                    // Over a black window and over a white one.
+                    let over = [seen, seen.saturating_add(255 - alpha)];
+                    let theme = palette.surface.g * 255.0;
+                    let worst = over
+                        .map(|v| (f32::from(v) - theme).abs() as u8)
+                        .into_iter()
+                        .max()
+                        .unwrap_or(0);
+                    if worst > 30 {
+                        println!(
+                            "dark {dark} wall {wall:?} {style} {tint} menu {menu} behind {behind:?}: {over:?} theme {theme}"
+                        );
+                    }
+                    let most = &mut off_by[usize::from(dark)];
+                    *most = worst.max(*most);
+                }
+            }
+        }
+        println!(
+            "furthest from the theme: light {}, dark {}",
+            off_by[0], off_by[1]
+        );
+        drop(surface);
+        // SAFETY: The window made above.
+        unsafe { DestroyWindow(hwnd)? };
+        assert!(off_by[0] <= 30 && off_by[1] <= 30, "{off_by:?}");
+        Ok(())
+    }
 
     #[test]
     fn the_shell_window_is_not_a_full_screen_app() -> Result<()> {

@@ -2246,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner"
-version = "0.2.23"
+version = "0.2.29"
 dependencies = [
  "anyhow",
  "norbanner-config",
@@ -2265,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-config"
-version = "0.2.23"
+version = "0.2.29"
 dependencies = [
  "serde",
  "serde_json",
@@ -2274,11 +2274,11 @@ dependencies = [
 
 [[package]]
 name = "norbanner-core"
-version = "0.2.23"
+version = "0.2.29"
 
 [[package]]
 name = "norbanner-settings"
-version = "0.2.23"
+version = "0.2.29"
 dependencies = [
  "base64 0.23.1",
  "norbanner-config",
@@ -2297,7 +2297,7 @@ dependencies = [
 
 [[package]]
 name = "norbanner-shell"
-version = "0.2.23"
+version = "0.2.29"
 dependencies = [
  "norbanner-core",
  "serde",
@@ -2311,14 +2311,14 @@ dependencies = [
 
 [[package]]
 name = "norbanner-splash"
-version = "0.2.23"
+version = "0.2.29"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "norbanner-theme"
-version = "0.2.23"
+version = "0.2.29"
 dependencies = [
  "material-colors",
  "serde",

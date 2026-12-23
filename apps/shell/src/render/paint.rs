@@ -22,11 +22,11 @@ use windows::{
             D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
             D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM, D2D1_DRAW_TEXT_OPTIONS_CLIP,
             D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE,
-            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LAYER_OPTIONS1_NONE,
-            D2D1_LAYER_PARAMETERS1, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
-            D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE, ID2D1Bitmap1,
-            ID2D1BitmapBrush1, ID2D1Geometry, ID2D1GradientStopCollection1, ID2D1Image,
-            ID2D1SolidColorBrush, ID2D1StrokeStyle,
+            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR,
+            D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, D2D1_LINE_JOIN_ROUND,
+            D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            ID2D1Bitmap1, ID2D1BitmapBrush1, ID2D1Geometry, ID2D1GradientStopCollection1,
+            ID2D1Image, ID2D1SolidColorBrush, ID2D1StrokeStyle,
         },
         DirectWrite::{
             DWRITE_FONT_AXIS_VALUE, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
@@ -1050,20 +1050,40 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// The same with a picture of `size` made by `make` only when it has to
-    /// be uploaded: nothing else keeps it.
-    pub fn image_window_of(
+    /// The same with only a `part` of a picture of `size`, made by `make`
+    /// when it has to be uploaded: nothing else keeps it.
+    pub fn image_part_of(
         &mut self,
         key: u64,
         size: (u32, u32),
+        part: norbanner_shell::subject::Part,
         make: impl FnOnce() -> Option<IconImage>,
         full: Rect,
         rect: Rect,
     ) {
+        // Where that part lies, laid out as the whole picture.
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        let scale = (full.w / w).max(full.h / h);
+        let place = Rect::new(
+            full.x + (full.w - w * scale) / 2.0 + part.x as f32 * scale,
+            full.y + (full.h - h * scale) / 2.0 + part.y as f32 * scale,
+            part.width as f32 * scale,
+            part.height as f32 * scale,
+        );
+        let (x, y) = (rect.x.max(place.x), rect.y.max(place.y));
+        let shown = Rect::new(
+            x,
+            y,
+            rect.right().min(place.right()) - x,
+            rect.bottom().min(place.bottom()) - y,
+        );
+        if shown.w <= 0.0 || shown.h <= 0.0 {
+            return;
+        }
         let bitmap = with_cache(|cache| cache.images.get(&key).map(|(b, _)| b.clone()))
             .or_else(|| self.bitmap(key, &make()?));
         if let Some(bitmap) = bitmap {
-            self.window(&bitmap, size, full, rect, 0.0);
+            self.window(&bitmap, (part.width, part.height), place, shown, 0.0);
         }
     }
 
@@ -1086,7 +1106,12 @@ impl<'a> Painter<'a> {
             else {
                 return;
             };
-            brush.SetInterpolationMode1(D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            // Pixel for pixel, the quick way looks the same.
+            brush.SetInterpolationMode1(if (scale * self.dpi_scale() - 1.0).abs() < 1.0e-4 {
+                D2D1_INTERPOLATION_MODE_LINEAR
+            } else {
+                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+            });
             brush.SetOpacity(self.opacity);
             brush.SetTransform(&(Matrix3x2::scale(scale, scale) * Matrix3x2::translation(ox, oy)));
             self.gpu

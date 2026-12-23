@@ -9,6 +9,7 @@ pub mod bongo;
 pub mod categories;
 pub mod clocks;
 pub mod dashboard;
+pub mod depth;
 pub mod drip;
 pub mod floating_panels;
 pub mod folder;

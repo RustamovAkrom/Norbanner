@@ -817,12 +817,6 @@ pub fn liquid(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
 
 // ---- depth ---------------------------------------------------------------
 
-/// The cut out subject of the wallpaper with this number, in the pictures'
-/// cache.
-pub fn subject_key(number: u32) -> u64 {
-    crate::state::image_key(&format!("desk-subject:{number}"))
-}
-
 /// Big numbers on the wallpaper, behind what stands out in it: whoever is
 /// in the picture covers part of the time, as on a phone's lock screen.
 pub fn huge(ui: &mut Ui, widget: &Widget, r: Rect, ink: Color) -> Rect {
@@ -897,68 +891,9 @@ pub fn draw_free_date(
     at
 }
 
-/// Why a clock at `r` with its depth on shows none, as a word's key.
-pub fn depth_note(ui: &Ui, r: Rect, bounds: Rect) -> Option<&'static str> {
-    if !crate::ui::still_wallpaper(ui.config, ui.state) {
-        return Some("depth_moving");
-    }
-    let Some((number, _)) = &ui.state.wallpaper else {
-        return Some("depth_missing");
-    };
-    match &ui.state.subject {
-        Some((of, Some(subject))) if of == number => {
-            (!subject_under(subject, r, bounds)).then_some("depth_apart")
-        }
-        Some((of, None)) if of == number => Some("depth_none"),
-        _ => Some("depth_wait"),
-    }
-}
-
-/// Whether any of `subject`, its picture laid over `bounds`, falls in `r`.
-fn subject_under(subject: &norbanner_shell::subject::Subject, r: Rect, bounds: Rect) -> bool {
-    const LOOKS: usize = 24;
-    let (iw, ih) = (subject.width as f32, subject.height as f32);
-    let scale = (bounds.w / iw).max(bounds.h / ih);
-    let ox = bounds.x + (bounds.w - iw * scale) / 2.0;
-    let oy = bounds.y + (bounds.h - ih * scale) / 2.0;
-    (0..LOOKS * LOOKS).any(|n| {
-        let along = |n: usize| (n as f32 + 0.5) / LOOKS as f32;
-        let x = (r.x + r.w * along(n % LOOKS) - ox) / scale;
-        let y = (r.y + r.h * along(n / LOOKS) - oy) / scale;
-        (0.0..iw).contains(&x) && (0.0..ih).contains(&y) && subject.is_at(x as usize, y as usize)
-    })
-}
-
-/// The wallpaper's subject again over `r`, exactly where the wallpaper (over
-/// `bounds`) has it: what was drawn there ends up behind it.
-pub fn subject_over(ui: &mut Ui, r: Rect, bounds: Rect) {
-    if let (Some((of, Some(subject))), Some((number, wall))) =
-        (&ui.state.subject, &ui.state.wallpaper)
-        && of == number
-    {
-        ui.p.image_window_of(
-            subject_key(*number),
-            (subject.width, subject.height),
-            || subject.cut_out(wall),
-            bounds,
-            r,
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_subject_is_found_where_it_shows() {
-        // On the right half of a picture as wide as the screen's half.
-        let subject = norbanner_shell::subject::Subject::from_shape(10, 10, |x, _| x > 0.5);
-        let bounds = Rect::new(0.0, 0.0, 200.0, 100.0);
-        let under = |x| subject_under(&subject, Rect::new(x, 20.0, 60.0, 40.0), bounds);
-        assert!(!under(10.0));
-        assert!(under(120.0));
-    }
 
     /// The phrase the lit letters spell, word by word.
     fn phrase(grid: &[&str; 10], lit: &[(usize, usize, usize)]) -> String {

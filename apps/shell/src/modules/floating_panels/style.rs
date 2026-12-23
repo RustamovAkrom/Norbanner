@@ -119,10 +119,22 @@ impl Look {
                 rgb(0.25, 0.80, 1.0, 1.0),
             ),
             _ => {
+                // Light liquid glass fills with thin white light, which is
+                // nothing on a white pane: shade with the ink instead.
+                let pale_glass =
+                    pal.surface_container_highest.a < 1.0 && luminance(pal.on_surface) < 0.2;
+                let (card, tile) = if pale_glass {
+                    (
+                        pal.on_surface.with_alpha(0.05),
+                        pal.on_surface.with_alpha(0.10),
+                    )
+                } else {
+                    (layer, pal.surface_container_highest)
+                };
                 return Self {
                     sheet: None,
-                    card: layer,
-                    tile: pal.surface_container_highest,
+                    card,
+                    tile,
                     text: pal.on_surface,
                     dim: pal.on_surface_variant,
                     accent: pal.primary,
@@ -272,6 +284,16 @@ mod tests {
                 assert!(ratio >= 3.0, "{style} dark={dark} on accent: {ratio}");
             }
         }
+    }
+
+    #[test]
+    fn controls_show_on_light_liquid_glass() {
+        let pal = Theme::from_source(0x0030_60d0, false, Variant::Fidelity)
+            .palette
+            .liquid(false);
+        let look = Look::new("theme", &pal, pal.surface_container);
+        assert!(luminance(look.tile) < 0.2, "tiles are shaded with ink");
+        assert!(look.tile.a > look.card.a);
     }
 
     #[test]

@@ -12,11 +12,24 @@ use norbanner_core::geom::Rect;
 use norbanner_shell::desktop_items;
 use windows::Win32::{
     System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
-    UI::Input::KeyboardAndMouse::{GetDoubleClickTime, GetKeyState, VK_CONTROL},
+    UI::{
+        Input::KeyboardAndMouse::{
+            GetDoubleClickTime, GetKeyState, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_Z,
+        },
+        WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetCursorPos, GetForegroundWindow, WS_EX_LAYERED,
+            WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+        },
+    },
+};
+use windows::{
+    Win32::Foundation::{HWND, POINT},
+    core::w,
 };
 
 use super::App;
 use crate::{
+    actions::{Action, Desk, Pick},
     desktop::DesktopLayer,
     menu::Entry,
     modules::{
@@ -61,6 +74,49 @@ pub type Band = (usize, (f32, f32), (f32, f32), Vec<String>);
 enum DropInto {
     Folder(PathBuf),
     Bin,
+}
+
+/// An unseen window that takes the keyboard when something on the desktop is
+/// clicked, as Windows' desktop does. The desktop's own window cannot: it
+/// would come in front of the applications.
+pub struct DeskKeys(HWND);
+
+impl DeskKeys {
+    fn new() -> windows::core::Result<Self> {
+        // SAFETY: A one-pixel layered popup of our class, never given any
+        // content; destroyed in Drop.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                crate::screen::CLASS,
+                w!("Norbanner desktop keys"),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )?
+        };
+        Ok(Self(hwnd))
+    }
+
+    fn in_front(&self) -> bool {
+        // SAFETY: Read-only query.
+        unsafe { GetForegroundWindow() == self.0 }
+    }
+}
+
+impl Drop for DeskKeys {
+    fn drop(&mut self) {
+        // SAFETY: Destroys our own window.
+        unsafe {
+            let _ = DestroyWindow(self.0);
+        }
+    }
 }
 
 /// Space at the top of a category box for its title.
@@ -631,6 +687,104 @@ impl App {
                 moved: false,
                 since: None,
             });
+        }
+    }
+
+    /// Gives the keyboard to the desktop, for the keys that act on what is
+    /// selected on it.
+    pub(super) fn take_desk_keys(&mut self) {
+        if self.desk_keys.is_none() {
+            match DeskKeys::new() {
+                Ok(keys) => self.desk_keys = Some(keys),
+                Err(error) => {
+                    norbanner_shell::log::line(&format!("desktop keys: {error}"));
+                    return;
+                }
+            }
+        }
+        if let Some(keys) = self.desk_keys.as_ref().filter(|keys| !keys.in_front()) {
+            super::take_focus(keys.0);
+        }
+    }
+
+    /// A key while the desktop has the keyboard: Delete sends the selected
+    /// items to the Recycle Bin, or removes the widget being edited. `true`
+    /// if it was for the desktop. While the wallpaper's front is painted,
+    /// Escape ends it and Ctrl+Z undoes a stroke.
+    pub(super) fn desk_key(&mut self, vk: u16, ctrl: bool) -> bool {
+        if !self.desk_keys.as_ref().is_some_and(DeskKeys::in_front) {
+            return false;
+        }
+        if self.state.brush.is_some() {
+            let pick = match vk {
+                _ if vk == VK_ESCAPE.0 => Pick::Done,
+                _ if vk == VK_Z.0 && ctrl => Pick::Undo,
+                _ => return false,
+            };
+            self.perform(Action::Desk(Desk::Pick(pick)));
+            return true;
+        }
+        if vk != VK_DELETE.0 {
+            return false;
+        }
+        if self.desk_editing {
+            if let Some(widget) = self.desk_focus {
+                self.perform(Action::Desk(Desk::Remove(widget)));
+            }
+        } else {
+            let ids = self.desk_selected.clone();
+            if !self.files_of(&ids).is_empty() {
+                self.put_into(&ids, DropInto::Bin);
+            }
+        }
+        true
+    }
+
+    /// Dragged items over an application's window: from here on Windows
+    /// drags their files, so that program can take them.
+    pub(super) fn carry_out(&mut self, i: usize, x: i32, y: i32) {
+        let rect = self.desks[i].rect;
+        let point = POINT {
+            x: rect.left + x,
+            y: rect.top + y,
+        };
+        let Some(ids) = self
+            .desk_icon_drag
+            .as_ref()
+            .filter(|drag| drag.moved)
+            .map(|drag| drag.ids.clone())
+        else {
+            return;
+        };
+        if !super::belongs_to_an_app(point) {
+            return;
+        }
+        let files = self.files_of(&ids);
+        if files.is_empty() {
+            return;
+        }
+        // Windows keeps the button's release for itself.
+        self.desks[i].pressed = None;
+        self.carried_out = self.desk_icon_drag.take();
+        self.drag_out = Some(files);
+        self.mark_desks_dirty();
+    }
+
+    /// Items carried over a program but let go back on the desktop or the
+    /// bar: dropped there as if they had never left.
+    pub(super) fn bring_back(&mut self, drag: &IconDrag) {
+        let mut point = POINT::default();
+        // SAFETY: Out-pointer is a valid local.
+        if unsafe { GetCursorPos(&raw mut point) }.is_err() || super::belongs_to_an_app(point) {
+            return;
+        }
+        let under = self.desks.iter().position(|desk| {
+            let r = desk.rect;
+            point.x >= r.left && point.x < r.right && point.y >= r.top && point.y < r.bottom
+        });
+        if let Some(i) = under {
+            let r = self.desks[i].rect;
+            self.let_go(i, drag, (point.x - r.left, point.y - r.top));
         }
     }
 

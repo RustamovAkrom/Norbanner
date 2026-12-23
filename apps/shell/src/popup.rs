@@ -30,9 +30,10 @@ use windows::{
                 GetForegroundWindow, IDC_ARROW, LWA_ALPHA, LoadCursorW, MSG,
                 MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassW,
                 SW_SHOWNOACTIVATE, SetLayeredWindowAttributes, ShowWindow, TranslateMessage,
-                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT,
-                WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED,
-                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WNDCLASSW,
+                WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_POPUP,
             },
         },
     },
@@ -107,6 +108,10 @@ struct Level {
     /// shadow around it).
     card: RECT,
     scale: f32,
+    /// How far down it is scrolled and how far it can go, in logical
+    /// pixels: a menu taller than the screen does not show whole.
+    scroll: f32,
+    most: f32,
     hover: Option<usize>,
     opened: Instant,
     dirty: bool,
@@ -229,7 +234,8 @@ impl Menu<'_> {
             let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y);
             (info.rcWork, dpi as f32 / 96.0)
         };
-        let (w, h) = self.measure(&items);
+        let (w, full) = self.measure(&items);
+        let h = full.min((work.bottom - work.top) as f32 / scale);
         let (cw, ch) = ((w * scale).round() as i32, (h * scale).round() as i32);
         // Place the card: below-right of the point, or beside the parent
         // item; flipped where the screen ends.
@@ -307,11 +313,12 @@ impl Menu<'_> {
             hwnd,
             surface,
             behind,
-            // Icons may be under it: always the stronger one.
-            veil: live.map_or(0.0, |_| crate::ui::VEIL_APP),
+            veil: live.unwrap_or(0.0),
             items,
             card,
             scale,
+            scroll: 0.0,
+            most: full - h,
             hover: None,
             opened: Instant::now(),
             dirty: true,
@@ -347,7 +354,7 @@ impl Menu<'_> {
     /// Where each row of a level sits on screen (physical pixels).
     fn rows(level: &Level) -> Vec<RECT> {
         let s = level.scale;
-        let mut y = level.card.top as f32 + PAD * s;
+        let mut y = level.card.top as f32 + (PAD - level.scroll) * s;
         level
             .items
             .iter()
@@ -384,6 +391,7 @@ fn draw(gpu: &Gpu, look: Look, level: &mut Level) {
     let shift = (1.0 - ease) * -6.0;
     let items = level.items.clone();
     let hover = level.hover;
+    let (scroll, most) = (level.scroll, level.most);
     let glass = look.glass.map(|(tint, colour)| {
         let look = Liquid {
             wallpaper: None,
@@ -408,7 +416,23 @@ fn draw(gpu: &Gpu, look: Look, level: &mut Level) {
                     pal.on_surface.with_alpha(0.0),
                 );
             }
-            let mut y = card.y + PAD;
+            let view = Rect::new(card.x, card.y + PAD, card.w, card.h - PAD * 2.0);
+            if most > 0.0 {
+                // Where it is in the whole menu, along its right edge.
+                let thumb = view.h * view.h / (view.h + most);
+                p.rect(
+                    Rect::new(
+                        card.right() - 5.0,
+                        view.y + (view.h - thumb) * scroll / most,
+                        3.0,
+                        thumb,
+                    ),
+                    1.5,
+                    pal.on_surface.with_alpha(0.35),
+                );
+                p.clip(view);
+            }
+            let mut y = card.y + PAD - scroll;
             for (i, item) in items.iter().enumerate() {
                 if item.separator {
                     p.rect(
@@ -482,8 +506,17 @@ fn draw(gpu: &Gpu, look: Look, level: &mut Level) {
                 }
                 y += ROW;
             }
+            if most > 0.0 {
+                p.unclip();
+            }
         });
     });
+}
+
+/// Where a menu scrolled to `scroll` goes so that what spans `top` to
+/// `bottom` of it shows in a view `view` tall.
+fn reveal(scroll: f32, top: f32, bottom: f32, view: f32, most: f32) -> f32 {
+    scroll.min(top).max(bottom - view).clamp(0.0, most.max(0.0))
 }
 
 impl Menu<'_> {
@@ -507,6 +540,45 @@ impl Menu<'_> {
             self.levels[level].hover = row;
             self.levels[level].dirty = true;
         }
+    }
+
+    /// Scrolls a level; the menus out of its rows close.
+    fn scroll_to(&mut self, level: usize, scroll: f32) {
+        let l = &mut self.levels[level];
+        let scroll = scroll.clamp(0.0, l.most.max(0.0));
+        if (scroll - l.scroll).abs() > 0.01 {
+            l.scroll = scroll;
+            l.dirty = true;
+            self.levels.truncate(level + 1);
+            self.pending = None;
+        }
+    }
+
+    /// The wheel over a menu taller than the screen.
+    fn wheel(&mut self, delta: i32) {
+        let mut point = POINT::default();
+        // SAFETY: Out-pointer is a valid local.
+        unsafe {
+            let _ = GetCursorPos(&mut point);
+        }
+        let level = self.at(point).map_or(self.levels.len() - 1, |(l, _)| l);
+        let to = self.levels[level].scroll - delta as f32 / 120.0 * ROW * 2.0;
+        self.scroll_to(level, to);
+        // Another row is under the pointer now.
+        if let Some((l, row)) = self.at(point) {
+            self.set_hover(l, row);
+        }
+    }
+
+    /// Scrolls so that a row chosen with the keyboard shows.
+    fn show_row(&mut self, level: usize, row: Option<usize>) {
+        let Some(row) = row else { return };
+        let l = &self.levels[level];
+        let height = |node: &Node| if node.separator { GAP } else { ROW };
+        let top: f32 = l.items[..row].iter().map(height).sum();
+        let view = (l.card.bottom - l.card.top) as f32 / l.scale - PAD * 2.0;
+        let to = reveal(l.scroll, top, top + ROW, view, l.most);
+        self.scroll_to(level, to);
     }
 
     /// Opens the submenu of a row, closing deeper ones.
@@ -614,6 +686,7 @@ impl Menu<'_> {
                 let current = self.levels[level].hover;
                 let next = step(current, vk == VK_DOWN, &self.levels[level].items);
                 self.set_hover(level, next);
+                self.show_row(level, next);
                 Step::Stay
             }
             VK_RIGHT | VK_RETURN | VK_SPACE => {
@@ -665,6 +738,10 @@ impl Menu<'_> {
                         if self.ours(msg.hwnd) =>
                     {
                         Some(self.pointer(m, fill))
+                    }
+                    WM_MOUSEWHEEL if self.ours(msg.hwnd) => {
+                        self.wheel(i32::from((msg.wParam.0 >> 16) as u16 as i16));
+                        Some(Step::Stay)
                     }
                     WM_KEYDOWN | WM_SYSKEYDOWN if self.ours(msg.hwnd) => {
                         Some(self.key(msg.wParam.0 as u16, fill))
@@ -719,5 +796,23 @@ impl Menu<'_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_out_of_view_is_scrolled_into_it() {
+        // A 300 px view of a 500 px menu.
+        let to = |scroll, top| reveal(scroll, top, top + ROW, 300.0, 200.0);
+        assert_eq!(to(0.0, 100.0), 0.0);
+        assert_eq!(to(0.0, 400.0), 400.0 + ROW - 300.0);
+        assert_eq!(to(150.0, 34.0), 34.0);
+        assert_eq!(to(150.0, 0.0), 0.0);
+        assert_eq!(to(0.0, 480.0), 200.0);
+        // One that fits never moves.
+        assert_eq!(reveal(0.0, 260.0, 294.0, 300.0, 0.0), 0.0);
     }
 }

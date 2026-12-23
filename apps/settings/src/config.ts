@@ -144,6 +144,8 @@ export interface Config {
     galleryAnimation: boolean;
     /** Keys that run a command (`wallpaper` → `ctrl+shift+w`). */
     shortcuts?: Record<string, string>;
+    /** What Win+1 … Win+9 do; Ctrl+Win+number does the other. */
+    winNumbers?: "apps" | "desktops";
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };

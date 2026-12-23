@@ -515,6 +515,9 @@ section!(
         /// command's id (`wallpaper`, `neon`…) and its keys
         /// (`ctrl+shift+w`).
         shortcuts: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
+        /// What Win+1 … Win+9 do: `apps` (that app of the bar) or
+        /// `desktops` (go to that desktop). Ctrl+Win+number does the other.
+        win_numbers: String = "apps".into(),
         enable_calculator: bool = true,
         /// Wallpaper gallery selection style.
         gallery_style: GalleryStyle = GalleryStyle::Cinematic,
@@ -631,7 +634,7 @@ section!(
         /// How fast a `drip` music widget drips:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
-        /// A clock behind what stands out in the wallpaper.
+        /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
         /// A clock's date apart from it, to be moved on its own.
         date_free: bool = false,
@@ -777,7 +780,7 @@ impl Widget {
     /// Whether it goes behind the wallpaper's subject.
     #[must_use]
     pub fn in_depth(&self) -> bool {
-        self.depth && self.kind == "clock"
+        self.depth
     }
 
     /// Whether its date goes on its own.
@@ -1009,6 +1012,12 @@ section!(
         /// Widgets may be dropped on or against each other; off, one let go
         /// on another moves to the nearest free place.
         overlap: bool = false,
+        /// The depth editor's tools show only their icons.
+        tools_compact: bool = false,
+        /// Where they are (top-left corner, as a fraction of the screen);
+        /// below 0, at the left.
+        tools_x: f32 = -1.0,
+        tools_y: f32 = -1.0,
         /// The arrangement `widgets` belongs to.
         layout_key: String = String::new(),
         widgets: Vec<Widget> = vec![
@@ -1186,6 +1195,9 @@ impl Config {
         }
         if self.launcher.action_prefix.trim().is_empty() {
             self.launcher.action_prefix = ">".into();
+        }
+        if self.launcher.win_numbers != "desktops" {
+            self.launcher.win_numbers = "apps".into();
         }
         // Settings clears a shortcut by leaving it empty.
         self.launcher.shortcuts = std::mem::take(&mut self.launcher.shortcuts)
@@ -1538,6 +1550,17 @@ mod tests {
         theme.control_center.style = "neon".into();
         assert_eq!(theme.sanitized().control_center.style, "neon");
         Ok(())
+    }
+
+    #[test]
+    fn the_number_keys_go_to_apps_unless_asked_for_desktops() {
+        let mut config = Config::default();
+        assert_eq!(config.launcher.win_numbers, "apps");
+        config.launcher.win_numbers = "desktops".into();
+        let mut config = config.sanitized();
+        assert_eq!(config.launcher.win_numbers, "desktops");
+        config.launcher.win_numbers = "windows?".into();
+        assert_eq!(config.sanitized().launcher.win_numbers, "apps");
     }
 
     #[test]

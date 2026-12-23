@@ -101,21 +101,18 @@ pub fn still_wallpaper(config: &Config, state: &SystemState) -> bool {
 }
 
 /// How much of the theme's colour veils a panel or a menu that shows live
-/// what is behind it: enough for its words over a bright wallpaper.
-pub const VEIL: f32 = 0.44;
-/// The same over an app's window, whose own words would mix with them.
-pub const VEIL_APP: f32 = 0.68;
+/// what is behind it, whose words would mix with its own. Nearly solid: a
+/// dark window, widget or wallpaper would turn a light theme's panel grey,
+/// and a white one a dark theme's. (Over a picture of it, the shader does
+/// the same where they differ.)
+pub const VEIL: f32 = 0.9;
 
 /// The veil of a panel or menu about to open over `at` (screen pixels) if
 /// it has to show live what is behind it: anything there that may move must
 /// go on moving through the glass. `None` when all of it stands still, and
 /// a softened picture of it does.
 pub fn live_veil(moving: bool, at: windows::Win32::Foundation::RECT) -> Option<f32> {
-    if crate::desktop::app_in(at) {
-        Some(VEIL_APP)
-    } else {
-        moving.then_some(VEIL)
-    }
+    (moving || crate::desktop::app_in(at)).then_some(VEIL)
 }
 
 /// Whether the desktop itself moves: its wallpaper, or the widgets that

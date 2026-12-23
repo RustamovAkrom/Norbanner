@@ -41,6 +41,15 @@ try {
     cargo build --release -p norbanner-splash @targetArgs
     if ($LASTEXITCODE) { throw 'cargo build norbanner-splash failed' }
 
+    # Windows does not come with Visual C++'s runtime: a program that asks for
+    # its DLL would not open on a clean PC (see static_vcruntime in build.rs).
+    foreach ($program in 'norbanner.exe', 'norbanner-splash.exe') {
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $target "$release/$program"))
+        if ([Text.Encoding]::ASCII.GetString($bytes) -match '(?i)(vcruntime|msvcp)\d+\w*\.dll') {
+            throw "$program needs $($Matches[0]), which Windows does not include"
+        }
+    }
+
     # Tauri bundles sidecars from src-tauri/binaries/<name>-<target triple>.exe.
     $binaries = Join-Path $root 'apps/settings/src-tauri/binaries'
     New-Item -ItemType Directory -Force $binaries -ErrorAction Stop | Out-Null

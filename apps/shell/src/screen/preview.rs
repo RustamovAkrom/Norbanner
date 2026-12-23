@@ -356,7 +356,7 @@ fn depth_clock() -> Result<()> {
     };
     let (w, h) = (wall.width as i32, wall.height as i32);
     let began = Instant::now();
-    let subject = norbanner_shell::subject::Subject::find(&wall);
+    let subject = norbanner_shell::subject::Subject::of(&wall, &Default::default());
     println!("subject: {} in {:?}", subject.is_some(), began.elapsed());
     let state = SystemState {
         clock: Clock::now(),
@@ -465,6 +465,178 @@ fn depth_clock() -> Result<()> {
             folder.join(format!("{name}.bgra")),
             &screen.surface.pixels(&gpu)?.bgra,
         )?;
+    }
+    Ok(())
+}
+
+/// Every kind of widget in depth and the brush, over each picture
+/// `depth-*.jpg` of the folder: written as `<name>-{found,widgets,brush}.bgra`,
+/// 1920×1080.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn depth_everywhere() -> Result<()> {
+    use norbanner_shell::subject::{Choice, Stroke, Subject};
+
+    use crate::modules::{depth::Brush, widgets};
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let mut config = norbanner_config::Config::default();
+    config.desktop.wallpaper = true;
+    let theme = |dark| Theme::from_source(0x00e0_4060, dark, Variant::Fidelity).palette;
+    let kinds = [
+        ("clock", "outline", 0.0),
+        ("music", "", 14.0),
+        ("calendar", "", 0.0),
+        ("system", "", 0.0),
+        ("notes", "", -14.0),
+    ];
+    config.desktop.widgets = kinds
+        .iter()
+        .enumerate()
+        .map(|(n, (kind, style, tilt))| {
+            let (width, height) = norbanner_config::widget_size(kind, style);
+            norbanner_config::Widget {
+                kind: (*kind).into(),
+                style: (*style).into(),
+                depth: true,
+                tilt: *tilt,
+                x: 0.04 + 0.19 * n as f32,
+                y: if n % 2 == 0 { 0.25 } else { 0.5 },
+                width: width.min(380.0),
+                height: height.min(330.0),
+                ..Default::default()
+            }
+        })
+        .collect();
+    let mut number = 0;
+    for entry in std::fs::read_dir(&folder)? {
+        let path = entry?.path();
+        let name = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        if !name.starts_with("depth-") || path.extension().is_none_or(|x| x != "jpg") {
+            continue;
+        }
+        let Some(wall) = wallpaper::full(&path, 1920) else {
+            continue;
+        };
+        number += 1;
+        let choice = Choice {
+            custom: true,
+            from_found: false,
+            strokes: vec![Stroke {
+                front: true,
+                fit: true,
+                size: 0.03,
+                points: vec![[0.45, 0.6], [0.5, 0.65], [0.55, 0.6]],
+            }],
+        };
+        let look = |choice: &Choice| {
+            let began = Instant::now();
+            let subject = Subject::of(&wall, choice);
+            println!("{name}: {} in {:?}", subject.is_some(), began.elapsed());
+            subject.map(Arc::new)
+        };
+        let found = look(&Choice::default());
+        look(&Choice::default());
+        let painted = look(&choice);
+        let wall = Arc::new(wall);
+        let brush = Brush {
+            stroke: Some(Stroke {
+                front: false,
+                fit: true,
+                size: 0.025,
+                points: vec![[0.2, 0.3], [0.25, 0.4], [0.3, 0.38]],
+            }),
+            ..Brush::default()
+        };
+        for (n, (view, subject, brush)) in [
+            ("found", found.clone(), Some(Brush::default())),
+            ("widgets", found, None),
+            ("brush", painted, Some(brush)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // The brush, in the light theme and at 150 %.
+            let light = view == "brush";
+            let palette = theme(!light);
+            let scale = if light { 1.5 } else { 1.0 };
+            // Found: the tools compact, at the right, one of them pointed at.
+            config.desktop.tools_compact = !light;
+            config.desktop.tools_x = if light { -1.0 } else { 0.98 };
+            config.desktop.tools_y = 0.3;
+            let pointer = if light {
+                (900.0, 500.0)
+            } else {
+                (1875.0, 590.0)
+            };
+            let id = number * 10 + n as u32;
+            let state = SystemState {
+                clock: Clock::now(),
+                wallpaper: Some((id, Arc::clone(&wall))),
+                subject: Some((id, subject)),
+                brush,
+                ..Default::default()
+            };
+            let rect = RECT {
+                left: -20_000,
+                top: 0,
+                right: -20_000 + 1920,
+                bottom: 1080,
+            };
+            let mut screen = Screen::new(&gpu, 1, rect, scale)?;
+            let tokens = Tokens::for_scale(&config, scale);
+            let mut hits = Vec::new();
+            gpu.frame_clear(&mut screen.surface, 96.0 * scale, |p| {
+                let mut ui = Ui {
+                    p,
+                    pal: &palette,
+                    t: &tokens,
+                    config: &config,
+                    state: &state,
+                    hits: &mut hits,
+                    pointer: Some(pointer),
+                    pressed: false,
+                    now: Instant::now(),
+                    layer: palette.surface_container,
+                };
+                let extras = widgets::DeskExtras {
+                    icons: &[],
+                    fences: &[],
+                    band: None,
+                    dragged: None,
+                    hover: None,
+                    hover_left: None,
+                    slots: &[],
+                    targets: &[],
+                    drop_fence: None,
+                    drop_fade: 0.0,
+                    palettes: (palette, palette, true),
+                };
+                let bounds = Rect::new(0.0, 0.0, 1920.0 / scale, 1080.0 / scale);
+                let view = widgets::DeskView::default();
+                widgets::draw(&mut ui, bounds, &config.desktop.widgets, view, extras);
+            })?;
+            gpu.frame_parts(&mut screen.surface, 96.0 * scale, &[], |_| {})?;
+            std::fs::write(
+                folder.join(format!("{name}-{view}.bgra")),
+                &screen.surface.pixels(&gpu)?.bgra,
+            )?;
+        }
     }
     Ok(())
 }
