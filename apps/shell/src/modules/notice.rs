@@ -16,6 +16,21 @@ pub enum Kind {
     Failed,
 }
 
+/// The levels a discharging battery is warned at, lowest first.
+const BATTERY_LEVELS: [u8; 3] = [5, 10, 20];
+
+/// The level just reached: on falling past it, or on unplugging below it.
+/// Each is `(percent, charging)`.
+#[must_use]
+pub fn battery_warning(before: (u8, bool), after: (u8, bool)) -> Option<u8> {
+    let (percent, charging) = after;
+    if charging {
+        return None;
+    }
+    let level = BATTERY_LEVELS.into_iter().find(|&l| percent <= l)?;
+    (before.1 || before.0 > level).then_some(level)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
     pub kind: Kind,
@@ -117,6 +132,16 @@ pub fn draw(ui: &mut Ui, area: Rect, lift: f32, now: Instant) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_battery_is_warned_once_at_each_level() {
+        assert_eq!(battery_warning((21, false), (20, false)), Some(20));
+        assert_eq!(battery_warning((20, false), (19, false)), None);
+        assert_eq!(battery_warning((21, false), (9, false)), Some(10));
+        assert_eq!(battery_warning((8, true), (8, false)), Some(10));
+        assert_eq!(battery_warning((6, false), (5, true)), None);
+        assert_eq!(battery_warning((90, false), (89, false)), None);
+    }
 
     #[test]
     fn failures_stay_longer_than_plain_news() {

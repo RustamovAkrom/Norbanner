@@ -162,6 +162,8 @@
   "osdCenter": "Centre",
   "osdBottom": "Bas",
   "hideDelay": "Masquer après",
+  "systemNotices": "Avis système",
+  "systemNoticesHint": "Batterie faible, autre sortie audio, Verr. maj et Verr. num",
   "brightness": "Luminosité (écrans externes, DDC/CI)",
   "mixer": "Mélangeur de volume",
   "mixerHint": "Le volume de chaque application à côté du volume général ; un clic sur son icône la coupe.",

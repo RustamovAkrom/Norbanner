@@ -162,6 +162,8 @@
   "osdCenter": "Center",
   "osdBottom": "Bottom",
   "hideDelay": "Hide after",
+  "systemNotices": "System notices",
+  "systemNoticesHint": "Low battery, a new sound output, Caps Lock and Num Lock",
   "brightness": "Brightness (external monitors, DDC/CI)",
   "mixer": "Volume mixer",
   "mixerHint": "Each app's volume beside the main one; click an app's icon to mute it.",

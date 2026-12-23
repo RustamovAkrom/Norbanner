@@ -542,6 +542,9 @@ section!(
         enable_microphone: bool = false,
         /// Each app's volume beside the main one, as Windows' mixer.
         enable_mixer: bool = true,
+        /// Short notices for a low battery, another sound output, and Caps
+        /// Lock or Num Lock changing.
+        notices: bool = true,
         /// Where along the edge they come out, and so where resting the
         /// pointer opens them: `top`, `center` or `bottom`.
         position: String = "center".into(),

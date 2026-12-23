@@ -162,6 +162,8 @@
   "osdCenter": "মাঝে",
   "osdBottom": "নিচে",
   "hideDelay": "এর পরে লুকান",
+  "systemNotices": "সিস্টেম নোটিস",
+  "systemNoticesHint": "কম ব্যাটারি, নতুন সাউন্ড আউটপুট, Caps Lock ও Num Lock",
   "brightness": "উজ্জ্বলতা (বাহ্যিক মনিটর, DDC/CI)",
   "mixer": "ভলিউম মিক্সার",
   "mixerHint": "মূল ভলিউমের পাশে প্রতিটি অ্যাপের ভলিউম; অ্যাপের আইকনে ক্লিক করে মিউট করুন।",

@@ -162,6 +162,8 @@
   "osdCenter": "居中",
   "osdBottom": "底部",
   "hideDelay": "隐藏延迟",
+  "systemNotices": "系统提示",
+  "systemNoticesHint": "电量低、声音输出设备更换、大写锁定和数字锁定",
   "brightness": "亮度（外接显示器，DDC/CI）",
   "mixer": "音量合成器",
   "mixerHint": "在主音量旁显示每个应用的音量；点击应用图标可将其静音。",

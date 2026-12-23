@@ -6985,9 +6985,27 @@ impl App {
         match message {
             WM_AUDIO => {
                 let before = self.state.volume;
+                let device = |app: &Self| {
+                    let id = app.audio.as_ref().and_then(AudioWatch::device);
+                    id.map(str::to_owned)
+                };
+                let spoke = device(self);
                 self.state.volume = self.audio.as_mut().and_then(AudioWatch::volume);
+                let moved = spoke.is_some() && device(self).is_some_and(|now| spoke != Some(now));
                 let dragging = self.screens.iter().any(|s| s.drag.is_some());
-                if before.is_some() && before != self.state.volume && !dragging {
+                if moved && self.config.osd.notices {
+                    use norbanner_shell::audio_devices::{Flow, list};
+                    let name = list(Flow::Output)
+                        .into_iter()
+                        .find(|d| d.default)
+                        .map(|d| d.name)
+                        .unwrap_or_default();
+                    self.system_notice(
+                        crate::modules::notice::Kind::Info,
+                        strings::word("notice_output"),
+                        &name,
+                    );
+                } else if before.is_some() && before != self.state.volume && !dragging {
                     self.show_osd();
                 }
             }
@@ -7033,7 +7051,29 @@ impl App {
                     SetTimer(Some(self.control), TIMER_WALLPAPER, 400, None);
                 }
             }
-            WM_LOCK_KEYS => self.refresh_lock_keys(),
+            WM_LOCK_KEYS => {
+                let (caps, num) = (self.state.caps_lock, self.state.num_lock);
+                self.refresh_lock_keys();
+                for (changed, on, on_word, off_word) in [
+                    (
+                        caps != self.state.caps_lock,
+                        self.state.caps_lock,
+                        "notice_caps_on",
+                        "notice_caps_off",
+                    ),
+                    (
+                        num != self.state.num_lock,
+                        self.state.num_lock,
+                        "notice_num_on",
+                        "notice_num_off",
+                    ),
+                ] {
+                    if changed {
+                        let title = strings::word(if on { on_word } else { off_word });
+                        self.system_notice(crate::modules::notice::Kind::Info, title, "");
+                    }
+                }
+            }
             WM_LANGUAGE => {
                 self.refresh_keyboard();
                 self.show_keyboard_languages(KEYBOARD_SHOWN);
@@ -7136,6 +7176,20 @@ impl App {
             this.open_pinned();
         }
         self.hover(Instant::now());
+        self.mark_all_dirty();
+    }
+
+    /// Something the system did, if such notices are wanted.
+    fn system_notice(&mut self, kind: crate::modules::notice::Kind, title: &str, body: &str) {
+        if !self.config.osd.notices {
+            return;
+        }
+        self.state.notice = Some(crate::modules::notice::Notice {
+            kind,
+            title: title.into(),
+            body: body.into(),
+            at: Instant::now(),
+        });
         self.mark_all_dirty();
     }
 
@@ -7774,6 +7828,21 @@ impl App {
                 && before.charging != after.charging
             {
                 self.state.plug = Some((after.charging, Instant::now()));
+            }
+            if let (Some(before), Some(after)) = (self.state.battery, battery)
+                && let Some(level) = crate::modules::notice::battery_warning(
+                    (before.percent, before.charging),
+                    (after.percent, after.charging),
+                )
+            {
+                let title =
+                    strings::word("notice_battery").replace("{}", &after.percent.to_string());
+                let kind = if level <= 10 {
+                    crate::modules::notice::Kind::Failed
+                } else {
+                    crate::modules::notice::Kind::Info
+                };
+                self.system_notice(kind, &title, strings::word("notice_battery_body"));
             }
             self.state.battery = battery;
             self.mark_all_dirty();

@@ -162,6 +162,8 @@
   "osdCenter": "Centro",
   "osdBottom": "Baixo",
   "hideDelay": "Ocultar após",
+  "systemNotices": "Avisos do sistema",
+  "systemNoticesHint": "Bateria fraca, outra saída de som, Caps Lock e Num Lock",
   "brightness": "Brilho (monitores externos, DDC/CI)",
   "mixer": "Mixer de volume",
   "mixerHint": "O volume de cada app ao lado do geral; um clique no ícone silencia o app.",

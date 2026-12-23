@@ -162,6 +162,8 @@
   "osdCenter": "الوسط",
   "osdBottom": "أسفل",
   "hideDelay": "الإخفاء بعد",
+  "systemNotices": "إشعارات النظام",
+  "systemNoticesHint": "انخفاض البطارية وتغيّر مخرج الصوت وCaps Lock وNum Lock",
   "brightness": "السطوع (شاشات خارجية، DDC/CI)",
   "mixer": "خالط الصوت",
   "mixerHint": "مستوى صوت كل تطبيق بجانب المستوى العام؛ انقر على أيقونة التطبيق لكتمه.",

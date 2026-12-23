@@ -1283,6 +1283,10 @@ export function App() {
           <Toggle label={t.brightness} checked={config.osd.enableBrightness}
             onChange={(enableBrightness) => change({ osd: { enableBrightness } })} />
         </Row>
+        <Row label={t.systemNotices} hint={t.systemNoticesHint}>
+          <Toggle label={t.systemNotices} checked={config.osd.notices ?? true}
+            onChange={(notices) => change({ osd: { notices } })} />
+        </Row>
         <Row label={t.mixer} hint={t.mixerHint}>
           <Toggle label={t.mixer} checked={config.osd.enableMixer ?? true}
             onChange={(enableMixer) => change({ osd: { enableMixer } })} />

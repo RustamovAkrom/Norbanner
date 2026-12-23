@@ -162,6 +162,8 @@
   "osdCenter": "बीच में",
   "osdBottom": "नीचे",
   "hideDelay": "इसके बाद छिपाएँ",
+  "systemNotices": "सिस्टम सूचनाएँ",
+  "systemNoticesHint": "कम बैटरी, नया ध्वनि आउटपुट, Caps Lock और Num Lock",
   "brightness": "चमक (बाहरी मॉनिटर, DDC/CI)",
   "mixer": "वॉल्यूम मिक्सर",
   "mixerHint": "मुख्य वॉल्यूम के पास हर ऐप का वॉल्यूम; ऐप के आइकन पर क्लिक करके उसे म्यूट करें।",

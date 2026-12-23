@@ -162,6 +162,8 @@
   "osdCenter": "Centro",
   "osdBottom": "Abajo",
   "hideDelay": "Ocultar tras",
+  "systemNotices": "Avisos del sistema",
+  "systemNoticesHint": "Batería baja, otra salida de sonido, Bloq Mayús y Bloq Num",
   "brightness": "Brillo (monitores externos, DDC/CI)",
   "mixer": "Mezclador de volumen",
   "mixerHint": "El volumen de cada app junto al general; un clic en su icono la silencia.",
