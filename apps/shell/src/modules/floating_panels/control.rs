@@ -439,10 +439,40 @@ fn quick(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, state: &SystemState) {
         ToggleKind::Focus,
         ToggleKind::WindowsSettings,
     ];
-    let cells = row_of(area, area.y + TITLE + GAP, TOGGLE, kinds.len());
-    for (kind, rect) in kinds.into_iter().zip(cells) {
+    let mut cells = row_of(area, area.y + TITLE + GAP, TOGGLE, kinds.len() + 1);
+    for (kind, rect) in kinds.into_iter().zip(cells.by_ref()) {
         toggle(ui, look, rect, kind, state, font);
     }
+    if let Some(rect) = cells.next() {
+        game_mode(ui, look, rect, state.game_mode, font);
+    }
+}
+
+/// The shell's own switch, drawn like Windows' toggles beside it.
+fn game_mode(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, on: bool, font: f32) {
+    let radius = if on { RADIUS } else { rect.h / 2.0 };
+    let (fill, ink) = if on {
+        (look.accent, look.on_accent)
+    } else {
+        (look.tile, look.text)
+    };
+    ui.p.rect(rect, radius, fill);
+    ui.button(rect, radius, ink, Action::ToggleGameMode);
+    let (cx, cy) = rect.center();
+    ui.p.icon(
+        icons::SPORTS_ESPORTS,
+        cx,
+        cy,
+        21.0,
+        if on { 1.0 } else { 0.0 },
+        ink,
+    );
+    ui.p.text(
+        word("cc_game"),
+        Rect::new(rect.x - 3.0, rect.bottom() + 4.0, rect.w + 6.0, LABEL),
+        TextStyle::new(font * 0.74).weight(600.0).center(),
+        look.dim,
+    );
 }
 
 fn toggle(

@@ -448,6 +448,78 @@ pub fn word(key: &str) -> &str {
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
     (
+        "notice_battery",
+        ["Battery {}%", "Batería {}%", "Batterie {} %", "Bateria {}%"],
+    ),
+    (
+        "notice_battery_body",
+        [
+            "Plug in the charger",
+            "Conecta el cargador",
+            "Branchez le chargeur",
+            "Conecte o carregador",
+        ],
+    ),
+    (
+        "notice_output",
+        [
+            "Sound output",
+            "Salida de sonido",
+            "Sortie audio",
+            "Saída de som",
+        ],
+    ),
+    (
+        "notice_caps_on",
+        [
+            "Caps Lock on",
+            "Bloq Mayús activado",
+            "Verr. maj activé",
+            "Caps Lock ativado",
+        ],
+    ),
+    (
+        "notice_caps_off",
+        [
+            "Caps Lock off",
+            "Bloq Mayús desactivado",
+            "Verr. maj désactivé",
+            "Caps Lock desativado",
+        ],
+    ),
+    (
+        "notice_num_on",
+        [
+            "Num Lock on",
+            "Bloq Num activado",
+            "Verr. num activé",
+            "Num Lock ativado",
+        ],
+    ),
+    (
+        "notice_num_off",
+        [
+            "Num Lock off",
+            "Bloq Num desactivado",
+            "Verr. num désactivé",
+            "Num Lock desativado",
+        ],
+    ),
+    ("cc_game", ["Game", "Juego", "Jeu", "Jogo"]),
+    (
+        "cmd_game",
+        ["Game mode", "Modo juego", "Mode jeu", "Modo jogo"],
+    ),
+    (
+        "cmd_game_desc",
+        [
+            "Turns the shell's effects off or on",
+            "Apaga o enciende los efectos",
+            "Coupe ou rétablit les effets",
+            "Desliga ou liga os efeitos",
+        ],
+    ),
+    (
         "cmd_control",
         [
             "Control Center",

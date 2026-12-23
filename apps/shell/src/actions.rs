@@ -17,6 +17,8 @@ pub enum Action {
     QuickToggle(norbanner_shell::quick_toggles::ToggleKind),
     /// Starts a Windows Graphics Capture recording from the chosen source.
     ScreenRecorderStart(crate::screen_recorder::RecorderSource),
+    /// Turns the shell's effects off for a game, or back on.
+    ToggleGameMode,
     /// Opens or closes the Control Center, from the keyboard or a command.
     ToggleControlCenter,
     /// Opens or closes the Notification Center.

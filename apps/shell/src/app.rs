@@ -1484,6 +1484,7 @@ impl App {
             desk_keys: None,
             state: SystemState {
                 shelf: crate::shelf::Shelf::load(),
+                game_mode: config.appearance.game_mode,
                 record_audio: crate::screen_recorder::AudioSources::configured(&config),
                 ..Default::default()
             },
@@ -2684,6 +2685,11 @@ impl App {
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
         self.config = config;
         self.state.record_audio = crate::screen_recorder::AudioSources::configured(&self.config);
+        let game_changed = self.state.game_mode != self.config.appearance.game_mode;
+        self.state.game_mode = self.config.appearance.game_mode;
+        if game_changed {
+            self.sync_live();
+        }
         if desktop_changed {
             self.desk_note = None;
             self.sync_desks();
@@ -2822,6 +2828,7 @@ impl App {
                 .clone_from(&config.paths.wallpaper_dir);
             // The neon frame's switch (the desktop's menu, `>neon`).
             saved.appearance.neon_frame = config.appearance.neon_frame;
+            saved.appearance.game_mode = config.appearance.game_mode;
             saved.quick_actions.recording_system_audio =
                 config.quick_actions.recording_system_audio;
             saved.quick_actions.recording_microphone = config.quick_actions.recording_microphone;
@@ -2883,6 +2890,7 @@ impl App {
                 self.config.launcher.settings_seen = saved.launcher.settings_seen;
                 self.config.paths.wallpaper_dir = saved.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = saved.appearance.neon_frame;
+                self.config.appearance.game_mode = saved.appearance.game_mode;
             }
             Err(error) => {
                 norbanner_shell::log::line(&format!("could not save the configuration: {error}"));
@@ -2898,6 +2906,7 @@ impl App {
                 self.config.launcher.settings_seen = config.launcher.settings_seen;
                 self.config.paths.wallpaper_dir = config.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = config.appearance.neon_frame;
+                self.config.appearance.game_mode = config.appearance.game_mode;
                 self.config.desktop.widgets = config.desktop.widgets;
                 self.config.desktop.icons = config.desktop.icons;
                 self.config.desktop.live_wallpaper = config.desktop.live_wallpaper;
@@ -5112,6 +5121,14 @@ impl App {
                 }
             }
             Action::ToggleDashboard => self.toggle_dashboard(),
+            Action::ToggleGameMode => {
+                let on = !self.config.appearance.game_mode;
+                self.save_config(|c| c.appearance.game_mode = on);
+                self.state.game_mode = on;
+                self.tokens = Tokens::new(&self.config);
+                self.sync_live();
+                self.mark_all_dirty();
+            }
             Action::ToggleControlCenter => self.toggle_corner_panel(true),
             Action::ToggleNotificationCenter => self.toggle_corner_panel(false),
             Action::DeleteRecording(path) => {
@@ -6968,9 +6985,27 @@ impl App {
         match message {
             WM_AUDIO => {
                 let before = self.state.volume;
+                let device = |app: &Self| {
+                    let id = app.audio.as_ref().and_then(AudioWatch::device);
+                    id.map(str::to_owned)
+                };
+                let spoke = device(self);
                 self.state.volume = self.audio.as_mut().and_then(AudioWatch::volume);
+                let moved = spoke.is_some() && device(self).is_some_and(|now| spoke != Some(now));
                 let dragging = self.screens.iter().any(|s| s.drag.is_some());
-                if before.is_some() && before != self.state.volume && !dragging {
+                if moved && self.config.osd.notices {
+                    use norbanner_shell::audio_devices::{Flow, list};
+                    let name = list(Flow::Output)
+                        .into_iter()
+                        .find(|d| d.default)
+                        .map(|d| d.name)
+                        .unwrap_or_default();
+                    self.system_notice(
+                        crate::modules::notice::Kind::Info,
+                        strings::word("notice_output"),
+                        &name,
+                    );
+                } else if before.is_some() && before != self.state.volume && !dragging {
                     self.show_osd();
                 }
             }
@@ -7016,7 +7051,29 @@ impl App {
                     SetTimer(Some(self.control), TIMER_WALLPAPER, 400, None);
                 }
             }
-            WM_LOCK_KEYS => self.refresh_lock_keys(),
+            WM_LOCK_KEYS => {
+                let (caps, num) = (self.state.caps_lock, self.state.num_lock);
+                self.refresh_lock_keys();
+                for (changed, on, on_word, off_word) in [
+                    (
+                        caps != self.state.caps_lock,
+                        self.state.caps_lock,
+                        "notice_caps_on",
+                        "notice_caps_off",
+                    ),
+                    (
+                        num != self.state.num_lock,
+                        self.state.num_lock,
+                        "notice_num_on",
+                        "notice_num_off",
+                    ),
+                ] {
+                    if changed {
+                        let title = strings::word(if on { on_word } else { off_word });
+                        self.system_notice(crate::modules::notice::Kind::Info, title, "");
+                    }
+                }
+            }
             WM_LANGUAGE => {
                 self.refresh_keyboard();
                 self.show_keyboard_languages(KEYBOARD_SHOWN);
@@ -7119,6 +7176,20 @@ impl App {
             this.open_pinned();
         }
         self.hover(Instant::now());
+        self.mark_all_dirty();
+    }
+
+    /// Something the system did, if such notices are wanted.
+    fn system_notice(&mut self, kind: crate::modules::notice::Kind, title: &str, body: &str) {
+        if !self.config.osd.notices {
+            return;
+        }
+        self.state.notice = Some(crate::modules::notice::Notice {
+            kind,
+            title: title.into(),
+            body: body.into(),
+            at: Instant::now(),
+        });
         self.mark_all_dirty();
     }
 
@@ -7757,6 +7828,21 @@ impl App {
                 && before.charging != after.charging
             {
                 self.state.plug = Some((after.charging, Instant::now()));
+            }
+            if let (Some(before), Some(after)) = (self.state.battery, battery)
+                && let Some(level) = crate::modules::notice::battery_warning(
+                    (before.percent, before.charging),
+                    (after.percent, after.charging),
+                )
+            {
+                let title =
+                    strings::word("notice_battery").replace("{}", &after.percent.to_string());
+                let kind = if level <= 10 {
+                    crate::modules::notice::Kind::Failed
+                } else {
+                    crate::modules::notice::Kind::Info
+                };
+                self.system_notice(kind, &title, strings::word("notice_battery_body"));
             }
             self.state.battery = battery;
             self.mark_all_dirty();

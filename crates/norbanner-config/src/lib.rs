@@ -223,6 +223,9 @@ section!(
         /// A soft neon light around the windows' area, in the playing
         /// song's cover colour, beating with the music.
         neon_frame: bool = true,
+        /// Game mode: the shell runs as in the performance profile and the
+        /// animated wallpaper is off, whatever `performance` says.
+        game_mode: bool = false,
         /// How fast the neon wave travels (1 = the design's rhythm).
         neon_speed: f32 = 1.0,
         /// Thickness multiplier of the neon tube (1 = the design's width).
@@ -539,6 +542,9 @@ section!(
         enable_microphone: bool = false,
         /// Each app's volume beside the main one, as Windows' mixer.
         enable_mixer: bool = true,
+        /// Short notices for a low battery, another sound output, and Caps
+        /// Lock or Num Lock changing.
+        notices: bool = true,
         /// Where along the edge they come out, and so where resting the
         /// pointer opens them: `top`, `center` or `bottom`.
         position: String = "center".into(),
@@ -660,6 +666,9 @@ pub enum Performance {
 impl Appearance {
     #[must_use]
     pub fn performance(&self) -> Performance {
+        if self.game_mode {
+            return Performance::Max;
+        }
         match self.performance.as_str() {
             "max" => Performance::Max,
             "visual" => Performance::Visual,
@@ -1565,6 +1574,17 @@ mod tests {
         assert_eq!(config.launcher.win_numbers, "desktops");
         config.launcher.win_numbers = "windows?".into();
         assert_eq!(config.sanitized().launcher.win_numbers, "apps");
+    }
+
+    #[test]
+    fn game_mode_turns_the_effects_off_and_keeps_the_profile() {
+        let mut appearance = Config::default().appearance;
+        appearance.performance = "visual".into();
+        appearance.game_mode = true;
+        assert_eq!(appearance.performance(), Performance::Max);
+        assert!(!appearance.neon() && !appearance.glass());
+        appearance.game_mode = false;
+        assert_eq!(appearance.performance(), Performance::Visual);
     }
 
     #[test]

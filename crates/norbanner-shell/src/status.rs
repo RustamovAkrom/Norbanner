@@ -202,6 +202,12 @@ impl AudioWatch {
         })
     }
 
+    /// The id of the speakers being followed.
+    #[must_use]
+    pub fn device(&self) -> Option<&str> {
+        self.endpoint.as_ref().map(|(id, ..)| id.as_str())
+    }
+
     pub fn take_default_changed(&self) -> bool {
         self.default_changed.swap(false, Ordering::AcqRel)
     }

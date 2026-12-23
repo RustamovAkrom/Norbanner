@@ -260,6 +260,8 @@ pub struct SystemState {
     pub keep_awake: norbanner_shell::keep_awake::KeepAwakeState,
     /// The most recent Keep Awake system call failed.
     pub keep_awake_failed: bool,
+    /// The shell's effects are off for a game.
+    pub game_mode: bool,
     /// What the next recording hears, as configured.
     pub record_audio: crate::screen_recorder::AudioSources,
     /// Latest Screen Recorder lifecycle and progress.

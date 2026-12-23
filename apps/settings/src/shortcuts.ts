@@ -5,7 +5,7 @@ export const SHORTCUT_COMMANDS = [
   "wallpaper", "next", "live", "still", "walls",
   "dark", "light", "variant", "neon", "glass",
   "widgets", "icons", "folder",
-  "calc", "keyboard", "screenshot", "dashboard", "control", "notifications", "tasks", "settings",
+  "calc", "keyboard", "screenshot", "dashboard", "gamemode", "control", "notifications", "tasks", "settings",
   "lock", "sleep",
 ] as const;
 

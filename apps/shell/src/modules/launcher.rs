@@ -825,6 +825,14 @@ fn catalogue(config: &Config) -> Vec<Item> {
     );
     add(
         TOOLS,
+        "gamemode",
+        word("cmd_game"),
+        word("cmd_game_desc"),
+        icons::SPORTS_ESPORTS,
+        Kind::Run(Action::ToggleGameMode),
+    );
+    add(
+        TOOLS,
         "control",
         word("cmd_control"),
         word("cmd_control_desc"),
