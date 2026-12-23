@@ -3,6 +3,7 @@
 
 pub mod appbar;
 pub mod apps;
+pub mod audio_capture;
 pub mod audio_devices;
 pub mod autostart;
 pub mod bluetooth;

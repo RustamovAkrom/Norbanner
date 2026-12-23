@@ -39,7 +39,7 @@ import urllib.request
 DRY = '--dry-run' in sys.argv
 TOKEN = os.environ['DISCORD_BOT_TOKEN']
 GH_TOKEN = os.environ['GITHUB_TOKEN']
-REPO = os.environ.get('GITHUB_REPOSITORY', 'NobodyNot543/Norbanner')
+REPO = os.environ.get('GITHUB_REPOSITORY', 'RustamovAkrom/Norbanner')
 
 GUILD = '1583338242122457121'
 ADMIN_ROLE = '1583347740283240581'

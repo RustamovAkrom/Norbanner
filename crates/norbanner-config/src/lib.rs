@@ -1055,6 +1055,10 @@ section!(
         recording_mode: String = "screen".into(),
         /// H.264 bitrate tier: `low`, `medium` or `high`.
         recording_quality: String = "high".into(),
+        /// Recordings include what the speakers play.
+        recording_system_audio: bool = true,
+        /// Recordings include the default microphone.
+        recording_microphone: bool = false,
         toggle_wifi: bool = true,
         toggle_bluetooth: bool = true,
         toggle_microphone: bool = true,

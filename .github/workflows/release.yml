@@ -1,8 +1,8 @@
 name: Release
 
-# Push a version tag to build and publish an installer. The upstream repository
-# also publishes updater metadata; forks publish installer assets only and keep
-# receiving in-app updates from the official upstream repository.
+# Push a version tag to build and publish an installer. RustamovAkrom/Norbanner
+# also publishes updater metadata, signed with its own key; forks of it publish
+# installer assets only.
 on:
   push:
     tags: ['v*']
@@ -55,7 +55,7 @@ jobs:
           "VERSION=$($lane.Version)" >> $env:GITHUB_ENV
           "SIGNING_MODE=$($lane.Mode)" >> $env:GITHUB_ENV
           "SIGNING_POLICY=$($lane.Policy)" >> $env:GITHUB_ENV
-          $isForkRelease = $env:GITHUB_REPOSITORY -cne 'NobodyNot543/Norbanner'
+          $isForkRelease = $env:GITHUB_REPOSITORY -cne 'RustamovAkrom/Norbanner'
           "IS_FORK_RELEASE=$($isForkRelease.ToString().ToLowerInvariant())" >> $env:GITHUB_ENV
           "version=$($lane.Version)" >> $env:GITHUB_OUTPUT
           "mode=$($lane.Mode)" >> $env:GITHUB_OUTPUT
@@ -332,8 +332,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      # Upstream publishes latest.json and .sig for the in-app updater. Fork
-      # releases publish installer assets only and continue updating from upstream.
+      # This repository publishes latest.json and .sig for the in-app updater.
+      # Forks of it publish installer assets only.
       - name: Prepare release files
         if: steps.signing-lane.outputs.mode == 'Production' || steps.signing-lane.outputs.mode == 'Unsigned'
         shell: pwsh
@@ -348,7 +348,7 @@ jobs:
             if (Test-Path "$nsis/$setup.sig") {
               throw 'A fork release must not publish an updater signature made with a non-upstream key.'
             }
-            Write-Host 'Fork release: skipping latest.json and updater signature; clients update from NobodyNot543/Norbanner.'
+            Write-Host 'Fork release: skipping latest.json and updater signature; clients update from RustamovAkrom/Norbanner.'
           } else {
             # Only the upstream repository may publish updater metadata.
             if (-not (Test-Path "$nsis/$setup.sig")) {

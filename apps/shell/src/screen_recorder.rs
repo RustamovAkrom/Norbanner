@@ -1,14 +1,16 @@
 //! Asynchronous Windows screen recording using Windows Graphics Capture and
 //! the Media Foundation Sink Writer. All WinRT/COM and Media Foundation
-//! objects are created, used, and released on the dedicated recorder thread.
+//! objects are created, used, and released on the thread that runs them: the
+//! recorder captures the picture, its encoder records the sound and writes.
 
 use std::{
+    collections::VecDeque,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -20,14 +22,18 @@ use windows::{
         Foundation::{HWND, LPARAM, WPARAM},
         Graphics::Gdi::HMONITOR,
         Media::MediaFoundation::{
-            IMFSinkWriter, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
-            MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO,
-            MF_MT_SUBTYPE, MF_VERSION, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-            MFCreateSinkWriterFromURL, MFMediaType_Video, MFSTARTUP_FULL, MFShutdown, MFStartup,
-            MFVideoFormat_H264, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
+            IMFSinkWriter, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
+            MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
+            MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+            MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+            MF_SINK_WRITER_DISABLE_THROTTLING, MF_VERSION, MFAudioFormat_AAC, MFAudioFormat_PCM,
+            MFCreateAttributes, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
+            MFCreateSinkWriterFromURL, MFMediaType_Audio, MFMediaType_Video, MFSTARTUP_FULL,
+            MFShutdown, MFStartup, MFVideoFormat_H264, MFVideoFormat_RGB32,
+            MFVideoInterlace_Progressive,
         },
         System::{
-            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+            Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
             Threading::GetCurrentThreadId,
         },
         UI::WindowsAndMessaging::{PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_QUIT},
@@ -36,11 +42,18 @@ use windows::{
 };
 
 use crate::modules::area_picker;
+use norbanner_shell::audio_capture::{CHANNELS, Capture, RATE};
 use wgc::{PixelFormat, Wgc};
 
 const FPS: u32 = 30;
 const FRAME_DURATION_100NS: i64 = 10_000_000 / FPS as i64;
 const VIDEO_BITRATE: u32 = 12_000_000;
+/// How often a still picture is written again.
+const REPEAT_STILL_100NS: i64 = 2_000_000;
+/// The sound is written this far (50 ms) behind the clock.
+const AUDIO_LAG_FRAMES: u64 = RATE as u64 / 20;
+/// The most (300 ms) a source may run ahead before it is trimmed.
+const AUDIO_BACKLOG_FRAMES: usize = RATE as usize * 3 / 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RecorderSource {
@@ -192,7 +205,35 @@ pub fn list_recordings(folder: &Path, limit: usize) -> Result<Vec<Recording>> {
     Ok(found)
 }
 
+/// What a recording hears besides what it sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AudioSources {
+    pub system: bool,
+    pub microphone: bool,
+}
+
+impl Default for AudioSources {
+    fn default() -> Self {
+        Self {
+            system: true,
+            microphone: false,
+        }
+    }
+}
+
+impl AudioSources {
+    #[must_use]
+    pub fn configured(config: &norbanner_config::Config) -> Self {
+        Self {
+            system: config.quick_actions.recording_system_audio,
+            microphone: config.quick_actions.recording_microphone,
+        }
+    }
+}
+
 pub struct RecorderController {
+    /// Taken into the next recording.
+    pub audio: AudioSources,
     hwnd: isize,
     updates_tx: Sender<RecorderSnapshot>,
     updates_rx: Receiver<RecorderSnapshot>,
@@ -210,6 +251,7 @@ impl RecorderController {
     pub fn new(control_hwnd: isize) -> Self {
         let (updates_tx, updates_rx) = mpsc::channel();
         Self {
+            audio: AudioSources::default(),
             hwnd: control_hwnd,
             updates_tx,
             updates_rx,
@@ -243,6 +285,7 @@ impl RecorderController {
         }
         self.busy.store(true, Ordering::Release);
 
+        let audio = self.audio;
         let paused = Arc::clone(&self.paused);
         let stop = Arc::clone(&self.stop);
         let discard = Arc::clone(&self.discard);
@@ -313,8 +356,8 @@ impl RecorderController {
                 });
 
                 let result = run_recording(
-                    source,
-                    target,
+                    (source, target),
+                    audio,
                     &output_for_thread,
                     &paused,
                     &stop,
@@ -475,12 +518,12 @@ fn default_output_path() -> Result<PathBuf> {
 }
 
 fn run_recording(
-    source: RecorderSource,
-    target: isize,
+    (source, target): (RecorderSource, isize),
+    audio: AudioSources,
     output: &Path,
-    paused: &AtomicBool,
+    paused: &Arc<AtomicBool>,
     stop: &AtomicBool,
-    timeline: &Mutex<PauseTimeline>,
+    timeline: &Arc<Mutex<PauseTimeline>>,
     publish: &impl Fn(RecorderSnapshot),
 ) -> Result<(Duration, u64)> {
     if stop.load(Ordering::Acquire) {
@@ -563,113 +606,237 @@ fn run_recording(
         bail!("capture source is too small for H.264 video");
     }
 
-    let mut writer = SinkWriter::new(output, output_width, output_height)?;
-    let mut first_frame = Some(first);
-    let mut origin: Option<Instant> = None;
-    let mut last_timestamp = -FRAME_DURATION_100NS;
-    let mut frames_written = 0u64;
-    let mut last_update = Instant::now();
-    let mut final_elapsed = Duration::ZERO;
+    // Encoding has its own thread: Windows only delivers a frame when the
+    // picture changes, while the sound goes on.
+    let (frames, incoming) = mpsc::sync_channel(1);
+    let encoder = {
+        let output = output.to_path_buf();
+        let paused = Arc::clone(paused);
+        let timeline = Arc::clone(timeline);
+        thread::Builder::new()
+            .name("norbanner-encoder".into())
+            .spawn(move || {
+                // SAFETY: Balanced below, after everything using COM is gone.
+                unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
+                let size = (output_width, output_height);
+                let written = encode(&output, size, audio, &incoming, &paused, &timeline);
+                // SAFETY: Balances the successful CoInitializeEx above.
+                unsafe { CoUninitialize() };
+                written
+            })
+            .context("could not start the encoder")?
+    };
 
-    loop {
-        if stop.load(Ordering::Acquire) {
-            break;
+    let captured = (|| -> Result<()> {
+        let mut first_frame = Some(first);
+        let mut last_sent = -FRAME_DURATION_100NS;
+        let mut frames_sent = 0u64;
+        let mut last_update = Instant::now();
+        loop {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            let next = match first_frame.take() {
+                Some(frame) => Some(Ok(frame)),
+                None => capture.next(),
+            };
+            let Some(frame) = next else { break };
+            let frame = frame?;
+
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            if paused.load(Ordering::Acquire) {
+                continue;
+            }
+
+            let elapsed = {
+                let mut state = timeline
+                    .lock()
+                    .map_err(|_| anyhow!("recording clock lost"))?;
+                state.started.get_or_insert_with(Instant::now);
+                state.elapsed(Instant::now())
+            };
+            let now = ticks(elapsed);
+            if now < last_sent + FRAME_DURATION_100NS {
+                continue;
+            }
+
+            let frame_size = frame.size()?;
+            let pixels = if frame_size == source_size {
+                frame.pixels()?
+            } else {
+                frame.pixels_fitted(source_size)?
+            };
+            let (left, top, width, height) = crop.unwrap_or((0, 0, output_width, output_height));
+            let pixels = crop_bgra(
+                &pixels,
+                source_size.width,
+                source_size.height,
+                left,
+                top,
+                width,
+                height,
+            )?;
+            // The encoder has stopped: joining it says why.
+            if frames.send(pixels).is_err() {
+                break;
+            }
+            last_sent = now;
+            frames_sent += 1;
+
+            if last_update.elapsed() >= Duration::from_secs(1) {
+                publish(RecorderSnapshot {
+                    status: RecorderStatus::Recording,
+                    source,
+                    elapsed,
+                    frames_written: frames_sent,
+                    output: Some(output.to_path_buf()),
+                    error: None,
+                });
+                last_update = Instant::now();
+            }
         }
-        let next = match first_frame.take() {
-            Some(frame) => Some(Ok(frame)),
-            None => capture.next(),
-        };
-        let Some(frame) = next else { break };
-        let frame = frame?;
+        Ok(())
+    })();
 
-        if stop.load(Ordering::Acquire) {
-            break;
-        }
-        if paused.load(Ordering::Acquire) {
-            continue;
-        }
-
-        let timestamp = frame.render_time()?;
-        let start = *origin.get_or_insert(timestamp);
-        if let Ok(mut state) = timeline.lock() {
-            state.started.get_or_insert_with(Instant::now);
-        }
-        let total_paused = timeline
-            .lock()
-            .map(|state| state.total_paused)
-            .unwrap_or_default();
-        let active_elapsed = timestamp
-            .saturating_duration_since(start)
-            .saturating_sub(total_paused);
-        let sample_time = i64::try_from(active_elapsed.as_nanos() / 100)
-            .context("recording timestamp overflow")?;
-        if sample_time < last_timestamp + FRAME_DURATION_100NS {
-            continue;
-        }
-
-        let frame_size = frame.size()?;
-        let mut pixels = if frame_size == source_size {
-            frame.pixels()?
-        } else {
-            frame.pixels_fitted(source_size)?
-        };
-        let (left, top, width, height) = crop.unwrap_or((0, 0, output_width, output_height));
-        pixels = crop_bgra(
-            &pixels,
-            source_size.width,
-            source_size.height,
-            left,
-            top,
-            width,
-            height,
-        )?;
-
-        writer.write_frame(&pixels, sample_time)?;
-        last_timestamp = sample_time;
-        frames_written += 1;
-        final_elapsed = active_elapsed;
-
-        if last_update.elapsed() >= Duration::from_secs(1) {
-            publish(RecorderSnapshot {
-                status: if paused.load(Ordering::Acquire) {
-                    RecorderStatus::Paused
-                } else {
-                    RecorderStatus::Recording
-                },
-                source,
-                elapsed: active_elapsed,
-                frames_written,
-                output: Some(output.to_path_buf()),
-                error: None,
-            });
-            last_update = Instant::now();
-        }
-    }
-
-    let pause_state = timeline
-        .lock()
-        .map(|state| {
-            state.total_paused
-                + state
-                    .paused_since
-                    .map_or(Duration::ZERO, |started| started.elapsed())
-        })
-        .unwrap_or_default();
-    if let Some(start) = origin {
-        final_elapsed = Instant::now()
-            .saturating_duration_since(start)
-            .saturating_sub(pause_state);
-    }
     publish(RecorderSnapshot {
         status: RecorderStatus::Finalizing,
         source,
-        elapsed: final_elapsed,
-        frames_written,
+        elapsed: timeline
+            .lock()
+            .map(|state| state.elapsed(Instant::now()))
+            .unwrap_or_default(),
+        frames_written: 0,
         output: Some(output.to_path_buf()),
         error: None,
     });
-    writer.finalize()?;
-    Ok((final_elapsed, frames_written))
+    drop(frames);
+    let written = encoder
+        .join()
+        .map_err(|_| anyhow!("the encoder stopped unexpectedly"))?;
+    captured?;
+    written
+}
+
+/// A duration in Media Foundation's 100 ns units.
+fn ticks(duration: Duration) -> i64 {
+    i64::try_from(duration.as_nanos() / 100).unwrap_or(i64::MAX)
+}
+
+/// Writes the frames as they arrive and the sound against the recording's
+/// clock, until the sender is dropped.
+fn encode(
+    output: &Path,
+    (width, height): (u32, u32),
+    audio: AudioSources,
+    frames: &Receiver<Vec<u8>>,
+    paused: &AtomicBool,
+    timeline: &Mutex<PauseTimeline>,
+) -> Result<(Duration, u64)> {
+    let wanted = [
+        (audio.system, "system sound", Capture::system as fn() -> _),
+        (audio.microphone, "microphone", Capture::microphone),
+    ];
+    let mut sources = Vec::new();
+    let mut queues = Vec::new();
+    for (_, name, open) in wanted.into_iter().filter(|(on, ..)| *on) {
+        match open() {
+            Some(source) => {
+                sources.push(source);
+                queues.push(VecDeque::new());
+            }
+            None => {
+                norbanner_shell::log::line(&format!("screen recorder: could not open the {name}"))
+            }
+        }
+    }
+
+    let mut writer = SinkWriter::new(output, width, height, !sources.is_empty())?;
+    // The picture on screen and since when. It is written once it is replaced
+    // or has stood long enough, so that each sample can say how long it lasts.
+    let mut shown: Option<(Vec<u8>, i64)> = None;
+    let mut video_frames = 0u64;
+    let mut audio_frames = 0u64;
+    let clock = || {
+        timeline
+            .lock()
+            .map(|state| state.elapsed(Instant::now()))
+            .unwrap_or_default()
+    };
+    loop {
+        let received = frames.recv_timeout(Duration::from_millis(10));
+        let finished = matches!(received, Err(RecvTimeoutError::Disconnected));
+        let elapsed = clock();
+        let now = ticks(elapsed);
+        let held = paused.load(Ordering::Acquire) && !finished;
+        for (source, queue) in sources.iter().zip(&mut queues) {
+            source.drain(queue);
+            if held {
+                queue.clear();
+            }
+        }
+
+        let fresh = received.ok();
+        if let Some((picture, since)) = &mut shown {
+            // A still screen sends nothing, so its picture is written again
+            // to keep the video as long as the recording.
+            let due = if fresh.is_some() {
+                FRAME_DURATION_100NS
+            } else {
+                REPEAT_STILL_100NS
+            };
+            let length = now - *since;
+            if finished || (!held && length >= due) {
+                writer.write_frame(picture, *since, length.max(FRAME_DURATION_100NS))?;
+                *since = now;
+                video_frames += 1;
+            }
+        }
+        if let Some(picture) = fresh {
+            // The first picture starts the video.
+            let since = shown.as_ref().map_or(0, |(_, since)| *since);
+            shown = Some((picture, since));
+        }
+
+        if !held && !sources.is_empty() {
+            // Sound arrives a little after it happens; the end takes it all.
+            let lag = if finished { 0 } else { AUDIO_LAG_FRAMES };
+            let due = (elapsed.as_secs_f64() * f64::from(RATE)) as u64;
+            let count = due.saturating_sub(lag).saturating_sub(audio_frames);
+            if count > 0 {
+                let samples = mix(&mut queues, count as usize);
+                writer.write_audio(&samples, audio_frames)?;
+                audio_frames += count;
+            }
+        }
+
+        if finished {
+            writer.finalize()?;
+            return Ok((elapsed, video_frames));
+        }
+    }
+}
+
+/// Adds the sources together for `frames` stereo frames. One that has
+/// nothing to give (the speakers are silent) counts as silence; one that
+/// runs ahead of the clock is trimmed.
+fn mix(queues: &mut [VecDeque<i16>], frames: usize) -> Vec<i16> {
+    let channels = usize::from(CHANNELS);
+    let mut out = vec![0i16; frames * channels];
+    for queue in queues {
+        for sample in &mut out {
+            let Some(heard) = queue.pop_front() else {
+                break;
+            };
+            *sample = sample.saturating_add(heard);
+        }
+        let limit = AUDIO_BACKLOG_FRAMES * channels;
+        if queue.len() > limit {
+            queue.drain(..queue.len() - limit);
+        }
+    }
+    out
 }
 
 fn crop_bgra(
@@ -735,15 +902,24 @@ struct SinkWriter {
     _foundation: MediaFoundation,
     writer: Option<IMFSinkWriter>,
     stream: u32,
+    audio_stream: Option<u32>,
     frame_bytes: usize,
 }
 
 impl SinkWriter {
-    fn new(path: &Path, width: u32, height: u32) -> Result<Self> {
+    fn new(path: &Path, width: u32, height: u32, sound: bool) -> Result<Self> {
         let foundation = MediaFoundation::start()?;
         let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
         wide.push(0);
-        let writer = unsafe { MFCreateSinkWriterFromURL(PCWSTR(wide.as_ptr()), None, None)? };
+        // Both streams are fed by one thread, which must never be made to
+        // wait for one of them.
+        let mut attributes = None;
+        let writer = unsafe {
+            MFCreateAttributes(&mut attributes, 1)?;
+            let attributes = attributes.context("no sink writer attributes")?;
+            attributes.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
+            MFCreateSinkWriterFromURL(PCWSTR(wide.as_ptr()), None, &attributes)?
+        };
 
         let output_type = unsafe { MFCreateMediaType()? };
         unsafe {
@@ -769,8 +945,13 @@ impl SinkWriter {
             // bottom-up and the video comes out upside down.
             input_type.SetUINT32(&MF_MT_DEFAULT_STRIDE, width * 4)?;
             writer.SetInputMediaType(stream, &input_type, None)?;
-            writer.BeginWriting()?;
         }
+        let audio_stream = if sound {
+            Some(add_audio_stream(&writer)?)
+        } else {
+            None
+        };
+        unsafe { writer.BeginWriting()? };
 
         let frame_bytes = (width as usize)
             .checked_mul(height as usize)
@@ -784,11 +965,12 @@ impl SinkWriter {
             _foundation: foundation,
             writer: Some(writer),
             stream,
+            audio_stream,
             frame_bytes,
         })
     }
 
-    fn write_frame(&mut self, pixels: &[u8], timestamp: i64) -> Result<()> {
+    fn write_frame(&mut self, pixels: &[u8], timestamp: i64, duration: i64) -> Result<()> {
         if pixels.len() != self.frame_bytes {
             bail!("pixel buffer size does not match the configured video frame size");
         }
@@ -810,8 +992,37 @@ impl SinkWriter {
         unsafe {
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(timestamp)?;
-            sample.SetSampleDuration(FRAME_DURATION_100NS)?;
+            sample.SetSampleDuration(duration)?;
             writer.WriteSample(self.stream, &sample)?;
+        }
+        Ok(())
+    }
+
+    /// Interleaved stereo PCM starting at stereo frame `first`.
+    fn write_audio(&mut self, samples: &[i16], first: u64) -> Result<()> {
+        let Some(stream) = self.audio_stream else {
+            return Ok(());
+        };
+        let writer = self.writer.as_ref().context("sink writer is finalized")?;
+        let bytes = u32::try_from(size_of_val(samples)).context("audio block too large")?;
+        let buffer = unsafe { MFCreateMemoryBuffer(bytes)? };
+        let mut data = std::ptr::null_mut();
+        unsafe { buffer.Lock(&mut data, None, None)? };
+        if data.is_null() {
+            let _ = unsafe { buffer.Unlock() };
+            bail!("Media Foundation returned a null audio buffer");
+        }
+        let frames = samples.len() as u64 / u64::from(CHANNELS);
+        let at = |frame: u64| (frame * 10_000_000 / u64::from(RATE)) as i64;
+        unsafe {
+            std::ptr::copy_nonoverlapping(samples.as_ptr().cast::<u8>(), data, bytes as usize);
+            buffer.Unlock()?;
+            buffer.SetCurrentLength(bytes)?;
+            let sample = MFCreateSample()?;
+            sample.AddBuffer(&buffer)?;
+            sample.SetSampleTime(at(first))?;
+            sample.SetSampleDuration(at(first + frames) - at(first))?;
+            writer.WriteSample(stream, &sample)?;
         }
         Ok(())
     }
@@ -827,6 +1038,32 @@ impl SinkWriter {
 impl Drop for SinkWriter {
     fn drop(&mut self) {
         let _ = self.finalize();
+    }
+}
+
+/// AAC at 192 kbit/s, fed with the capture's PCM.
+fn add_audio_stream(writer: &IMFSinkWriter) -> Result<u32> {
+    let describe = |subtype| -> Result<_> {
+        let media = unsafe { MFCreateMediaType()? };
+        unsafe {
+            media.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+            media.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+            media.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
+            media.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, u32::from(CHANNELS))?;
+            media.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
+        }
+        Ok(media)
+    };
+    let output = describe(&MFAudioFormat_AAC)?;
+    let input = describe(&MFAudioFormat_PCM)?;
+    let block = u32::from(CHANNELS) * 2;
+    unsafe {
+        output.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24_000)?;
+        input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, block)?;
+        input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * block)?;
+        let stream = writer.AddStream(&output)?;
+        writer.SetInputMediaType(stream, &input, None)?;
+        Ok(stream)
     }
 }
 
@@ -913,11 +1150,28 @@ mod tests {
                 std::iter::repeat_n(bgra, w as usize).flatten()
             })
             .collect();
-        let mut writer = SinkWriter::new(Path::new(&path), w, h)?;
+        let mut writer = SinkWriter::new(Path::new(&path), w, h, false)?;
         for i in 0..30 {
-            writer.write_frame(&frame, i * FRAME_DURATION_100NS)?;
+            writer.write_frame(&frame, i * FRAME_DURATION_100NS, FRAME_DURATION_100NS)?;
         }
         writer.finalize()
+    }
+
+    #[test]
+    fn sound_sources_are_added_and_silence_fills_the_gaps() {
+        let mut queues = [
+            VecDeque::from(vec![100, i16::MAX, 5]),
+            VecDeque::from(vec![-40, 10]),
+        ];
+        assert_eq!(mix(&mut queues, 2), [60, i16::MAX, 5, 0]);
+        assert!(queues.iter().all(VecDeque::is_empty));
+    }
+
+    #[test]
+    fn a_source_running_ahead_is_trimmed() {
+        let mut queues = [VecDeque::from(vec![1; (AUDIO_BACKLOG_FRAMES + 100) * 2])];
+        mix(&mut queues, 1);
+        assert_eq!(queues[0].len(), AUDIO_BACKLOG_FRAMES * 2);
     }
 
     #[test]
@@ -940,6 +1194,7 @@ mod tests {
             unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) }.0 as isize;
         let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
         let mut recorder = RecorderController::new(0);
+        recorder.audio.microphone = true;
         let output = recorder.start(RecorderSource::Display, monitor)?;
         wait(2500);
         recorder.pause();

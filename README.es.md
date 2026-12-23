@@ -137,7 +137,7 @@ la GPU justo delante del fondo de pantalla. Actívalo en Configuración →
 
 ## Instalar
 
-**[Descargar Norbanner-Setup.exe](https://github.com/NobodyNot543/Norbanner/releases/latest/download/Norbanner-Setup.exe)**
+**[Descargar Norbanner-Setup.exe](https://github.com/RustamovAkrom/Norbanner/releases/latest/download/Norbanner-Setup.exe)**
 (Windows 10 versión 1903 o posterior, o Windows 11; 64 bits). Se instala solo
 para tu usuario, sin permisos de administrador. SmartScreen puede no
 reconocerlo aún: elige **Más información → Ejecutar de todas formas**.

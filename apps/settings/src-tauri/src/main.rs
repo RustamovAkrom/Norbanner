@@ -236,7 +236,7 @@ struct Progress {
     total: Option<u64>,
 }
 
-const RELEASES: &str = "https://github.com/NobodyNot543/Norbanner/releases/";
+const RELEASES: &str = "https://github.com/RustamovAkrom/Norbanner/releases/";
 
 /// The update manifest is not signed (only the installer is), so the only
 /// link it may open is a release page of this repository.
@@ -272,7 +272,7 @@ fn claude_status_command() -> Result<String, String> {
 #[tauri::command]
 async fn open_repository() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {
-        launcher::open("https://github.com/NobodyNot543/Norbanner")
+        launcher::open("https://github.com/RustamovAkrom/Norbanner")
             .map_err(|error| error.to_string())
     })
     .await

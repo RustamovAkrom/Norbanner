@@ -12,7 +12,7 @@ use crate::{
     actions::Action,
     icons,
     render::paint::TextStyle,
-    screen_recorder::{RecorderSource, RecorderStatus, Recording},
+    screen_recorder::{AudioSources, RecorderSource, RecorderStatus, Recording},
     state::SystemState,
     ui::Ui,
 };
@@ -207,6 +207,7 @@ fn recorder(
     };
     let live = matches!(recorder.status, Recording | Paused);
     let line = Rect::new(area.x, area.y, area.w, HEAD);
+    let choosing = matches!(recorder.status, Idle | Completed | Cancelled | Failed);
     head(
         ui,
         look,
@@ -214,8 +215,39 @@ fn recorder(
         (icons::MOVIE, live),
         "Screen recorder",
         (&status, colour),
-        0.0,
+        if choosing { 72.0 } else { 0.0 },
     );
+    // What the next recording hears.
+    if choosing {
+        let AudioSources { system, microphone } = state.record_audio;
+        let mic = Rect::new(line.right() - 32.0, line.y + 4.0, 32.0, 32.0);
+        let speakers = Rect::new(mic.x - 36.0, mic.y, 32.0, 32.0);
+        for (rect, on, glyph, action) in [
+            (
+                speakers,
+                system,
+                if system {
+                    icons::VOLUME_UP
+                } else {
+                    icons::VOLUME_OFF
+                },
+                Action::RecordSystemAudio(!system),
+            ),
+            (
+                mic,
+                microphone,
+                icons::MIC,
+                Action::RecordMicrophone(!microphone),
+            ),
+        ] {
+            let (fill, ink) = if on {
+                (look.accent, look.on_accent)
+            } else {
+                (look.tile, look.dim)
+            };
+            look.round(ui, rect, glyph, fill, ink, action);
+        }
+    }
 
     let y = line.bottom() + STEP;
     let pill = Rect::new(area.x, y, area.w, BUTTON);

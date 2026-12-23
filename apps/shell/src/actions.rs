@@ -17,6 +17,10 @@ pub enum Action {
     QuickToggle(norbanner_shell::quick_toggles::ToggleKind),
     /// Starts a Windows Graphics Capture recording from the chosen source.
     ScreenRecorderStart(crate::screen_recorder::RecorderSource),
+    /// Whether recordings include what the speakers play.
+    RecordSystemAudio(bool),
+    /// Whether recordings include the microphone.
+    RecordMicrophone(bool),
     /// Pauses the current screen recording.
     ScreenRecorderPause,
     /// Resumes a paused screen recording.

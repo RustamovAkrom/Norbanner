@@ -1484,6 +1484,7 @@ impl App {
             desk_keys: None,
             state: SystemState {
                 shelf: crate::shelf::Shelf::load(),
+                record_audio: crate::screen_recorder::AudioSources::configured(&config),
                 ..Default::default()
             },
             launcher: LauncherState::default(),
@@ -2682,6 +2683,7 @@ impl App {
         };
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
         self.config = config;
+        self.state.record_audio = crate::screen_recorder::AudioSources::configured(&self.config);
         if desktop_changed {
             self.desk_note = None;
             self.sync_desks();
@@ -2820,6 +2822,9 @@ impl App {
                 .clone_from(&config.paths.wallpaper_dir);
             // The neon frame's switch (the desktop's menu, `>neon`).
             saved.appearance.neon_frame = config.appearance.neon_frame;
+            saved.quick_actions.recording_system_audio =
+                config.quick_actions.recording_system_audio;
+            saved.quick_actions.recording_microphone = config.quick_actions.recording_microphone;
             // The desktop is the shell's to keep (widgets, icon places).
             saved.desktop.widgets.clone_from(&config.desktop.widgets);
             saved.desktop.icons = config.desktop.icons;
@@ -4960,6 +4965,8 @@ impl App {
                     },
                     crate::screen_recorder::RecorderSource::Region => 0,
                 };
+                self.recorder.audio =
+                    crate::screen_recorder::AudioSources::configured(&self.config);
                 match self.recorder.start(source, target) {
                     Ok(output) => {
                         self.state.recorder = crate::screen_recorder::RecorderSnapshot {
@@ -4980,6 +4987,16 @@ impl App {
                     }
                 }
                 self.watch_recorder();
+                self.mark_all_dirty();
+            }
+            Action::RecordSystemAudio(on) => {
+                self.save_config(|c| c.quick_actions.recording_system_audio = on);
+                self.state.record_audio.system = on;
+                self.mark_all_dirty();
+            }
+            Action::RecordMicrophone(on) => {
+                self.save_config(|c| c.quick_actions.recording_microphone = on);
+                self.state.record_audio.microphone = on;
                 self.mark_all_dirty();
             }
             Action::ScreenRecorderCancel => {

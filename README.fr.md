@@ -95,7 +95,7 @@ juste devant le fond d'écran (Paramètres → Panneaux → *Bureau*).
 
 ## Installer
 
-**[Télécharger Norbanner-Setup.exe](https://github.com/NobodyNot543/Norbanner/releases/latest/download/Norbanner-Setup.exe)**
+**[Télécharger Norbanner-Setup.exe](https://github.com/RustamovAkrom/Norbanner/releases/latest/download/Norbanner-Setup.exe)**
 (Windows 10 1903 ou ultérieur, ou Windows 11 ; 64 bits).
 
 ## Compiler
