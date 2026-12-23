@@ -1186,6 +1186,7 @@ fn desktop() -> Result<()> {
             .as_ref()
             .is_some_and(crate::live_wallpaper::Live::shown),
         notice: Some(crate::modules::notice::Notice {
+            action: None,
             kind: crate::modules::notice::Kind::Failed,
             title: crate::strings::word("wall_live_failed").into(),
             body: crate::strings::word("wall_live_failed_body").into(),
@@ -1405,6 +1406,7 @@ fn corner_panels() -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     let notice = |id, application: &str, title: &str, body: &str, ago| NotificationItem {
+        app_id: String::new(),
         id,
         application: application.into(),
         title: title.into(),

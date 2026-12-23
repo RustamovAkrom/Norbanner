@@ -1055,6 +1055,8 @@ section!(
     QuickActions {
         enabled: bool = true,
         notifications_enabled: bool = true,
+        /// Show a popup of Norbanner's own when a notification arrives.
+        notification_popups: bool = true,
         hover_activation: bool = true,
         /// Milliseconds the pointer may leave a panel before it closes.
         hide_delay: u32 = 500,

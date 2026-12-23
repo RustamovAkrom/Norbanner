@@ -162,6 +162,8 @@
   "osdCenter": "الوسط",
   "osdBottom": "أسفل",
   "hideDelay": "الإخفاء بعد",
+  "notificationPopups": "نوافذ الإشعارات المنبثقة",
+  "notificationPopupsHint": "لإخفاء إشعارات Windows، فعّل «عدم الإزعاج» في Windows",
   "systemNotices": "إشعارات النظام",
   "systemNoticesHint": "انخفاض البطارية وتغيّر مخرج الصوت وCaps Lock وNum Lock",
   "brightness": "السطوع (شاشات خارجية، DDC/CI)",

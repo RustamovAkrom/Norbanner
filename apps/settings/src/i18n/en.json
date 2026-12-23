@@ -162,6 +162,8 @@
   "osdCenter": "Center",
   "osdBottom": "Bottom",
   "hideDelay": "Hide after",
+  "notificationPopups": "Notification popups",
+  "notificationPopupsHint": "To hide Windows' own banners, turn on Do Not Disturb in Windows",
   "systemNotices": "System notices",
   "systemNoticesHint": "Low battery, a new sound output, Caps Lock and Num Lock",
   "brightness": "Brightness (external monitors, DDC/CI)",

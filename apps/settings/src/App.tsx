@@ -993,6 +993,10 @@ export function App() {
           <Toggle label="Notification Center" checked={config.quickActions?.notificationsEnabled ?? true}
             onChange={(notificationsEnabled) => change({ quickActions: { notificationsEnabled } })} />
         </Row>
+        <Row label={t.notificationPopups} hint={t.notificationPopupsHint}>
+          <Toggle label={t.notificationPopups} checked={config.quickActions?.notificationPopups ?? true}
+            onChange={(notificationPopups) => change({ quickActions: { notificationPopups } })} />
+        </Row>
         <SubRow open label="Screen corner" stacked>
           <Segmented<"topLeft" | "topRight" | "bottomLeft" | "bottomRight"> label="Screen corner"
             value={config.controlCenter?.corner ?? "bottomRight"}

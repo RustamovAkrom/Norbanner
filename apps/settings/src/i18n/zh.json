@@ -162,6 +162,8 @@
   "osdCenter": "居中",
   "osdBottom": "底部",
   "hideDelay": "隐藏延迟",
+  "notificationPopups": "通知弹窗",
+  "notificationPopupsHint": "要隐藏 Windows 自带的横幅，请在 Windows 中开启“请勿打扰”",
   "systemNotices": "系统提示",
   "systemNoticesHint": "电量低、声音输出设备更换、大写锁定和数字锁定",
   "brightness": "亮度（外接显示器，DDC/CI）",

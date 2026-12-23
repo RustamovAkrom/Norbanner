@@ -37,7 +37,7 @@ impl App {
         if open {
             self.launcher.set_status(match kind {
                 Kind::Failed => Status::Failed(title.into()),
-                Kind::Done | Kind::Info => Status::Done(title.into()),
+                Kind::Done | Kind::Info | Kind::Message => Status::Done(title.into()),
             });
         } else {
             // What was being done is over: the launcher must not open on it.
@@ -49,6 +49,7 @@ impl App {
                 title: title.into(),
                 body: body.into(),
                 at: Instant::now(),
+                action: None,
             });
         }
         self.mark_all_dirty();

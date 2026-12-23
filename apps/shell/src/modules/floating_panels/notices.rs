@@ -215,14 +215,17 @@ fn card(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, group: &Group<'_>, open: b
     let font = ui.t.font.small;
     look.card(ui, rect);
     let count = group.items.len();
-    if count > 1 {
-        ui.button(
-            rect,
-            super::style::CARD,
-            look.text,
-            Action::ToggleNotificationGroup(group.application.to_string()),
-        );
-    }
+    // One notification opens its app; several open the group first.
+    ui.button(
+        rect,
+        super::style::CARD,
+        look.text,
+        if count > 1 {
+            Action::ToggleNotificationGroup(group.application.to_string())
+        } else {
+            Action::OpenNotification(group.items[0].id)
+        },
+    );
 
     let badge = Rect::new(rect.x + CARD_PAD, rect.y + CARD_PAD, BADGE, BADGE);
     ui.p.rect(badge, BADGE / 2.0, look.tonal);
@@ -316,6 +319,12 @@ fn card(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, group: &Group<'_>, open: b
     };
     if open {
         for item in &group.items {
+            ui.button(
+                Rect::new(x - 4.0, y, w + 4.0, full(item)),
+                8.0,
+                look.text,
+                Action::OpenNotification(item.id),
+            );
             ui.p.text(
                 &item.title,
                 Rect::new(x, y, w - 24.0, LINE),

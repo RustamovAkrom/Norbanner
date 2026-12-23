@@ -162,6 +162,8 @@
   "osdCenter": "Centre",
   "osdBottom": "Bas",
   "hideDelay": "Masquer après",
+  "notificationPopups": "Bulles de notification",
+  "notificationPopupsHint": "Pour masquer celles de Windows, activez Ne pas déranger dans Windows",
   "systemNotices": "Avis système",
   "systemNoticesHint": "Batterie faible, autre sortie audio, Verr. maj et Verr. num",
   "brightness": "Luminosité (écrans externes, DDC/CI)",
