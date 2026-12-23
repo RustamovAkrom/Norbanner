@@ -1484,6 +1484,7 @@ impl App {
             desk_keys: None,
             state: SystemState {
                 shelf: crate::shelf::Shelf::load(),
+                game_mode: config.appearance.game_mode,
                 record_audio: crate::screen_recorder::AudioSources::configured(&config),
                 ..Default::default()
             },
@@ -2684,6 +2685,11 @@ impl App {
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
         self.config = config;
         self.state.record_audio = crate::screen_recorder::AudioSources::configured(&self.config);
+        let game_changed = self.state.game_mode != self.config.appearance.game_mode;
+        self.state.game_mode = self.config.appearance.game_mode;
+        if game_changed {
+            self.sync_live();
+        }
         if desktop_changed {
             self.desk_note = None;
             self.sync_desks();
@@ -2822,6 +2828,7 @@ impl App {
                 .clone_from(&config.paths.wallpaper_dir);
             // The neon frame's switch (the desktop's menu, `>neon`).
             saved.appearance.neon_frame = config.appearance.neon_frame;
+            saved.appearance.game_mode = config.appearance.game_mode;
             saved.quick_actions.recording_system_audio =
                 config.quick_actions.recording_system_audio;
             saved.quick_actions.recording_microphone = config.quick_actions.recording_microphone;
@@ -2883,6 +2890,7 @@ impl App {
                 self.config.launcher.settings_seen = saved.launcher.settings_seen;
                 self.config.paths.wallpaper_dir = saved.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = saved.appearance.neon_frame;
+                self.config.appearance.game_mode = saved.appearance.game_mode;
             }
             Err(error) => {
                 norbanner_shell::log::line(&format!("could not save the configuration: {error}"));
@@ -2898,6 +2906,7 @@ impl App {
                 self.config.launcher.settings_seen = config.launcher.settings_seen;
                 self.config.paths.wallpaper_dir = config.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = config.appearance.neon_frame;
+                self.config.appearance.game_mode = config.appearance.game_mode;
                 self.config.desktop.widgets = config.desktop.widgets;
                 self.config.desktop.icons = config.desktop.icons;
                 self.config.desktop.live_wallpaper = config.desktop.live_wallpaper;
@@ -5112,6 +5121,14 @@ impl App {
                 }
             }
             Action::ToggleDashboard => self.toggle_dashboard(),
+            Action::ToggleGameMode => {
+                let on = !self.config.appearance.game_mode;
+                self.save_config(|c| c.appearance.game_mode = on);
+                self.state.game_mode = on;
+                self.tokens = Tokens::new(&self.config);
+                self.sync_live();
+                self.mark_all_dirty();
+            }
             Action::ToggleControlCenter => self.toggle_corner_panel(true),
             Action::ToggleNotificationCenter => self.toggle_corner_panel(false),
             Action::DeleteRecording(path) => {

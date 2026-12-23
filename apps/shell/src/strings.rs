@@ -447,6 +447,20 @@ pub fn word(key: &str) -> &str {
 
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
+    ("cc_game", ["Game", "Juego", "Jeu", "Jogo"]),
+    (
+        "cmd_game",
+        ["Game mode", "Modo juego", "Mode jeu", "Modo jogo"],
+    ),
+    (
+        "cmd_game_desc",
+        [
+            "Turns the shell's effects off or on",
+            "Apaga o enciende los efectos",
+            "Coupe ou rétablit les effets",
+            "Desliga ou liga os efeitos",
+        ],
+    ),
     (
         "cmd_control",
         [

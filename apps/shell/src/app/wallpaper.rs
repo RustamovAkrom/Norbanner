@@ -305,7 +305,8 @@ impl App {
             }
             return;
         }
-        let want = !self.state.engine && !self.desks.is_empty();
+        let want =
+            !self.state.engine && !self.desks.is_empty() && !self.config.appearance.game_mode;
         let same = self
             .live
             .as_ref()
