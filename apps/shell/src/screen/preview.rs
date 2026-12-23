@@ -470,7 +470,8 @@ fn depth_clock() -> Result<()> {
 }
 
 /// Every kind of widget in depth and the brush, over each picture
-/// `depth-*.jpg` of the folder: written as `<name>-{found,widgets,brush}.bgra`,
+/// `depth-*.jpg` of the folder: written as
+/// `<name>-{found,widgets,brush,glass-dark,glass-light,glass-small}.bgra`,
 /// 1920×1080.
 #[test]
 #[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
@@ -554,7 +555,7 @@ fn depth_everywhere() -> Result<()> {
         look(&Choice::default());
         let painted = look(&choice);
         let wall = Arc::new(wall);
-        let brush = Brush {
+        let brush = || Brush {
             stroke: Some(Stroke {
                 front: false,
                 fit: true,
@@ -566,18 +567,30 @@ fn depth_everywhere() -> Result<()> {
         for (n, (view, subject, brush)) in [
             ("found", found.clone(), Some(Brush::default())),
             ("widgets", found, None),
-            ("brush", painted, Some(brush)),
+            ("brush", painted.clone(), Some(brush())),
+            ("glass-dark", painted.clone(), Some(brush())),
+            ("glass-light", painted.clone(), Some(brush())),
+            ("glass-small", painted, Some(brush())),
         ]
         .into_iter()
         .enumerate()
         {
             // The brush, in the light theme and at 150 %.
-            let light = view == "brush";
-            let palette = theme(!light);
+            let light = matches!(view, "brush" | "glass-light");
+            // Liquid glass, whose containers are see-through.
+            config.theme.liquid_glass = view.starts_with("glass");
+            let palette = if config.theme.liquid_glass {
+                Theme::from_source(0x001e_88e5, !light, Variant::Monochrome)
+                    .palette
+                    .liquid(!light)
+            } else {
+                theme(!light)
+            };
             let scale = if light { 1.5 } else { 1.0 };
             // Found: the tools compact, at the right, one of them pointed at.
-            config.desktop.tools_compact = !light;
-            config.desktop.tools_x = if light { -1.0 } else { 0.98 };
+            let compact = matches!(view, "found" | "glass-small");
+            config.desktop.tools_compact = compact;
+            config.desktop.tools_x = if compact { 0.98 } else { -1.0 };
             config.desktop.tools_y = 0.3;
             let pointer = if light {
                 (900.0, 500.0)
@@ -602,6 +615,7 @@ fn depth_everywhere() -> Result<()> {
             let tokens = Tokens::for_scale(&config, scale);
             let mut hits = Vec::new();
             gpu.frame_clear(&mut screen.surface, 96.0 * scale, |p| {
+                p.glass = crate::ui::glass(&config, &palette);
                 let mut ui = Ui {
                     p,
                     pal: &palette,

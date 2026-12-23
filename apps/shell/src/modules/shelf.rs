@@ -141,7 +141,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
                 icons::CLOSE,
                 d * 0.75,
                 0.0,
-                Some(pal.surface_container_highest.with_alpha(0.95)),
+                Some(pal.solid(pal.surface_container_highest).with_alpha(0.95)),
                 pal.on_surface,
                 Action::ShelfRemove(path.clone()),
             );

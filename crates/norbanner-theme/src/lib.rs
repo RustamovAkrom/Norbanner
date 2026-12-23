@@ -166,6 +166,14 @@ impl Palette {
 }
 
 impl Palette {
+    /// `colour` as it looks over the surface, with nothing showing through.
+    /// Liquid glass makes the containers thin white light: raising their
+    /// alpha instead would turn a dark theme's panel white.
+    #[must_use]
+    pub fn solid(&self, colour: Color) -> Color {
+        self.surface.mix(colour.with_alpha(1.0), colour.a)
+    }
+
     /// The same scheme for liquid glass: cards and wells become thin light
     /// over the pane instead of solid colours, and the ink gets crisper.
     #[must_use]
@@ -510,6 +518,25 @@ mod tests {
             // The surface itself stays solid: the shell tells dark from
             // light by it.
             assert!((p.surface.a - 1.0).abs() < f32::EPSILON);
+        }
+    }
+
+    #[test]
+    fn solid_containers_read_with_and_without_glass() {
+        for variant in Variant::ALL {
+            for dark in [true, false] {
+                let plain = Theme::from_source(0x1e88e5, dark, variant).palette;
+                for p in [plain, plain.liquid(dark)] {
+                    for container in [p.surface_container, p.surface_container_highest] {
+                        let ground = p.solid(container);
+                        assert!((ground.a - 1.0).abs() < 1e-4);
+                        assert!(p.on_surface.contrast(ground) >= MIN_TEXT_CONTRAST);
+                        assert!(p.on_surface_variant.contrast(ground) >= MIN_TEXT_CONTRAST);
+                    }
+                    // A tool that is on stands out from the panel.
+                    assert!(p.primary.stands_out_on(p.solid(p.surface_container)));
+                }
+            }
         }
     }
 
