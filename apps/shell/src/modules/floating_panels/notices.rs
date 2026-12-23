@@ -14,6 +14,7 @@ use crate::{
     icons,
     notifications::{NotificationAccess, NotificationItem, NotificationState},
     render::paint::TextStyle,
+    strings::word,
     ui::Ui,
 };
 
@@ -130,31 +131,28 @@ pub fn draw(ui: &mut Ui<'_, '_>, look: &Look, drawer: Rect, state: &Notification
             ui,
             look,
             list,
-            "Allow Norbanner to read Windows notifications to see them here.",
-            &[("Allow access", Action::RequestNotificationAccess)],
+            word("nc_ask"),
+            &[(word("nc_allow"), Action::RequestNotificationAccess)],
         ),
         NotificationAccess::Requesting => {
-            message(ui, look, list, "Waiting for your answer in Windows…", &[]);
+            message(ui, look, list, word("nc_waiting"), &[]);
         }
         NotificationAccess::Denied => message(
             ui,
             look,
             list,
-            "Notification access is turned off in Windows privacy settings.",
+            word("nc_denied"),
             &[
-                ("Open Windows settings", Action::OpenNotificationSettings),
-                ("Check again", Action::RefreshNotifications),
+                (word("nc_open_settings"), Action::OpenNotificationSettings),
+                (word("nc_check"), Action::RefreshNotifications),
             ],
         ),
         NotificationAccess::Unavailable => message(
             ui,
             look,
             list,
-            state
-                .error
-                .as_deref()
-                .unwrap_or("Windows notification access is unavailable."),
-            &[("Try again", Action::RefreshNotifications)],
+            state.error.as_deref().unwrap_or(word("nc_unavailable")),
+            &[(word("nc_retry"), Action::RefreshNotifications)],
         ),
         NotificationAccess::Allowed => {
             if let Some(error) = state.action_error.as_deref().or(state.error.as_deref()) {
@@ -168,11 +166,11 @@ pub fn draw(ui: &mut Ui<'_, '_>, look: &Look, drawer: Rect, state: &Notification
             }
             if state.items.is_empty() {
                 let words = if state.refreshing {
-                    "Loading notifications…"
+                    word("nc_loading")
                 } else if state.error.is_some() {
-                    "Notifications could not be read."
+                    word("nc_unread")
                 } else {
-                    "All up to date!"
+                    word("nc_none")
                 };
                 message(ui, look, list, words, &[]);
                 return;
@@ -361,9 +359,9 @@ fn header(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, state: &NotificationStat
     let style = TextStyle::new(ui.t.font.normal).weight(700.0);
     let count = state.items.len();
     let title = match (state.access == NotificationAccess::Allowed, count) {
-        (true, 1) => "1 notification".to_string(),
-        (true, n) if n > 1 => format!("{n} notifications"),
-        _ => "Notifications".to_string(),
+        (true, 1) => word("nc_one").to_string(),
+        (true, n) if n > 1 => word("nc_many").replace("{}", &n.to_string()),
+        _ => word("nc_title").to_string(),
     };
     let side = 32.0;
     ui.p.text(

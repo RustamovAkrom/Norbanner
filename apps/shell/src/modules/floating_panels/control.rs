@@ -14,6 +14,7 @@ use crate::{
     render::paint::TextStyle,
     screen_recorder::{AudioSources, RecorderSource, RecorderStatus, Recording},
     state::SystemState,
+    strings::word,
     ui::Ui,
 };
 
@@ -60,10 +61,10 @@ fn now_unix() -> i64 {
 pub fn age(then: i64, now: i64) -> String {
     let age = now.saturating_sub(then).max(0);
     match age {
-        0..=59 => "now".into(),
-        60..=3599 => format!("{}m ago", age / 60),
-        3600..=86399 => format!("{}h ago", age / 3600),
-        _ => format!("{}d ago", age / 86400),
+        0..=59 => word("age_now").into(),
+        60..=3599 => word("age_minutes").replace("{}", &(age / 60).to_string()),
+        3600..=86399 => word("age_hours").replace("{}", &(age / 3600).to_string()),
+        _ => word("age_days").replace("{}", &(age / 86400).to_string()),
     }
 }
 
@@ -149,23 +150,23 @@ fn keep_awake(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, state: &SystemState)
     let lines = [
         (
             icons::BEDTIME,
-            "Keep awake",
+            word("cc_keep_awake"),
             sleep,
-            ("Preventing sleep mode", "Normal power management"),
+            (word("cc_sleep_off"), word("cc_sleep_on")),
             Action::KeepAwakeSleep(!sleep),
         ),
         (
             icons::BRIGHTNESS_HIGH,
-            "Keep display on",
+            word("cc_keep_display"),
             display,
-            ("The display stays on", "The display may turn off"),
+            (word("cc_display_stays"), word("cc_display_off")),
             Action::KeepAwakeDisplay(!display),
         ),
     ];
     for (i, (glyph, title, on, (yes, no), action)) in lines.into_iter().enumerate() {
         let line = Rect::new(area.x, area.y + i as f32 * (HEAD + STEP), area.w, HEAD);
         let status = if state.keep_awake_failed {
-            ("Windows refused · try again", look.error)
+            (word("cc_refused"), look.error)
         } else {
             (if on { yes } else { no }, look.dim)
         };
@@ -185,22 +186,22 @@ fn recorder(
     use RecorderStatus::*;
     let font = ui.t.font.small;
     let recorder = &state.recorder;
-    let source = match recorder.source {
-        RecorderSource::Display => "screen",
-        RecorderSource::Window => "window",
-        RecorderSource::Region => "region",
+    let recording = match recorder.source {
+        RecorderSource::Display => word("cc_rec_screen"),
+        RecorderSource::Window => word("cc_rec_window"),
+        RecorderSource::Region => word("cc_rec_region"),
     };
     let (status, colour) = match recorder.status {
-        Idle | Cancelled => ("Ready".to_string(), look.dim),
-        Starting => (format!("Choosing a {source}…"), look.dim),
-        Recording => (format!("Recording the {source}"), look.dim),
-        Paused => ("Paused".to_string(), look.dim),
-        Finalizing => ("Saving…".to_string(), look.dim),
-        Completed => ("Recording saved".to_string(), look.accent),
+        Idle | Cancelled => (word("cc_ready").to_string(), look.dim),
+        Starting => (word("cc_choosing").to_string(), look.dim),
+        Recording => (recording.to_string(), look.dim),
+        Paused => (word("cc_paused").to_string(), look.dim),
+        Finalizing => (word("cc_saving").to_string(), look.dim),
+        Completed => (word("cc_saved").to_string(), look.accent),
         Failed => (
             recorder.error.as_ref().map_or_else(
-                || "Recording failed".to_string(),
-                |error| format!("Failed: {error}"),
+                || word("cc_failed").to_string(),
+                |error| format!("{}: {error}", word("cc_toggle_failed")),
             ),
             look.error,
         ),
@@ -213,7 +214,7 @@ fn recorder(
         look,
         line,
         (icons::MOVIE, live),
-        "Screen recorder",
+        word("cc_recorder"),
         (&status, colour),
         if choosing { 72.0 } else { 0.0 },
     );
@@ -254,9 +255,9 @@ fn recorder(
     match recorder.status {
         Idle | Completed | Cancelled | Failed => {
             let sources = [
-                ("Screen", RecorderSource::Display),
-                ("Window", RecorderSource::Window),
-                ("Region", RecorderSource::Region),
+                (word("cc_screen"), RecorderSource::Display),
+                (word("cc_window"), RecorderSource::Window),
+                (word("cc_region"), RecorderSource::Region),
             ];
             for ((label, source), rect) in sources.into_iter().zip(row_of(area, y, BUTTON, 3)) {
                 look.button(ui, rect, None, label, Action::ScreenRecorderStart(source));
@@ -266,7 +267,7 @@ fn recorder(
             let paused = recorder.status == Paused;
             // REC or PAUSED, and how long it has run.
             let (word, fill, ink) = if paused {
-                ("PAUSED", look.tonal, look.on_tonal)
+                (word("cc_paused_chip"), look.tonal, look.on_tonal)
             } else {
                 ("REC", look.error, look.on_error)
             };
@@ -317,11 +318,11 @@ fn recorder(
             ui,
             pill,
             Some(icons::CLOSE),
-            "Cancel",
+            word("cc_cancel"),
             Action::ScreenRecorderCancel,
         ),
         Finalizing => ui.p.text(
-            "Writing the video file…",
+            word("cc_writing"),
             pill,
             TextStyle::new(font * 0.9).center(),
             look.dim,
@@ -335,7 +336,7 @@ fn recorder(
 fn history(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, y: f32, rows: usize, state: &SystemState) {
     let font = ui.t.font.small;
     ui.p.text(
-        "Recordings",
+        word("cc_recordings"),
         Rect::new(area.x, y, area.w - 30.0, HISTORY_HEAD),
         TextStyle::new(font * 0.9).weight(600.0),
         look.dim,
@@ -359,9 +360,9 @@ fn history(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, y: f32, rows: usize, st
         );
     };
     match &state.recordings {
-        None => message(ui, "Loading…", look.dim),
+        None => message(ui, word("cc_loading"), look.dim),
         Some(Err(error)) => message(ui, error, look.error),
-        Some(Ok(found)) if found.is_empty() => message(ui, "No recordings yet", look.dim),
+        Some(Ok(found)) if found.is_empty() => message(ui, word("cc_no_recordings"), look.dim),
         Some(Ok(found)) => {
             let now = now_unix();
             for (i, recording) in found.iter().take(rows).enumerate() {
@@ -375,9 +376,10 @@ fn history(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, y: f32, rows: usize, st
 fn recording_row(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, item: &Recording, now: i64) {
     let font = ui.t.font.small;
     ui.p.rect(rect, RADIUS, look.tile);
-    let when = match age(item.modified, now).as_str() {
-        "now" => "Just recorded".to_string(),
-        ago => format!("Recorded {ago}"),
+    let when = if now.saturating_sub(item.modified) < 60 {
+        word("cc_just_recorded").to_string()
+    } else {
+        age(item.modified, now)
     };
     let words = (rect.w - 12.0 - 68.0).max(1.0);
     let style = TextStyle::new(font * 0.85).weight(600.0);
@@ -416,7 +418,7 @@ fn recording_row(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, item: &Recording,
 fn quick(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, state: &SystemState) {
     let font = ui.t.font.small;
     ui.p.text(
-        "Quick toggles",
+        word("cc_toggles"),
         Rect::new(area.x, area.y, area.w, TITLE),
         TextStyle::new(font * 0.95).weight(600.0),
         look.text,
@@ -451,9 +453,9 @@ fn toggle(
         ToggleKind::Wifi => (icons::SIGNAL_WIFI_4_BAR, "Wi-Fi"),
         ToggleKind::Bluetooth if off || gone => (icons::BLUETOOTH_DISABLED, "Bluetooth"),
         ToggleKind::Bluetooth => (icons::BLUETOOTH, "Bluetooth"),
-        ToggleKind::Microphone => (icons::MIC, "Mic"),
-        ToggleKind::Focus => (icons::BEDTIME, "Focus"),
-        ToggleKind::WindowsSettings => (icons::SETTINGS, "Settings"),
+        ToggleKind::Microphone => (icons::MIC, word("cc_mic")),
+        ToggleKind::Focus => (icons::BEDTIME, word("cc_focus")),
+        ToggleKind::WindowsSettings => (icons::SETTINGS, word("cc_settings")),
     };
     let fade = if gone { 0.45 } else { 1.0 };
     // A pill when off; its corners tighten and it fills when on.
@@ -496,7 +498,7 @@ fn toggle(
         );
     }
     let (words, colour) = if view.failed {
-        ("Failed", look.error)
+        (word("cc_toggle_failed"), look.error)
     } else {
         (label, look.dim.fade(fade))
     };
