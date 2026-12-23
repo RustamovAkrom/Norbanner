@@ -706,6 +706,14 @@ fn catalogue(config: &Config) -> Vec<Item> {
     );
     add(
         WALLPAPERS,
+        "random",
+        word("cmd_random_wallpaper"),
+        word("cmd_random_wallpaper_desc"),
+        icons::SHUFFLE,
+        Kind::Run(Action::RandomWallpaper),
+    );
+    add(
+        WALLPAPERS,
         "live",
         word("cmd_live"),
         word("cmd_live_desc"),

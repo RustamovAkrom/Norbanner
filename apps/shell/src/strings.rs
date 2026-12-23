@@ -1153,6 +1153,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "cmd_random_wallpaper",
+        [
+            "Random wallpaper",
+            "Fondo al azar",
+            "Fond au hasard",
+            "Papel de parede aleatório",
+        ],
+    ),
+    (
+        "cmd_random_wallpaper_desc",
+        [
+            "Any one from your folder",
+            "Uno cualquiera de tu carpeta",
+            "N’importe lequel de votre dossier",
+            "Qualquer um da sua pasta",
+        ],
+    ),
+    (
         "cmd_next_wallpaper_desc",
         [
             "The next one in your folder",

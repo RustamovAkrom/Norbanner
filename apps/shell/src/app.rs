@@ -5128,29 +5128,40 @@ impl App {
             Action::OpenNotification(id) => {
                 let item = self.state.notifications.items.iter().find(|i| i.id == id);
                 let source = item.map(|i| i.app_id.clone()).unwrap_or_default();
-                if matches!(
-                    self.state.notice.as_ref().and_then(|n| n.action.as_ref()),
-                    Some(Action::OpenNotification(shown)) if *shown == id
-                ) {
-                    self.state.notice = None;
+                let opened = Some(Action::OpenNotification(id));
+                self.state.earlier.retain(|n| n.action != opened);
+                if self
+                    .state
+                    .notice
+                    .as_ref()
+                    .is_some_and(|n| n.action == opened)
+                {
+                    self.state.close_notice(0);
                 }
                 self.notification_service.dismiss(vec![id]);
                 self.close_corner_panels();
                 self.open_app(source);
                 self.mark_all_dirty();
             }
-            Action::CloseNotice => {
-                self.state.notice = None;
+            Action::CloseNotice(index) => {
+                self.state.close_notice(index);
                 self.mark_all_dirty();
             }
             Action::MuteNotifications(application) => {
+                let muted = application.clone();
                 self.save_config(|c| {
                     let muted = &mut c.quick_actions.muted_apps;
                     if !muted.contains(&application) {
                         muted.push(application.clone());
                     }
                 });
-                self.state.notice = None;
+                let other = |n: &crate::modules::notice::Notice| {
+                    n.from.as_ref().is_none_or(|from| from.app != muted)
+                };
+                self.state.earlier.retain(other);
+                if self.state.notice.as_ref().is_some_and(|n| !other(n)) {
+                    self.state.close_notice(0);
+                }
                 self.mark_all_dirty();
             }
             Action::DismissNotification(id) => {
@@ -5292,6 +5303,7 @@ impl App {
                             | Action::ToggleLiquidGlass
                             | Action::ToggleDesktopIcons
                             | Action::NextWallpaper
+                            | Action::RandomWallpaper
                             | Action::StopLiveWallpaper
                             | Action::SetWallpaper(_)
                     );
@@ -5980,6 +5992,7 @@ impl App {
             }
             Action::SetWallpaper(path) => self.set_wallpaper(path),
             Action::NextWallpaper => self.next_wallpaper(),
+            Action::RandomWallpaper => self.random_wallpaper(),
             Action::PickBongoAvatar => {
                 self.close_keyboard_drawers();
                 // The dashboard surface is the visible owner of the picker.
@@ -6751,17 +6764,21 @@ impl App {
                 let hovered = self.screens.iter().any(Screen::notice_hovered);
                 let listed = self.screens.iter().any(|s| s.notifications.wanted);
                 if listed && self.state.notice.as_ref().is_some_and(|n| n.from.is_some()) {
-                    self.state.notice = None;
+                    self.state.clear_notices();
                     for screen in &mut self.screens {
                         screen.dirty = true;
                     }
                 }
-                if let Some(notice) = &mut self.state.notice {
+                if self.state.notice.is_some() {
+                    let state = &mut self.state;
                     if hovered {
-                        notice.hold(now);
+                        for notice in state.notice.iter_mut().chain(&mut state.earlier) {
+                            notice.hold(now);
+                        }
                     }
-                    if !notice.alive(now) {
-                        self.state.notice = None;
+                    state.earlier.retain(|notice| notice.alive(now));
+                    if state.notice.as_ref().is_some_and(|n| !n.alive(now)) {
+                        state.close_notice(0);
                     }
                     for screen in &mut self.screens {
                         screen.dirty = true;
@@ -7286,14 +7303,17 @@ impl App {
         if !self.config.osd.notices {
             return;
         }
-        self.state.notice = Some(crate::modules::notice::Notice {
+        // A message showing stays under it.
+        let notice = crate::modules::notice::Notice {
             kind,
             title: title.into(),
             body: body.into(),
             at: Instant::now(),
             action: None,
             from: None,
-        });
+        };
+        let room = self.config.quick_actions.popup_stack as usize;
+        self.state.push_notice(notice, room);
         self.mark_all_dirty();
     }
 
@@ -7342,46 +7362,65 @@ impl App {
             .iter()
             .filter(|i| !seen.contains(&i.id) && !muted.contains(&i.application))
             .collect();
-        // Newest first.
-        let Some(item) = new.first() else {
+        if new.is_empty() {
             return;
-        };
-        let waiting = self
-            .state
-            .notice
-            .as_ref()
-            .and_then(|n| n.from.as_ref())
-            .map_or(0, |from| from.more + 1);
-        let more = new.len() - 1 + waiting;
-        let mut body = item.application.clone();
-        if more > 0 {
-            body.push_str(&format!("  ·  +{more}"));
         }
-        if !item.body.is_empty() {
-            body.push('\n');
-            body.push_str(&item.body.replace('\n', " "));
+        let quick = &self.config.quick_actions;
+        let room = quick.popup_stack as usize;
+        let stay = Duration::from_secs(u64::from(quick.popup_seconds));
+        // The oldest first, so the newest ends on top.
+        let unshown = new.len().saturating_sub(room);
+        let popups: Vec<_> = new
+            .iter()
+            .take(room)
+            .rev()
+            .map(|item| {
+                let mut body = item.application.clone();
+                if !item.body.is_empty() {
+                    body.push('\n');
+                    body.push_str(&item.body.replace('\n', " "));
+                }
+                let icon = match item.app_id.as_str() {
+                    "" => String::new(),
+                    id if id.to_lowercase().ends_with(".exe") => id.to_string(),
+                    id => format!("shell:AppsFolder\\{id}"),
+                };
+                crate::modules::notice::Notice {
+                    kind: crate::modules::notice::Kind::Message,
+                    title: item.title.clone(),
+                    body,
+                    at: Instant::now(),
+                    action: Some(Action::OpenNotification(item.id)),
+                    from: Some(crate::modules::notice::Source {
+                        app: item.application.clone(),
+                        icon,
+                        more: 0,
+                        stay,
+                    }),
+                }
+            })
+            .collect();
+        for popup in popups {
+            // Asked for now, so that it is there when the popup is out.
+            if let Some(from) = &popup.from
+                && !from.icon.is_empty()
+            {
+                let _ = self.state.icons.get(&from.icon);
+            }
+            self.state.push_notice(popup, room);
         }
-        let icon = match item.app_id.as_str() {
-            "" => String::new(),
-            id if id.to_lowercase().ends_with(".exe") => id.to_string(),
-            id => format!("shell:AppsFolder\\{id}"),
-        };
-        // Asked for now, so that it is there when the popup is out.
-        if !icon.is_empty() {
-            let _ = self.state.icons.get(&icon);
+        if let Some(from) = self.state.notice.as_mut().and_then(|n| n.from.as_mut()) {
+            from.more += unshown;
         }
-        self.state.notice = Some(crate::modules::notice::Notice {
-            kind: crate::modules::notice::Kind::Message,
-            title: item.title.clone(),
-            body,
-            at: Instant::now(),
-            action: Some(Action::OpenNotification(item.id)),
-            from: Some(crate::modules::notice::Source {
-                app: item.application.clone(),
-                icon,
-                more,
-            }),
-        });
+        // Said on the newest, after the app's name.
+        if let Some(top) = &mut self.state.notice
+            && let Some(more) = top.from.as_ref().map(|f| f.more)
+            && more > 0
+        {
+            let (app, rest) = top.body.split_once('\n').unwrap_or((&top.body, ""));
+            let app = app.split("  ·  ").next().unwrap_or(app);
+            top.body = format!("{app}  ·  +{more}\n{rest}").trim_end().to_string();
+        }
         self.mark_all_dirty();
     }
 

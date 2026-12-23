@@ -922,6 +922,10 @@ export function App() {
           <Toggle label={t.clock12} checked={config.services.useTwelveHourClock}
             onChange={(useTwelveHourClock) => change({ services: { useTwelveHourClock } })} />
         </Row>
+        <Row label={t.fahrenheit}>
+          <Toggle label={t.fahrenheit} checked={config.services.useFahrenheit}
+            onChange={(useFahrenheit) => change({ services: { useFahrenheit } })} />
+        </Row>
       </Card>
       <Card id="bar-logo" title={t.barLogo}>
         <div className="logo-picker">
@@ -997,6 +1001,15 @@ export function App() {
           <Toggle label={t.notificationPopups} checked={config.quickActions?.notificationPopups ?? true}
             onChange={(notificationPopups) => change({ quickActions: { notificationPopups } })} />
         </Row>
+        <SubRow open={config.quickActions?.notificationPopups ?? true} label={t.popupSeconds}>
+          <Stepper label={t.popupSeconds} min={3} max={30} step={1} value={config.quickActions?.popupSeconds ?? 7}
+            format={(v) => `${v} ${t.seconds}`}
+            onChange={(popupSeconds) => change({ quickActions: { popupSeconds } })} />
+        </SubRow>
+        <SubRow open={config.quickActions?.notificationPopups ?? true} label={t.popupStack}>
+          <Stepper label={t.popupStack} min={1} max={4} step={1} value={config.quickActions?.popupStack ?? 3}
+            onChange={(popupStack) => change({ quickActions: { popupStack } })} />
+        </SubRow>
         <Row label={t.hideBanners} hint={t.hideBannersHint}>
           <Toggle label={t.hideBanners} checked={config.quickActions?.hideWindowsBanners ?? true}
             onChange={(hideWindowsBanners) => change({ quickActions: { hideWindowsBanners } })} />

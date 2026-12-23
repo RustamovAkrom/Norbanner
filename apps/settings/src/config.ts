@@ -186,6 +186,8 @@ export interface Config {
     notificationsEnabled?: boolean;
     /** A popup of Norbanner's own for a new notification. */
     notificationPopups?: boolean;
+    popupSeconds?: number;
+    popupStack?: number;
     mutedApps?: string[];
     hideWindowsBanners?: boolean;
   };

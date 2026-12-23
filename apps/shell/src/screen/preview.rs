@@ -1706,8 +1706,15 @@ fn corner_panels() -> Result<()> {
                 app: "Unigram".into(),
                 icon: String::new(),
                 more: 2,
+                stay: Duration::from_secs(7),
             }),
         });
+        // An earlier one stays under it.
+        if let Some(mut before) = state.notice.clone() {
+            before.title = "Anna".into();
+            before.body = "Unigram\nSee you tomorrow".into();
+            state.earlier = vec![before];
+        }
         let tokens = Tokens::for_scale(&config, 1.0);
         for _ in 0..3 {
             screen.behind = gpu.picture(&back, back.width, back.height);

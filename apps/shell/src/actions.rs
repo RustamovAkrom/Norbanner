@@ -19,8 +19,8 @@ pub enum Action {
     ScreenRecorderStart(crate::screen_recorder::RecorderSource),
     /// Opens the app a notification came from, and takes it off the list.
     OpenNotification(u32),
-    /// Puts the short notice away.
-    CloseNotice,
+    /// Puts away a short notice, counted from the newest.
+    CloseNotice(usize),
     /// No more popups for this app's notifications.
     MuteNotifications(String),
     /// Turns the shell's effects off for a game, or back on.
@@ -232,6 +232,8 @@ pub enum Action {
     SetWallpaper(std::path::PathBuf),
     /// The wallpaper after the one set now, in the wallpapers folder.
     NextWallpaper,
+    /// Another wallpaper of the folder, by chance.
+    RandomWallpaper,
     /// Opens the image picker for the dashboard BongoCat avatar.
     PickBongoAvatar,
     /// Asks for a GIF or a video to play as the wallpaper.

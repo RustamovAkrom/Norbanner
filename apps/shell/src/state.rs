@@ -372,6 +372,8 @@ pub struct SystemState {
     pub live: bool,
     /// What was just done, or why it could not be.
     pub notice: Option<crate::modules::notice::Notice>,
+    /// The notifications still showing under it, newest first.
+    pub earlier: Vec<crate::modules::notice::Notice>,
     /// How that update is going.
     pub update_status: crate::modules::update::UpdateStatus,
 }
@@ -617,6 +619,41 @@ pub fn image_key(text: &str) -> u64 {
 }
 
 impl SystemState {
+    /// Shows `notice` on top; a message there before stays under it while
+    /// `room` allows, and is counted by the new one otherwise.
+    pub fn push_notice(&mut self, mut notice: crate::modules::notice::Notice, room: usize) {
+        if let Some(before) = self.notice.take()
+            && before.from.is_some()
+        {
+            self.earlier.insert(0, before);
+        }
+        for gone in self
+            .earlier
+            .split_off(self.earlier.len().min(room.saturating_sub(1)))
+        {
+            if let (Some(from), Some(old)) = (&mut notice.from, gone.from) {
+                from.more += old.more + 1;
+            }
+        }
+        self.notice = Some(notice);
+    }
+
+    /// Takes a notice off the stack, counted from the newest.
+    pub fn close_notice(&mut self, index: usize) {
+        if index > 0 {
+            if index <= self.earlier.len() {
+                self.earlier.remove(index - 1);
+            }
+        } else {
+            self.notice = (!self.earlier.is_empty()).then(|| self.earlier.remove(0));
+        }
+    }
+
+    pub fn clear_notices(&mut self) {
+        self.notice = None;
+        self.earlier.clear();
+    }
+
     /// The apps on each desktop as the bar of `monitor` shows them.
     #[must_use]
     pub fn bar_apps(
@@ -724,5 +761,61 @@ mod tests {
         assert_eq!(view.installed(0x040A_0C0A), 0x080A_240A);
         assert_eq!(view.installed(0x0409_0409), 0x0409_0409);
         assert_eq!(view.installed(0x0407_0407), 0x0407_0407);
+    }
+}
+
+#[cfg(test)]
+mod notice_stack {
+    use std::time::{Duration, Instant};
+
+    use super::SystemState;
+    use crate::modules::notice::{Kind, Notice, Source};
+
+    fn message(title: &str) -> Notice {
+        Notice {
+            kind: Kind::Message,
+            title: title.into(),
+            body: String::new(),
+            at: Instant::now(),
+            action: None,
+            from: Some(Source {
+                app: "app".into(),
+                icon: String::new(),
+                more: 0,
+                stay: Duration::from_secs(7),
+            }),
+        }
+    }
+
+    #[test]
+    fn messages_stack_up_to_the_room_and_close_one_by_one() {
+        let mut state = SystemState::default();
+        for title in ["a", "b", "c"] {
+            state.push_notice(message(title), 2);
+        }
+        let titles = |s: &SystemState| -> Vec<String> {
+            s.notice
+                .iter()
+                .chain(&s.earlier)
+                .map(|n| n.title.clone())
+                .collect()
+        };
+        assert_eq!(titles(&state), ["c", "b"]);
+        // The one with no room is counted.
+        assert_eq!(
+            state
+                .notice
+                .as_ref()
+                .and_then(|n| n.from.as_ref())
+                .map(|f| f.more),
+            Some(1)
+        );
+        state.close_notice(1);
+        assert_eq!(titles(&state), ["c"]);
+        state.push_notice(message("d"), 2);
+        state.close_notice(0);
+        assert_eq!(titles(&state), ["c"]);
+        state.close_notice(0);
+        assert!(titles(&state).is_empty());
     }
 }
