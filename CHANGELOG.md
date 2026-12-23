@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.35]
+
+### English
+
+- **Notification popups read over liquid glass**: they now sit on a solid plate, dark or light with the theme.
+
+### Español
+
+- **Los avisos se leen sobre el cristal líquido**: ahora tienen un fondo sólido, oscuro o claro según el tema.
+
 ## [0.2.34]
 
 ### English
