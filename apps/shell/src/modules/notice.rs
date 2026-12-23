@@ -44,8 +44,10 @@ pub struct Source {
     pub app: String,
     /// Its icon's key among the shell's app icons; empty when unknown.
     pub icon: String,
-    /// The other notifications that came while this one showed.
+    /// The notifications that have no room to show.
     pub more: usize,
+    /// How long its popup stays.
+    pub stay: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +66,9 @@ pub struct Notice {
 impl Notice {
     /// How long it stays: long enough to be read.
     pub fn shown(&self) -> Duration {
+        if let Some(from) = &self.from {
+            return from.stay;
+        }
         match (self.kind, self.body.is_empty()) {
             (Kind::Failed, _) => Duration::from_millis(7000),
             (Kind::Message, _) => Duration::from_millis(7000),
@@ -124,22 +129,14 @@ fn text_left(t: &Tokens) -> f32 {
     pad(t) * 2.0 + dot(t)
 }
 
-/// Draws the notice into its part of the frame, which is its background.
+/// Draws the notices into their part of the frame, which is their
+/// background: the newest on top, the earlier ones under it.
 pub fn draw(ui: &mut Ui, area: Rect) {
-    let Some(notice) = ui.state.notice.clone() else {
+    let Some(newest) = ui.state.notice.clone() else {
         return;
     };
     let t = *ui.t;
     let pal = *ui.pal;
-    let (glyph, ink) = match notice.kind {
-        Kind::Done => (icons::CHECK, pal.primary),
-        Kind::Info => (icons::WALLPAPER, pal.tertiary),
-        Kind::Message => (icons::CHAT, pal.primary),
-        Kind::Failed => (icons::ERROR, pal.error),
-    };
-    if let Some(action) = notice.action.clone() {
-        ui.click(area, action);
-    }
     // The colours of the Notification Center's style, chosen in Settings.
     let look = Look::new(&ui.config.control_center.style, &pal, ui.layer);
     let plate = area.inset(3.0);
@@ -155,6 +152,32 @@ pub fn draw(ui: &mut Ui, area: Rect) {
         let tint = base.mix(pal.primary.with_alpha(1.0), 0.22);
         ui.p.rect(plate, t.rounding.large, tint.with_alpha(0.72));
         ui.p.outline(plate, t.rounding.large, 1.5, pal.primary.with_alpha(0.6));
+    }
+    let mut y = area.y;
+    let earlier = ui.state.earlier.clone();
+    for (index, notice) in std::iter::once(&newest).chain(&earlier).enumerate() {
+        let h = notice.size(&t).1;
+        if index > 0 {
+            let line = Rect::new(area.x + pad(&t), y, area.w - pad(&t) * 2.0, 1.0);
+            ui.p.rect(line, 0.0, look.dim.fade(0.25));
+        }
+        entry(ui, Rect::new(area.x, y, area.w, h), notice, index, &look);
+        y += h;
+    }
+}
+
+/// One notice of the stack, `index` from the newest.
+fn entry(ui: &mut Ui, area: Rect, notice: &Notice, index: usize, look: &Look) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let (glyph, ink) = match notice.kind {
+        Kind::Done => (icons::CHECK, pal.primary),
+        Kind::Info => (icons::WALLPAPER, pal.tertiary),
+        Kind::Message => (icons::CHAT, pal.primary),
+        Kind::Failed => (icons::ERROR, pal.error),
+    };
+    if let Some(action) = notice.action.clone() {
+        ui.click(area, action);
     }
     let dot = dot(&t);
     let (cx, cy) = (area.x + pad(&t) + dot / 2.0, area.y + area.h / 2.0);
@@ -179,7 +202,7 @@ pub fn draw(ui: &mut Ui, area: Rect) {
             Action::MuteNotifications(from.app.clone()),
         )
     });
-    for (glyph, action) in [Some((icons::CLOSE, Action::CloseNotice)), mute]
+    for (glyph, action) in [Some((icons::CLOSE, Action::CloseNotice(index))), mute]
         .into_iter()
         .flatten()
     {

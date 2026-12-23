@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.36]
+
+### English
+
+- **Notification popups**: choose how long they stay and how many show at once; the newer ones stack over the earlier.
+- **Random wallpaper**: the `random` command in the launcher.
+- **Fahrenheit**: a switch for it in Settings.
+
+### Español
+
+- **Avisos emergentes**: elige cuánto duran y cuántos se muestran a la vez; los nuevos se apilan sobre los anteriores.
+- **Fondo al azar**: el comando `random` del lanzador.
+- **Fahrenheit**: un interruptor en Ajustes.
+
 ## [0.2.35]
 
 ### English

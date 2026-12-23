@@ -289,6 +289,31 @@ impl App {
         }
     }
 
+    /// Any wallpaper of the folder but the one showing.
+    pub(super) fn random_wallpaper(&mut self) {
+        let mut files = wallpaper::folder(&self.config.paths.wallpaper_dir)
+            .path()
+            .map(wallpaper::list)
+            .unwrap_or_default();
+        let live = &self.config.desktop.live_wallpaper;
+        let now = self.wall_setting.clone().or_else(|| {
+            if live.is_empty() {
+                wallpaper::current()
+            } else {
+                Some(PathBuf::from(live))
+            }
+        });
+        files.retain(|file| now.as_ref() != Some(file));
+        // The clock's smallest part is chance enough for this.
+        let chance = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos() / 100);
+        match files.get(chance as usize % files.len().max(1)) {
+            Some(path) => self.set_wallpaper(path.clone()),
+            None => self.open_launcher_at("wallpaper "),
+        }
+    }
+
     /// Starts, changes or stops the animated wallpaper to match the
     /// settings: never while Wallpaper Engine shows one, paused while every
     /// desktop is covered.

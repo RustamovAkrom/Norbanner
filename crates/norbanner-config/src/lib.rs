@@ -1076,6 +1076,9 @@ section!(
         notifications_enabled: bool = true,
         /// Show a popup of Norbanner's own when a notification arrives.
         notification_popups: bool = true,
+        /// How long a notification's popup stays, and how many show at once.
+        popup_seconds: u32 = 7,
+        popup_stack: u32 = 3,
         /// Apps (by the name the list shows) whose notifications do not
         /// pop up.
         muted_apps: Vec<String> = Vec::new(),
@@ -1163,6 +1166,9 @@ impl Config {
         }
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
+        let quick = &mut self.quick_actions;
+        quick.popup_seconds = quick.popup_seconds.clamp(3, 30);
+        quick.popup_stack = quick.popup_stack.clamp(1, 4);
         self.control_center.offset_x = self.control_center.offset_x.clamp(0.0, 600.0);
         self.control_center.offset_y = self.control_center.offset_y.clamp(0.0, 600.0);
         self.control_center.open_delay = self.control_center.open_delay.clamp(180, 1200);
