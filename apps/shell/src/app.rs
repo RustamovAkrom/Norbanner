@@ -8900,7 +8900,9 @@ impl App {
         self.keep_desk_animating(now);
         let mut animating = false;
         let mut lost = false;
+        let turning = crate::modules::floating_panels::settling(now);
         for screen in &mut self.screens {
+            screen.tick |= turning && screen.quick_actions.wanted;
             let moving = screen.animating(now);
             // Noted here too: a bubble may come and go within a second.
             if moving {
@@ -9086,6 +9088,7 @@ impl App {
         self.screens
             .iter()
             .any(|s| s.dirty || s.tick || s.animating(now))
+            || crate::modules::floating_panels::settling(now)
             || self.desk_wants_frame()
     }
 }

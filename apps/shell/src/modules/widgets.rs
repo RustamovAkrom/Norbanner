@@ -2996,7 +2996,7 @@ fn position_of(track: Option<&crate::media::Track>) -> (f32, f32) {
         })
 }
 
-fn art_key(track: Option<&crate::media::Track>) -> u64 {
+pub(crate) fn art_key(track: Option<&crate::media::Track>) -> u64 {
     state::image_key(&format!(
         "cover:{}:{}",
         track.map_or("", |t| &t.title),

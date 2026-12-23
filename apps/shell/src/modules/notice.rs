@@ -202,6 +202,28 @@ fn text_left(t: &Tokens) -> f32 {
     pad(t) * 2.0 + dot(t)
 }
 
+/// The colour an icon is known by: the average of its pixels, the vivid
+/// ones counting for more; none for a grey one.
+fn colour_of(bgra: &[u8]) -> Option<Color> {
+    let (mut sum, mut weights) = ([0.0_f32; 3], 0.0_f32);
+    for pixel in bgra.as_chunks::<4>().0 {
+        let [b, g, r, a] = [pixel[0], pixel[1], pixel[2], pixel[3]].map(f32::from);
+        let vivid = r.max(g).max(b) - r.min(g).min(b);
+        if a < 128.0 || vivid < 48.0 {
+            continue;
+        }
+        let weight = vivid / 255.0;
+        for (total, value) in sum.iter_mut().zip([r, g, b]) {
+            *total += value * weight;
+        }
+        weights += weight;
+    }
+    (weights >= 4.0).then(|| {
+        let [r, g, b] = sum.map(|total| total / weights / 255.0);
+        Color::rgba(r, g, b, 1.0)
+    })
+}
+
 /// Draws the notices into their part of the frame, which is their
 /// background: the newest on top, the earlier ones under it.
 pub fn draw(ui: &mut Ui, area: Rect) {
@@ -276,6 +298,11 @@ fn entry(ui: &mut Ui, area: Rect, notice: &Notice, index: usize, look: &Look, no
     if let Some(action) = notice.action.clone() {
         ui.click(area, action);
     }
+    // News of a song wears its cover, once the player hands it over.
+    let track = ui.state.media.as_ref().filter(|track| {
+        notice.kind == Kind::Info && notice.from.is_none() && track.title == notice.title
+    });
+    let cover = track.and_then(|track| Some((track, track.artwork.clone()?)));
     let dot = dot(&t);
     let (cx, cy) = (area.x + pad(&t) + dot / 2.0, area.y + area.h / 2.0);
     let logo = notice
@@ -283,7 +310,20 @@ fn entry(ui: &mut Ui, area: Rect, notice: &Notice, index: usize, look: &Look, no
         .as_ref()
         .filter(|from| !from.icon.is_empty())
         .and_then(|from| Some((&from.icon, ui.state.icons.get(&from.icon)?)));
-    if let Some((id, image)) = logo {
+    // An app's notification takes the colour of its icon.
+    let ink = logo
+        .as_ref()
+        .and_then(|(_, image)| colour_of(&image.bgra))
+        .map_or(ink, |colour| colour.mix(pal.on_surface, 0.2));
+    if notice.from.is_some() {
+        let stripe = Rect::new(area.x + 7.0, cy - dot / 2.0, 3.0, dot);
+        ui.p.rect(stripe, 1.5, ink);
+    }
+    if let Some((track, art)) = cover {
+        let rect = Rect::new(cx - dot / 2.0, cy - dot / 2.0, dot, dot);
+        let key = crate::modules::widgets::art_key(Some(track));
+        ui.p.image(key, &art, rect, t.rounding.small);
+    } else if let Some((id, image)) = logo {
         let rect = Rect::new(cx - dot / 2.0, cy - dot / 2.0, dot, dot);
         ui.p.image_fit(crate::state::image_key(id), &image, rect);
     } else {
@@ -396,6 +436,16 @@ mod tests {
         notice.dismiss(gone);
         notice.hold(gone + Duration::from_secs(1));
         assert!(!notice.alive(gone + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn an_icon_gives_its_vivid_colour_and_a_grey_one_none() {
+        let icon = |pixel: [u8; 4]| pixel.repeat(64);
+        // Pixels are stored blue first.
+        let blue = colour_of(&icon([230, 120, 20, 255]));
+        assert!(blue.is_some_and(|c| c.b > c.r && c.b > c.g));
+        assert_eq!(colour_of(&icon([128, 128, 128, 255])), None);
+        assert_eq!(colour_of(&icon([230, 120, 20, 0])), None);
     }
 
     #[test]
