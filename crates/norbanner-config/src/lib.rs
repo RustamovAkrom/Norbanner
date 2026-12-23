@@ -277,6 +277,19 @@ section!(Workspaces {
     per_monitor: bool = true,
 });
 
+section!(
+    /// What happens after a while without the keyboard or mouse; minutes,
+    /// 0 for never.
+    Idle {
+        lock_after: u32 = 0,
+        screen_off_after: u32 = 0,
+        sleep_after: u32 = 0,
+        /// Not while music or a video plays.
+        not_while_playing: bool = true,
+        not_while_charging: bool = false,
+    }
+);
+
 section!(BarClock {
     show_icon: bool = true,
     show_date: bool = false,
@@ -529,6 +542,10 @@ section!(
         /// Whether Settings has been opened: until then its button in the
         /// launcher glows, so it is found.
         settings_seen: bool = false,
+        /// Apps (by launcher id) that lead the start menu.
+        favourite_apps: Vec<String> = Vec::new(),
+        /// Apps the start menu and its search leave out.
+        hidden_apps: Vec<String> = Vec::new(),
     }
 );
 
@@ -545,6 +562,8 @@ section!(
         /// Short notices for a low battery, another sound output, and Caps
         /// Lock or Num Lock changing.
         notices: bool = true,
+        /// Say which song starts.
+        now_playing: bool = false,
         /// Where along the edge they come out, and so where resting the
         /// pointer opens them: `top`, `center` or `bottom`.
         position: String = "center".into(),
@@ -1060,6 +1079,8 @@ section!(
         /// Apps (by the name the list shows) whose notifications do not
         /// pop up.
         muted_apps: Vec<String> = Vec::new(),
+        /// Turn Windows' own banners off while Norbanner shows popups.
+        hide_windows_banners: bool = true,
         hover_activation: bool = true,
         /// Milliseconds the pointer may leave a panel before it closes.
         hide_delay: u32 = 500,
@@ -1103,6 +1124,7 @@ section!(
         paths: Paths = Paths::default(),
         desktop: Desktop = Desktop::default(),
         quick_actions: QuickActions = QuickActions::default(),
+        idle: Idle = Idle::default(),
     }
 );
 

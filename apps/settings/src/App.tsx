@@ -997,6 +997,10 @@ export function App() {
           <Toggle label={t.notificationPopups} checked={config.quickActions?.notificationPopups ?? true}
             onChange={(notificationPopups) => change({ quickActions: { notificationPopups } })} />
         </Row>
+        <Row label={t.hideBanners} hint={t.hideBannersHint}>
+          <Toggle label={t.hideBanners} checked={config.quickActions?.hideWindowsBanners ?? true}
+            onChange={(hideWindowsBanners) => change({ quickActions: { hideWindowsBanners } })} />
+        </Row>
         <SubRow open={(config.quickActions?.mutedApps?.length ?? 0) > 0} label={t.mutedApps} stacked>
           <p>{t.mutedAppsHint}</p>
           {(config.quickActions?.mutedApps ?? []).map((app) => (
@@ -1045,6 +1049,25 @@ export function App() {
           <Stepper label={t.panelHideDelay} min={400} max={2500} step={100} value={config.controlCenter?.hideDelay ?? 850}
             format={(v) => `${v} ms`} onChange={(hideDelay) => change({ controlCenter: { hideDelay } })} />
         </SubRow>
+      </Card>
+      <Card id="idle" title={t.idleTitle} hint={t.idleHint}>
+        {([
+          ["lockAfter", t.idleLock], ["screenOffAfter", t.idleScreenOff], ["sleepAfter", t.idleSleep],
+        ] as const).map(([key, label]) => (
+          <Row key={key} label={label}>
+            <Stepper label={label} min={0} max={240} step={1} value={config.idle?.[key] ?? 0}
+              format={(v) => v === 0 ? t.idleNever : `${v} ${t.idleMinutes}`}
+              onChange={(minutes) => change({ idle: { [key]: minutes } })} />
+          </Row>
+        ))}
+        <Row label={t.idleNotPlaying}>
+          <Toggle label={t.idleNotPlaying} checked={config.idle?.notWhilePlaying ?? true}
+            onChange={(notWhilePlaying) => change({ idle: { notWhilePlaying } })} />
+        </Row>
+        <Row label={t.idleNotCharging}>
+          <Toggle label={t.idleNotCharging} checked={config.idle?.notWhileCharging ?? false}
+            onChange={(notWhileCharging) => change({ idle: { notWhileCharging } })} />
+        </Row>
       </Card>
       <Card id="session" title={t.session}>
         <Row label={t.enabled} hint={t.sessionHint}>
@@ -1280,6 +1303,14 @@ export function App() {
           <Toggle label={t.calculator} checked={config.launcher.enableCalculator}
             onChange={(enableCalculator) => change({ launcher: { enableCalculator } })} />
         </Row>
+        <SubRow open={(config.launcher.hiddenApps?.length ?? 0) > 0} label={t.hiddenApps} stacked>
+          {(config.launcher.hiddenApps ?? []).map((id) => (
+            <button key={id} type="button" className="tonal-button" title={id}
+              onClick={() => change({ launcher: {
+                hiddenApps: (config.launcher.hiddenApps ?? []).filter((hidden) => hidden !== id),
+              } })}>{id.split(/[\\/]/).pop()?.split("!")[0]} · {t.showAgain}</button>
+          ))}
+        </SubRow>
       </Card>
     </>,
     sound: <>
@@ -1299,6 +1330,10 @@ export function App() {
         <Row label={t.systemNotices} hint={t.systemNoticesHint}>
           <Toggle label={t.systemNotices} checked={config.osd.notices ?? true}
             onChange={(notices) => change({ osd: { notices } })} />
+        </Row>
+        <Row label={t.nowPlaying} hint={t.nowPlayingHint}>
+          <Toggle label={t.nowPlaying} checked={config.osd.nowPlaying ?? false}
+            onChange={(nowPlaying) => change({ osd: { nowPlaying } })} />
         </Row>
         <Row label={t.mixer} hint={t.mixerHint}>
           <Toggle label={t.mixer} checked={config.osd.enableMixer ?? true}

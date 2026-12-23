@@ -470,6 +470,37 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "notice_input",
+        ["Microphone", "Micrófono", "Micro", "Microfone"],
+    ),
+    (
+        "fav_add",
+        [
+            "Add to favourites",
+            "Añadir a favoritos",
+            "Ajouter aux favoris",
+            "Adicionar aos favoritos",
+        ],
+    ),
+    (
+        "fav_remove",
+        [
+            "Remove from favourites",
+            "Quitar de favoritos",
+            "Retirer des favoris",
+            "Remover dos favoritos",
+        ],
+    ),
+    (
+        "hide_app",
+        [
+            "Hide from the menu",
+            "Ocultar del menú",
+            "Masquer du menu",
+            "Ocultar do menu",
+        ],
+    ),
+    (
         "notice_caps_on",
         [
             "Caps Lock on",

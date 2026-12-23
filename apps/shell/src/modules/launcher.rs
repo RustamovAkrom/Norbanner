@@ -359,7 +359,7 @@ impl LauncherState {
     }
 
     /// Builds the home view: the grid, "Most used" and the A–Z list.
-    fn build_home(&mut self, apps: &[App]) {
+    fn build_home(&mut self, apps: &[App], config: &norbanner_config::Launcher) {
         self.load_usage();
         let item = |app: &App| Item {
             kind: Kind::App(app.id.clone()),
@@ -369,7 +369,8 @@ impl LauncherState {
             tag: "",
             group: 0,
         };
-        let mut alphabetical: Vec<&App> = apps.iter().collect();
+        let shown = |app: &&App| !config.hidden_apps.contains(&app.id);
+        let mut alphabetical: Vec<&App> = apps.iter().filter(shown).collect();
         alphabetical.sort_by_key(|app| app.name.to_lowercase());
         // Launches from here weigh more than Windows' record of runs and
         // minutes in focus.
@@ -377,11 +378,15 @@ impl LauncherState {
             self.usage.get(&app.id).copied().unwrap_or(0) * 5
                 + self.windows_usage.get(&app.id).copied().unwrap_or(0)
         };
-        let pins: Vec<&App> = self
-            .taskbar
-            .iter()
-            .filter_map(|id| apps.iter().find(|app| &app.id == id))
-            .collect();
+        // The favourites lead, then the taskbar's pins.
+        let mut pins: Vec<&App> = Vec::new();
+        for id in config.favourite_apps.iter().chain(&self.taskbar) {
+            if let Some(app) = alphabetical.iter().find(|app| &app.id == id)
+                && !pins.iter().any(|p| p.id == app.id)
+            {
+                pins.push(app);
+            }
+        }
         let is_pin = |app: &&App| pins.iter().any(|p| p.id == app.id);
         let mut used: Vec<&App> = alphabetical
             .iter()
@@ -442,7 +447,11 @@ impl LauncherState {
         self.list = list;
         self.list_first = self.list_first.min(self.list.len().saturating_sub(1));
         // Categories: most used first inside each.
-        let mut ranked: Vec<&App> = apps.iter().filter(|a| !is_helper(&a.name)).collect();
+        let mut ranked: Vec<&App> = apps
+            .iter()
+            .filter(shown)
+            .filter(|a| !is_helper(&a.name))
+            .collect();
         ranked.sort_by_key(|app| (std::cmp::Reverse(score(app)), app.name.to_lowercase()));
         self.categories = categories::ALL
             .iter()
@@ -496,56 +505,58 @@ impl LauncherState {
         self.home = query.trim().is_empty();
         if self.home {
             self.gallery = None;
-            self.build_home(apps);
+            self.build_home(apps, &config.launcher);
             self.items = self.pinned.clone();
             self.selected = self.selected.min(self.items.len().saturating_sub(1));
             self.first = 0;
             return;
         }
-        self.items =
-            if let Some(rest) = query.strip_prefix(prefix) {
-                let (name, argument) = split_command(rest);
-                if argument.is_none() || name != "wallpaper" {
-                    self.gallery = None;
-                }
-                if let ("wallpaper", Some(filter)) = (name.as_str(), argument) {
-                    return self.show_gallery(filter, config);
-                }
-                match (name.as_str(), argument) {
-                    ("keyboard", Some(filter)) => self.languages(filter),
-                    ("rename", Some(name)) if self.renaming.is_some() => {
-                        let old = self.renaming.as_ref().map_or("", |(_, shown)| shown);
-                        vec![rename_row(old, name)]
-                    }
-                    _ => commands(rest, config),
-                }
-            } else {
+        self.items = if let Some(rest) = query.strip_prefix(prefix) {
+            let (name, argument) = split_command(rest);
+            if argument.is_none() || name != "wallpaper" {
                 self.gallery = None;
-                let mut items = Vec::new();
-                if config.launcher.enable_calculator && calc::looks_like_math(&query) {
-                    items.push(calc_item(&query));
+            }
+            if let ("wallpaper", Some(filter)) = (name.as_str(), argument) {
+                return self.show_gallery(filter, config);
+            }
+            match (name.as_str(), argument) {
+                ("keyboard", Some(filter)) => self.languages(filter),
+                ("rename", Some(name)) if self.renaming.is_some() => {
+                    let old = self.renaming.as_ref().map_or("", |(_, shown)| shown);
+                    vec![rename_row(old, name)]
                 }
-                let web = Item {
-                    kind: Kind::Run(Action::WebSearch(query.trim().to_string())),
-                    title: text().search_web.replace("{}", query.trim()),
-                    subtitle: String::new(),
-                    glyph: icons::TRAVEL_EXPLORE,
-                    tag: "",
-                    group: 0,
-                };
-                items.extend(fuzzy::rank(&query, apps, |a| &a.search).into_iter().map(
-                    |(app, _)| Item {
-                        kind: Kind::App(app.id.clone()),
-                        title: app.name.clone(),
-                        subtitle: String::new(),
-                        glyph: icons::APPS,
-                        tag: "",
-                        group: 0,
-                    },
-                ));
-                items.push(web);
-                items
+                _ => commands(rest, config),
+            }
+        } else {
+            self.gallery = None;
+            let mut items = Vec::new();
+            if config.launcher.enable_calculator && calc::looks_like_math(&query) {
+                items.push(calc_item(&query));
+            }
+            let web = Item {
+                kind: Kind::Run(Action::WebSearch(query.trim().to_string())),
+                title: text().search_web.replace("{}", query.trim()),
+                subtitle: String::new(),
+                glyph: icons::TRAVEL_EXPLORE,
+                tag: "",
+                group: 0,
             };
+            let mut found = fuzzy::rank(&query, apps, |a| &a.search);
+            let launcher = &config.launcher;
+            found.retain(|(app, _)| !launcher.hidden_apps.contains(&app.id));
+            // Stable: within each half the order of the match stays.
+            found.sort_by_key(|(app, _)| !launcher.favourite_apps.contains(&app.id));
+            items.extend(found.into_iter().map(|(app, _)| Item {
+                kind: Kind::App(app.id.clone()),
+                title: app.name.clone(),
+                subtitle: String::new(),
+                glyph: icons::APPS,
+                tag: "",
+                group: 0,
+            }));
+            items.push(web);
+            items
+        };
         self.selected = self.selected.min(self.items.len().saturating_sub(1));
         self.first = self.first.min(self.items.len().saturating_sub(1));
         self.follow_selection();

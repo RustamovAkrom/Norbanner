@@ -15,6 +15,10 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **No interruptions**: messages do not pop up in game mode or over a full-screen app. Muted apps can be unmuted in Settings.
 - **Settings**: the Control Center card is translated.
 - **The depth tools read in the dark theme** with liquid glass.
+- **One notification, not two**: Windows' own banners are hidden while Norbanner shows popups, and come back when it closes.
+- **Idle timers**: lock, turn the screens off or sleep after a while away (Settings).
+- **More notices**: the microphone in use and, if wanted, the song that starts.
+- **Start menu**: right-click an app to add it to favourites or hide it.
 
 ### Español
 
@@ -23,6 +27,10 @@ copia la sección de la versión que se publica a la release de GitHub.
 - **Sin interrupciones**: los mensajes no aparecen en modo juego ni sobre una aplicación a pantalla completa. Las apps silenciadas se reactivan en Ajustes.
 - **Ajustes**: la tarjeta del centro de control está traducida.
 - **Las herramientas de profundidad se leen en el tema oscuro** con el cristal líquido.
+- **Un aviso, no dos**: los de Windows se ocultan mientras Norbanner muestra los suyos y vuelven al cerrarlo.
+- **Temporizadores de inactividad**: bloquear, apagar las pantallas o suspender tras un rato (Ajustes).
+- **Más avisos**: el micrófono en uso y, si quieres, la canción que empieza.
+- **Menú de inicio**: clic derecho en una app para añadirla a favoritos u ocultarla.
 
 ## [0.2.32]
 

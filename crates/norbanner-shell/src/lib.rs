@@ -35,6 +35,7 @@ pub mod subject;
 pub mod sysinfo;
 pub mod system;
 pub mod taskbar;
+pub mod toast_banners;
 pub mod tracker;
 pub mod tray_apps;
 pub mod updates;

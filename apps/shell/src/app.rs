@@ -1251,6 +1251,12 @@ pub struct App {
     notification_service: crate::notifications::NotificationService,
     /// The notifications already in the list, to tell a new one.
     seen_notifications: Option<std::collections::HashSet<u32>>,
+    idle: crate::idle::Timers,
+    /// The default microphone, and the song last heard, to tell changes.
+    input_device: Option<String>,
+    announced_song: Option<(String, String)>,
+    /// Whether Windows' notification banners are turned off.
+    banners_hidden: Option<bool>,
     audio: Option<AudioWatch>,
     _network: Option<NetworkWatch>,
     bluetooth: Option<bluetooth::Monitor>,
@@ -1494,6 +1500,10 @@ impl App {
             session: SessionState::default(),
             keep_awake: norbanner_shell::keep_awake::KeepAwake::new(),
             recorder: crate::screen_recorder::RecorderController::new(control.0 as isize),
+            idle: crate::idle::Timers::default(),
+            input_device: None,
+            announced_song: None,
+            banners_hidden: None,
             seen_notifications: None,
             notification_service: crate::notifications::NotificationService::start(
                 control.0 as isize,
@@ -2824,6 +2834,14 @@ impl App {
             // The bar's menu swaps the app icons and the app's name.
             saved.bar.entries.clone_from(&config.bar.entries);
             saved.launcher.settings_seen = config.launcher.settings_seen;
+            saved
+                .launcher
+                .favourite_apps
+                .clone_from(&config.launcher.favourite_apps);
+            saved
+                .launcher
+                .hidden_apps
+                .clone_from(&config.launcher.hidden_apps);
             // The wallpapers folder, chosen from the gallery.
             saved
                 .paths
@@ -2895,6 +2913,8 @@ impl App {
                 self.config.bar.folders = saved.bar.folders;
                 self.config.bar.entries = saved.bar.entries;
                 self.config.launcher.settings_seen = saved.launcher.settings_seen;
+                self.config.launcher.favourite_apps = saved.launcher.favourite_apps;
+                self.config.launcher.hidden_apps = saved.launcher.hidden_apps;
                 self.config.paths.wallpaper_dir = saved.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = saved.appearance.neon_frame;
                 self.config.appearance.game_mode = saved.appearance.game_mode;
@@ -2912,6 +2932,8 @@ impl App {
                 self.config.bar.folders = config.bar.folders;
                 self.config.bar.entries = config.bar.entries;
                 self.config.launcher.settings_seen = config.launcher.settings_seen;
+                self.config.launcher.favourite_apps = config.launcher.favourite_apps;
+                self.config.launcher.hidden_apps = config.launcher.hidden_apps;
                 self.config.paths.wallpaper_dir = config.paths.wallpaper_dir;
                 self.config.appearance.neon_frame = config.appearance.neon_frame;
                 self.config.appearance.game_mode = config.appearance.game_mode;
@@ -3377,6 +3399,12 @@ impl App {
     /// launcher: pin or unpin it, open another window, close its windows.
     /// (`lx`, `ly`) is the pointer in logical pixels, (`x`, `y`) in the
     /// screen window's pixels.
+    /// Changes the start menu's favourites or hidden apps and redraws it.
+    fn edit_start_menu(&mut self, edit: impl FnOnce(&mut norbanner_config::Launcher)) {
+        self.save_config(|c| edit(&mut c.launcher));
+        self.launcher.refresh(&self.state.apps, &self.config);
+    }
+
     fn app_menu(&mut self, i: usize, lx: f32, ly: f32, x: i32, y: i32) {
         use crate::modules::launcher::Kind;
         const PIN: u32 = 1;
@@ -3511,6 +3539,8 @@ impl App {
             // with ours above them (run as administrator, pin).
             use crate::menu::{Entry, ShellChoice, ShellTarget};
             const RUN_AS_ADMIN: u32 = 4;
+            const FAVOURITE: u32 = 7;
+            const HIDE: u32 = 8;
             let mut ours = vec![Entry::Item(
                 PIN,
                 if pinned {
@@ -3527,6 +3557,12 @@ impl App {
             for (id, label) in self.folder_entries(&app_id) {
                 ours.push(Entry::Item(id, label));
             }
+            let favourite = self.config.launcher.favourite_apps.contains(&app_id);
+            ours.push(Entry::Item(
+                FAVOURITE,
+                strings::word(if favourite { "fav_remove" } else { "fav_add" }).to_string(),
+            ));
+            ours.push(Entry::Item(HIDE, strings::word("hide_app").to_string()));
             let (owner, left, top) = (screen.hwnd, screen.rect.left, screen.rect.top);
             let chosen = crate::menu::show_shell(
                 self.menu_ctx(),
@@ -3540,6 +3576,18 @@ impl App {
             match chosen {
                 ShellChoice::Ours(RUN_AS_ADMIN) => self.perform(Action::LaunchAsAdmin(app_id)),
                 ShellChoice::Ours(PIN) => self.perform(Action::TogglePin(app_id)),
+                ShellChoice::Ours(FAVOURITE) => self.edit_start_menu(|launcher| {
+                    let list = &mut launcher.favourite_apps;
+                    match list.iter().position(|id| *id == app_id) {
+                        Some(i) => {
+                            list.remove(i);
+                        }
+                        None => list.push(app_id.clone()),
+                    }
+                }),
+                ShellChoice::Ours(HIDE) => self.edit_start_menu(|launcher| {
+                    launcher.hidden_apps.push(app_id.clone());
+                }),
                 ShellChoice::Ours(n) if n >= FOLDER_ITEMS => {
                     self.toggle_in_folder((n - FOLDER_ITEMS) as usize, &app_id);
                 }
@@ -7249,6 +7297,29 @@ impl App {
         self.mark_all_dirty();
     }
 
+    /// Windows' banners give way to Norbanner's popups, when it can show
+    /// them; `arrived` after the list changed, to catch a new sender.
+    fn keep_banners(&mut self, arrived: bool) {
+        let quick = &self.config.quick_actions;
+        let hide = quick.hide_windows_banners
+            && quick.notification_popups
+            && quick.notifications_enabled
+            && self.state.notifications.access == crate::notifications::NotificationAccess::Allowed;
+        let changed = self.banners_hidden.replace(hide) != Some(hide);
+        if hide && (changed || arrived) {
+            let apps: Vec<String> = self
+                .state
+                .notifications
+                .items
+                .iter()
+                .map(|item| item.app_id.clone())
+                .collect();
+            norbanner_shell::toast_banners::hide(&apps);
+        } else if !hide && changed {
+            norbanner_shell::toast_banners::restore();
+        }
+    }
+
     /// Shows the newest of the notifications that have just arrived.
     fn pop_new_notification(&mut self, items: &[crate::notifications::NotificationItem]) {
         let ids = items.iter().map(|i| i.id).collect();
@@ -7373,6 +7444,8 @@ impl App {
             self.watch_recorder();
             self.mark_all_dirty();
         }
+        // The setting or the access may have changed since.
+        self.keep_banners(false);
         for event in self.notification_service.drain_events() {
             match event {
                 crate::notifications::NotificationEvent::Access(access) => {
@@ -7405,6 +7478,7 @@ impl App {
                 crate::notifications::NotificationEvent::Items(items) => {
                     self.pop_new_notification(&items);
                     self.state.notifications.items = items;
+                    self.keep_banners(true);
                     self.state.notifications.refreshing = false;
                     self.state.notifications.error = None;
                     let max_scroll = self.notification_max_scroll();
@@ -7850,7 +7924,73 @@ impl App {
     }
 
     /// Once a second: the clock, battery, resources and the config file.
+    /// Runs the idle timers, unless something is being watched or kept up.
+    fn keep_idle(&mut self) {
+        let config = &self.config.idle;
+        let held = self.keep_awake.state().prevent_sleep
+            || self.keep_awake.state().keep_display_on
+            || self.state.recorder.status.busy()
+            || self.screens.iter().any(|s| s.is_fullscreen)
+            || (config.not_while_playing && self.state.media.as_ref().is_some_and(|t| t.playing))
+            || (config.not_while_charging && self.state.battery.is_some_and(|b| b.charging));
+        for step in self.idle.due(config, idle_for(), held, Instant::now()) {
+            let done = match step {
+                crate::idle::Step::Lock => {
+                    norbanner_shell::session::run(norbanner_shell::session::Action::Lock)
+                }
+                crate::idle::Step::Sleep => {
+                    norbanner_shell::session::run(norbanner_shell::session::Action::Sleep)
+                }
+                crate::idle::Step::ScreenOff => {
+                    norbanner_shell::session::turn_off_screens(self.control)
+                }
+            };
+            if let Err(error) = done {
+                norbanner_shell::log::line(&format!("idle timer {step:?}: {error}"));
+            }
+        }
+    }
+
+    /// Says when the microphone in use changes and, if wanted, which song
+    /// starts.
+    fn keep_announcements(&mut self) {
+        use norbanner_shell::audio_devices::{Flow, default_id, list};
+        let input = default_id(Flow::Input);
+        if input != self.input_device {
+            let known = self.input_device.is_some();
+            self.input_device = input;
+            if known && self.input_device.is_some() {
+                let name = list(Flow::Input)
+                    .into_iter()
+                    .find(|d| d.default)
+                    .map(|d| d.name)
+                    .unwrap_or_default();
+                self.system_notice(
+                    crate::modules::notice::Kind::Info,
+                    strings::word("notice_input"),
+                    &name,
+                );
+            }
+        }
+        let song = self
+            .state
+            .media
+            .as_ref()
+            .filter(|t| t.playing && !t.title.is_empty())
+            .map(|t| (t.title.clone(), t.artist.clone()));
+        if let Some((title, artist)) = song
+            && self.announced_song.as_ref() != Some(&(title.clone(), artist.clone()))
+        {
+            self.announced_song = Some((title.clone(), artist.clone()));
+            if self.config.osd.now_playing {
+                self.system_notice(crate::modules::notice::Kind::Info, &title, &artist);
+            }
+        }
+    }
+
     fn second(&mut self) {
+        self.keep_idle();
+        self.keep_announcements();
         self.timer_tick(Instant::now());
         // Media progress changes at one-second precision in the dashboard.
         // Invalidate only that page on its visible tick; the renderer does
@@ -8869,6 +9009,8 @@ impl Drop for App {
         self.screens.clear();
         // Windows' volume and brightness indicator, visible again.
         crate::flyouts::restore();
+        // And its notification banners.
+        norbanner_shell::toast_banners::restore();
         // Windows' desktop icons, if Norbanner's desktop hid them.
         crate::desktop::hide_windows_icons(false);
         // Work area first: giving the taskbar back then lets Explorer

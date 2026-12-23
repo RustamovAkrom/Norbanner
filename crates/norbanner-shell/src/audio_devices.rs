@@ -152,6 +152,19 @@ fn name_of(device: &IMMDevice) -> Option<String> {
     }
 }
 
+/// The id of the default device of one kind.
+#[must_use]
+pub fn default_id(flow: Flow) -> Option<String> {
+    let enumerator = enumerator()?;
+    // SAFETY: COM calls on live objects created here.
+    unsafe {
+        let device = enumerator
+            .GetDefaultAudioEndpoint(flow.data_flow(), eConsole)
+            .ok()?;
+        id_of(&device)
+    }
+}
+
 /// The working devices of one kind, the default first.
 #[must_use]
 pub fn list(flow: Flow) -> Vec<Device> {
