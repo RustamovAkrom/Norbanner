@@ -168,6 +168,8 @@ const KEYBOARD_LEFT: Duration = Duration::from_millis(500);
 const EDGE_DWELL: Duration = Duration::from_millis(280);
 /// How long the pointer rests at the sliders' edge before they come out.
 const OSD_DWELL: Duration = Duration::from_millis(400);
+/// How long the pointer rests on an app before its windows' card comes out.
+const PREVIEW_DWELL: Duration = Duration::from_millis(400);
 /// How often the pointer is looked at, at most, while the mouse moves.
 const POINTER_EVERY: Duration = Duration::from_millis(8);
 /// How long the poll keeps running after the mouse last moved (hover
@@ -8323,6 +8325,7 @@ impl App {
         let mut wanted_tray = false;
         let mut wanted_session = false;
         let mut wanted_dwell = false;
+        let mut wanted_preview_dwell = false;
         let mut wanted_keyboard = false;
         let mut panel_deadline: Option<Instant> = None;
         // While something is carried over the bar only the folders open, to
@@ -8660,7 +8663,7 @@ impl App {
             // Windows panel: over an app tile (which one it lists follows
             // the pointer), or over the panel itself.
             {
-                let tile = pointer.and_then(|(x, y)| {
+                let mut tile = pointer.and_then(|(x, y)| {
                     screen
                         .bar_state
                         .app_tiles
@@ -8669,6 +8672,25 @@ impl App {
                         .find(|(rect, app)| rect.contains(x, y) && !app.windows.is_empty())
                         .cloned()
                 });
+                // Only resting on an app opens the card, not crossing the bar.
+                // With the card already out, moving to another app is at once.
+                let resting = tile.as_ref().map(|(_, app)| app.app_id.clone());
+                match resting {
+                    Some(id) if !screen.windows.wanted => {
+                        let since = match &screen.preview_dwell {
+                            Some((on, since)) if *on == id => *since,
+                            _ => {
+                                wanted_preview_dwell = true;
+                                now
+                            }
+                        };
+                        if now.duration_since(since) < PREVIEW_DWELL {
+                            tile = None;
+                        }
+                        screen.preview_dwell = Some((id, since));
+                    }
+                    _ => screen.preview_dwell = None,
+                }
                 let panel = p.windows.content;
                 let over_panel = screen.windows.wanted
                     && free_for(BarSpot::App)
@@ -8813,6 +8835,17 @@ impl App {
                     Some(self.control),
                     TIMER_DWELL,
                     EDGE_DWELL.as_millis() as u32 + 20,
+                    None,
+                );
+            }
+        }
+        if wanted_preview_dwell {
+            // SAFETY: One-shot timer on our window.
+            unsafe {
+                SetTimer(
+                    Some(self.control),
+                    TIMER_DWELL,
+                    PREVIEW_DWELL.as_millis() as u32 + 20,
                     None,
                 );
             }

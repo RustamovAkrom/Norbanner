@@ -1,19 +1,24 @@
 name: Discord (admin reactions)
 
-# Every 5 minutes, acts on the reactions the Discord admins add (✅ 👀 ❌ 🌐)
-# to report posts and to the issue and pull request cards: see
-# scripts/discord_reactions.py. GitHub may start scheduled runs a few minutes
-# late.
+# Acts on the reactions (✅ 👀 ❌ 🌐) and commands (!revision, !version) of the
+# Discord admins: see scripts/discord_reactions.py. GitHub starts scheduled
+# runs hours late, so each run looks every minute for almost 6 hours (the
+# longest a job may run) and then starts the next one itself. The schedule is
+# only a backup that restarts the chain if it ever breaks; while a run is
+# going, a scheduled one just waits in the queue.
+#
+# A run stops early when main gets a newer discord_reactions.py, so a change
+# is in use within about 10 minutes of being pushed.
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 
 permissions:
-  contents: write       # merge a pull request approved with ✅
+  contents: write       # used by the version workflows it starts
   issues: write         # open, label, comment and close issues
   pull-requests: write  # label, comment and close pull requests
-  actions: write        # start claude-fix.yml
+  actions: write        # start claude-fix.yml, the version workflows and itself
 
 concurrency:
   group: discord-reactions
@@ -22,7 +27,7 @@ concurrency:
 jobs:
   react:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,10 +35,17 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
-      - name: Act on the admins' reactions
+      - name: Act on the admins' reactions and commands, every minute
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$DISCORD_BOT_TOKEN" ]; then echo 'DISCORD_BOT_TOKEN is not set; skipping.'; exit 0; fi
-          python3 scripts/discord_reactions.py
+          python3 -u scripts/discord_reactions.py --loop 345
+
+      # Not after a cancel: cancelling the run is how to stop the bot.
+      - name: Start the next run
+        if: success() || failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run discord-reactions.yml -R "$GITHUB_REPOSITORY" --ref main

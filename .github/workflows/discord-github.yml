@@ -1,17 +1,25 @@
 name: Discord (issues and pull requests)
 
-# Tells the admins' Discord channel (🐙┃github) when an issue or a pull request
-# is opened, closed, merged or reopened. pull_request_target runs from this
-# repository's own files, so pull requests from forks are announced too: the
-# job only reads the event's details and never checks out or runs their code.
+# Tells the admins on Discord when an issue (in 🐛┃issues) or a pull request
+# (in 🔀┃pull-requests) is opened, closed, merged or reopened. pull_request_target
+# runs from this repository's own files, so pull requests from forks are
+# announced too: the job only reads the event's details and never checks out
+# or runs their code. Run it by hand with a number to post that card again.
 on:
   issues:
     types: [opened, closed, reopened]
   pull_request_target:
     types: [opened, closed, reopened]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Issue or pull request number whose card to post again
+        required: true
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
 jobs:
   notify:
@@ -27,5 +35,26 @@ jobs:
       - name: Announce on Discord
         shell: pwsh
         env:
-          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_GITHUB }}
-        run: ./scripts/Send-DiscordGitHubEvent.ps1
+          WEBHOOK_ISSUES: ${{ secrets.DISCORD_WEBHOOK_GITHUB }}
+          WEBHOOK_PRS: ${{ secrets.DISCORD_WEBHOOK_PRS }}
+          NUMBER: ${{ inputs.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $name = $env:GITHUB_EVENT_NAME
+          $path = $env:GITHUB_EVENT_PATH
+          if ($name -eq 'workflow_dispatch') {
+            if ($env:NUMBER -notmatch '^\d+$') { throw "Not a number: $env:NUMBER" }
+            $item = gh api "repos/$env:GITHUB_REPOSITORY/issues/$env:NUMBER" | ConvertFrom-Json
+            if ($item.pull_request) {
+              $name = 'pull_request_target'
+              $event = @{ action = 'opened'; pull_request = (gh api "repos/$env:GITHUB_REPOSITORY/pulls/$env:NUMBER" | ConvertFrom-Json) }
+            } else {
+              $name = 'issues'
+              $event = @{ action = 'opened'; issue = $item }
+            }
+            $event.repository = @{ full_name = $env:GITHUB_REPOSITORY }
+            $path = Join-Path $env:RUNNER_TEMP 'event.json'
+            $event | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 $path
+          }
+          $webhook = if ($name -eq 'issues') { $env:WEBHOOK_ISSUES } else { $env:WEBHOOK_PRS }
+          ./scripts/Send-DiscordGitHubEvent.ps1 -EventName $name -EventPath $path -Webhook $webhook
