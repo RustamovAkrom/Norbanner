@@ -8,7 +8,15 @@ on:
     tags: ['v*']
   # Manual runs build unsigned when SignPath is not configured; otherwise they
   # use test-signing. Neither path publishes a release or updater output.
+  # The one exception: `release: true` on a v* tag, which version-publish.yml
+  # uses after `!version`, is a real release like a tag push (a tag pushed by a
+  # workflow does not start other workflows).
   workflow_dispatch:
+    inputs:
+      release:
+        description: Publish the tag this run is started on as a real release
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -38,6 +46,7 @@ jobs:
         id: signing-lane
         shell: pwsh
         env:
+          RELEASE_INPUT: ${{ inputs.release }}
           SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
           SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
@@ -46,7 +55,12 @@ jobs:
         run: |
           $version = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages |
             Where-Object name -eq 'norbanner' | Select-Object -ExpandProperty version
-          $lane = ./scripts/Get-ReleaseSigningMode.ps1 -EventName $env:GITHUB_EVENT_NAME `
+          $event = $env:GITHUB_EVENT_NAME
+          if ($event -eq 'workflow_dispatch' -and $env:RELEASE_INPUT -eq 'true') {
+            if ($env:GITHUB_REF_TYPE -ne 'tag') { throw 'release: true needs a run started on a v* tag.' }
+            $event = 'push'
+          }
+          $lane = ./scripts/Get-ReleaseSigningMode.ps1 -EventName $event `
             -Version $version -RefName $env:GITHUB_REF_NAME `
             -Organization $env:SIGNPATH_ORGANIZATION_ID -Project $env:SIGNPATH_PROJECT_SLUG `
             -Policy $env:SIGNPATH_SIGNING_POLICY_SLUG `

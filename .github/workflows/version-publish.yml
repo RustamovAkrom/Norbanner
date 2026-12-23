@@ -1,0 +1,98 @@
+name: Version (publish)
+
+# Started when an admin reacts ✅ to the version that version-prepare.yml left
+# in Discord. Moves main to the prepared release/<version> branch (only if it
+# is still the commit the admin approved), tags it and starts release.yml on
+# the tag, which builds and publishes it as for a tag push. Then it closes what
+# the version includes: the pull requests and the issues they fix.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish, such as 0.2.31
+        required: true
+      sha:
+        description: Commit of release/<version> that the admin approved
+        required: true
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: version
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ inputs.version }}
+      SHA: ${{ inputs.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check the inputs
+        run: |
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Not a version: $VERSION"; exit 1; }
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Not a commit: $SHA"; exit 1; }
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Move main to the approved release and tag it
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch -q origin "release/$VERSION"
+          [ "$(git rev-parse "origin/release/$VERSION")" = "$SHA" ] || { echo 'release branch changed since it was approved'; exit 1; }
+          if git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null; then echo "v$VERSION already exists"; exit 1; fi
+          base=$(git rev-parse HEAD)
+          git merge --ff-only "$SHA" || git merge --no-ff -m "Release $VERSION" "$SHA"
+          grep -qF "## [$VERSION]" CHANGELOG.md
+          git push origin HEAD:main
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+          echo "BASE=$base" >> "$GITHUB_ENV"
+
+      # A tag pushed by a workflow does not start release.yml by itself.
+      - name: Start the release build
+        run: gh workflow run release.yml --ref "v$VERSION" -f release=true
+
+      - name: Close what this version includes
+        run: |
+          for n in $(git log --format=%s "$BASE..HEAD" | sed -n 's/^Merge #\([0-9]*\):.*/\1/p' | sort -un); do
+            pr=$(gh pr view "$n" --json state,body,headRefName)
+            if [ "$(jq -r .state <<< "$pr")" = OPEN ]; then
+              gh pr comment "$n" --body "🚀 Included in v$VERSION. / Incluido en la versión $VERSION."
+              gh pr close "$n"
+            fi
+            issues=$( { jq -r .body <<< "$pr" | grep -oiE '(fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved) #[0-9]+' | grep -oE '[0-9]+'
+                        jq -r .headRefName <<< "$pr" | sed -n 's#^claude/issue-\([0-9]*\)$#\1#p'; } | sort -un)
+            for i in $issues; do
+              if [ "$(gh issue view "$i" --json state -q .state 2>/dev/null)" = OPEN ]; then
+                gh issue close "$i" --reason completed --comment "🚀 Fixed in v$VERSION (#$n). / Resuelto en la versión $VERSION (#$n)."
+              fi
+            done
+          done
+          git push origin --delete "release/$VERSION" || true
+
+      - uses: actions/checkout@v4
+        if: failure()
+        with:
+          path: tools
+          sparse-checkout: scripts/discord_reactions.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Tell Discord it failed
+        if: failure()
+        env:
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 tools/scripts/discord_reactions.py say "⚠️ **No pude publicar la versión $VERSION.** Mira qué pasó: $RUN_URL"
