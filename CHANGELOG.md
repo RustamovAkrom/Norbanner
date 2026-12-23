@@ -10,11 +10,11 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
-- **Notification popups read over liquid glass**: they now sit on a solid plate, dark or light with the theme.
+- **Notification popups read over liquid glass**: they sit on a tinted, partly see-through plate in the theme's colour, and follow the panel style chosen in Settings.
 
 ### Español
 
-- **Los avisos se leen sobre el cristal líquido**: ahora tienen un fondo sólido, oscuro o claro según el tema.
+- **Los avisos se leen sobre el cristal líquido**: tienen un fondo teñido y algo transparente con el color del tema, y siguen el estilo de panel elegido en Ajustes.
 
 ## [0.2.34]
 

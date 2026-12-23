@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 use norbanner_core::geom::Rect;
 use norbanner_theme::Color;
 
-use crate::{actions::Action, icons, render::paint::TextStyle, tokens::Tokens, ui::Ui};
+use crate::{
+    actions::Action, icons, modules::floating_panels::style::Look, render::paint::TextStyle,
+    tokens::Tokens, ui::Ui,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -137,13 +140,21 @@ pub fn draw(ui: &mut Ui, area: Rect) {
     if let Some(action) = notice.action.clone() {
         ui.click(area, action);
     }
-    // Glass lets whatever is behind through, and a message has to be read:
-    // a solid plate under it, dark under light ink and light under dark.
-    if ui.config.theme.liquid_glass {
+    // The colours of the Notification Center's style, chosen in Settings.
+    let look = Look::new(&ui.config.control_center.style, &pal, ui.layer);
+    let plate = area.inset(3.0);
+    if let Some(sheet) = look.sheet {
+        ui.p.rect(plate, t.rounding.large, sheet);
+    } else if ui.config.theme.liquid_glass {
+        // Glass lets whatever is behind through, and a message has to be
+        // read: the theme's colour, part see-through, dark under light ink
+        // and light under dark.
         let ink = pal.on_surface;
         let light_ink = 0.2126 * ink.r + 0.7152 * ink.g + 0.0722 * ink.b > 0.5;
-        let plate = Color::from_u32(if light_ink { 0x16_18_1d } else { 0xf4_f5_f9 });
-        ui.p.rect(area.inset(3.0), t.rounding.large, plate.with_alpha(0.92));
+        let base = Color::from_u32(if light_ink { 0x1c_20_2a } else { 0xf6_f7_fb });
+        let tint = base.mix(pal.primary.with_alpha(1.0), 0.22);
+        ui.p.rect(plate, t.rounding.large, tint.with_alpha(0.72));
+        ui.p.outline(plate, t.rounding.large, 1.5, pal.primary.with_alpha(0.6));
     }
     let dot = dot(&t);
     let (cx, cy) = (area.x + pad(&t) + dot / 2.0, area.y + area.h / 2.0);
@@ -173,9 +184,9 @@ pub fn draw(ui: &mut Ui, area: Rect) {
         .flatten()
     {
         let rect = Rect::new(right - side, area.y + pad(&t) * 0.6, side, side);
-        ui.button(rect, side / 2.0, pal.on_surface, action);
+        ui.button(rect, side / 2.0, look.text, action);
         let (bx, by) = rect.center();
-        ui.p.icon(glyph, bx, by, side * 0.6, 0.0, pal.on_surface_variant);
+        ui.p.icon(glyph, bx, by, side * 0.6, 0.0, look.dim);
         right -= side;
     }
     let x = area.x + text_left(&t);
@@ -192,14 +203,14 @@ pub fn draw(ui: &mut Ui, area: Rect) {
         &notice.title,
         Rect::new(x, y, right - x - 4.0, title_h),
         TextStyle::new(t.font.normal).weight(650.0),
-        pal.on_surface,
+        look.text,
     );
     if !notice.body.is_empty() {
         ui.p.text(
             &notice.body,
             Rect::new(x, y + title_h, w, body_h + 4.0),
             TextStyle::new(t.font.small).wrap(),
-            pal.on_surface_variant,
+            look.dim,
         );
     }
 }
