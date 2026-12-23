@@ -24,7 +24,7 @@ use thiserror::Error;
 
 pub mod quota;
 
-pub const CURRENT_VERSION: u32 = 6;
+pub const CURRENT_VERSION: u32 = 7;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -312,6 +312,11 @@ section!(
         /// An image file for the logo at the top (PNG with transparency
         /// works best); empty uses Norbanner's.
         logo: String = String::new(),
+        /// How that image sits in its square: `cover` fills it, cropping
+        /// what is left over; `contain` shows it whole.
+        logo_fit: String = "cover".into(),
+        /// How round its corners are: 0 is a square, 100 a circle.
+        logo_rounding: u32 = 30,
         show_on_hover: bool = true,
         drag_threshold: f32 = 20.0,
         entries: Vec<Entry> = entries(&[
@@ -360,6 +365,12 @@ section!(
 );
 
 impl Bar {
+    /// Whether the logo's image fills its square (else it shows whole).
+    #[must_use]
+    pub fn logo_covers(&self) -> bool {
+        self.logo_fit != "contain"
+    }
+
     /// How large the app icons are, from 20 to 100.
     #[must_use]
     pub fn icon_step(&self) -> u32 {
@@ -412,6 +423,16 @@ section!(
         media_style: String = "front".into(),
         /// Performance page arrangement: `rings`, `tiles` or `caelestia`.
         performance_style: String = "caelestia".into(),
+        /// Cards of the performance page: `cpu`, `memory`, `storage`,
+        /// `network` and `battery`.
+        performance_cards: Vec<String> = ["cpu", "memory", "storage", "network", "battery"]
+            .map(String::from)
+            .to_vec(),
+        /// Parts of the weather page beside the current weather: `details`,
+        /// `hourly` and `forecast`.
+        weather_sections: Vec<String> = ["details", "hourly", "forecast"]
+            .map(String::from)
+            .to_vec(),
         /// Size of the dashboard, 1 = normal.
         scale: f32 = 1.0,
         /// Arrangement of the main page: `classic`, `showcase` (wider media
@@ -494,6 +515,9 @@ section!(
         /// command's id (`wallpaper`, `neon`…) and its keys
         /// (`ctrl+shift+w`).
         shortcuts: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
+        /// What Win+1 … Win+9 do: `apps` (that app of the bar) or
+        /// `desktops` (go to that desktop). Ctrl+Win+number does the other.
+        win_numbers: String = "apps".into(),
         enable_calculator: bool = true,
         /// Wallpaper gallery selection style.
         gallery_style: GalleryStyle = GalleryStyle::Cinematic,
@@ -529,6 +553,25 @@ section!(
         drag_threshold: f32 = 30.0,
         /// `ctrl+alt+delete`-free shortcut for the session menu.
         hotkey: String = "ctrl+alt+end".into(),
+    }
+);
+
+section!(
+    /// The combined Keep Awake, Screen Recorder and Quick Toggles surface.
+    ControlCenter {
+        enabled: bool = true,
+        /// Screen corner: topLeft, topRight, bottomLeft or bottomRight.
+        corner: String = "bottomRight".into(),
+        /// Visual treatment of this and the Notification Center: `theme` to
+        /// follow Norbanner's own colours, or glassDark, glassLight, white
+        /// or neon.
+        style: String = "theme".into(),
+        /// Distance from the selected horizontal and vertical edges.
+        offset_x: f32 = 0.0,
+        offset_y: f32 = 0.0,
+        /// Hover intent and dismissal delays in milliseconds.
+        open_delay: u32 = 280,
+        hide_delay: u32 = 850,
     }
 );
 
@@ -591,7 +634,7 @@ section!(
         /// How fast a `drip` music widget drips:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
-        /// A clock behind what stands out in the wallpaper.
+        /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
         /// A clock's date apart from it, to be moved on its own.
         date_free: bool = false,
@@ -737,7 +780,7 @@ impl Widget {
     /// Whether it goes behind the wallpaper's subject.
     #[must_use]
     pub fn in_depth(&self) -> bool {
-        self.depth && self.kind == "clock"
+        self.depth
     }
 
     /// Whether its date goes on its own.
@@ -969,6 +1012,12 @@ section!(
         /// Widgets may be dropped on or against each other; off, one let go
         /// on another moves to the nearest free place.
         overlap: bool = false,
+        /// The depth editor's tools show only their icons.
+        tools_compact: bool = false,
+        /// Where they are (top-left corner, as a fraction of the screen);
+        /// below 0, at the left.
+        tools_x: f32 = -1.0,
+        tools_y: f32 = -1.0,
         /// The arrangement `widgets` belongs to.
         layout_key: String = String::new(),
         widgets: Vec<Widget> = vec![
@@ -992,6 +1041,33 @@ impl Desktop {
 }
 
 section!(
+    /// The floating Quick Actions (bottom-right) and Notification Center
+    /// (top-right) panels.
+    QuickActions {
+        enabled: bool = true,
+        notifications_enabled: bool = true,
+        hover_activation: bool = true,
+        /// Milliseconds the pointer may leave a panel before it closes.
+        hide_delay: u32 = 500,
+        /// Folder for MP4 recordings; empty is `%USERPROFILE%\Videos\Norbanner`.
+        recording_dir: String = String::new(),
+        /// Default capture mode: `screen`, `window` or `region`.
+        recording_mode: String = "screen".into(),
+        /// H.264 bitrate tier: `low`, `medium` or `high`.
+        recording_quality: String = "high".into(),
+        toggle_wifi: bool = true,
+        toggle_bluetooth: bool = true,
+        toggle_microphone: bool = true,
+        toggle_settings: bool = true,
+        toggle_focus: bool = true,
+        toggle_extra: bool = true,
+        /// Target of the sixth toggle: `taskmgr`, an `ms-settings:` URI, a
+        /// command id of the launcher, or a program path. Empty uses `taskmgr`.
+        extra_shortcut: String = "taskmgr".into(),
+    }
+);
+
+section!(
     /// The whole configuration.
     Config {
         version: u32 = CURRENT_VERSION,
@@ -1004,9 +1080,11 @@ section!(
         launcher: Launcher = Launcher::default(),
         osd: Osd = Osd::default(),
         session: Session = Session::default(),
+        control_center: ControlCenter = ControlCenter::default(),
         services: Services = Services::default(),
         paths: Paths = Paths::default(),
         desktop: Desktop = Desktop::default(),
+        quick_actions: QuickActions = QuickActions::default(),
     }
 );
 
@@ -1045,8 +1123,23 @@ impl Config {
         }
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
+        self.control_center.offset_x = self.control_center.offset_x.clamp(0.0, 600.0);
+        self.control_center.offset_y = self.control_center.offset_y.clamp(0.0, 600.0);
+        self.control_center.open_delay = self.control_center.open_delay.clamp(180, 1200);
+        self.control_center.hide_delay = self.control_center.hide_delay.clamp(400, 2500);
+        if !["topLeft", "topRight", "bottomLeft", "bottomRight"]
+            .contains(&self.control_center.corner.as_str())
+        {
+            self.control_center.corner = "bottomRight".into();
+        }
+        if !["glassDark", "glassLight", "white", "neon", "theme"]
+            .contains(&self.control_center.style.as_str())
+        {
+            self.control_center.style = "theme".into();
+        }
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
+        self.bar.logo_rounding = self.bar.logo_rounding.min(100);
         // Lists saved before an item existed lack it: it joins, switched off,
         // before the clock (or last), so Settings offers it.
         for id in ["weather", "claudeQuota"] {
@@ -1102,6 +1195,9 @@ impl Config {
         }
         if self.launcher.action_prefix.trim().is_empty() {
             self.launcher.action_prefix = ">".into();
+        }
+        if self.launcher.win_numbers != "desktops" {
+            self.launcher.win_numbers = "apps".into();
         }
         // Settings clears a shortcut by leaving it empty.
         self.launcher.shortcuts = std::mem::take(&mut self.launcher.shortcuts)
@@ -1263,6 +1359,18 @@ impl Config {
         s.max_volume = s.max_volume.clamp(0.1, 1.0);
         s.audio_increment = s.audio_increment.clamp(0.01, 0.5);
         s.brightness_increment = s.brightness_increment.clamp(0.01, 0.5);
+        let qa = &mut self.quick_actions;
+        qa.hide_delay = qa.hide_delay.clamp(100, 10_000);
+        if !matches!(qa.recording_mode.as_str(), "screen" | "window" | "region") {
+            qa.recording_mode = "screen".into();
+        }
+        if !matches!(qa.recording_quality.as_str(), "low" | "medium" | "high") {
+            qa.recording_quality = "high".into();
+        }
+        qa.extra_shortcut = qa.extra_shortcut.trim().to_string();
+        if qa.extra_shortcut.is_empty() {
+            qa.extra_shortcut = "taskmgr".into();
+        }
         self.version = CURRENT_VERSION;
         self
     }
@@ -1413,6 +1521,49 @@ pub fn parse_hex(text: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_file_without_a_control_center_gets_its_defaults() -> serde_json::Result<()> {
+        let config: Config = serde_json::from_str("{}")?;
+        assert!(config.control_center.enabled && config.quick_actions.notifications_enabled);
+        let c = config.control_center;
+        assert_eq!(
+            (c.corner.as_str(), c.style.as_str()),
+            ("bottomRight", "theme")
+        );
+        assert_eq!((c.open_delay, c.hide_delay), (280, 850));
+        Ok(())
+    }
+
+    #[test]
+    fn control_center_values_out_of_range_are_brought_back() -> serde_json::Result<()> {
+        let config: Config = serde_json::from_str(
+            r#"{"controlCenter":{"corner":"middle","style":"tartan","offsetX":-5,
+                "offsetY":9000,"openDelay":0,"hideDelay":99999}}"#,
+        )?;
+        let c = config.sanitized().control_center;
+        assert_eq!(
+            (c.corner.as_str(), c.style.as_str()),
+            ("bottomRight", "theme")
+        );
+        assert_eq!((c.offset_x, c.offset_y), (0.0, 600.0));
+        assert_eq!((c.open_delay, c.hide_delay), (180, 2500));
+        let mut theme = Config::default();
+        theme.control_center.style = "neon".into();
+        assert_eq!(theme.sanitized().control_center.style, "neon");
+        Ok(())
+    }
+
+    #[test]
+    fn the_number_keys_go_to_apps_unless_asked_for_desktops() {
+        let mut config = Config::default();
+        assert_eq!(config.launcher.win_numbers, "apps");
+        config.launcher.win_numbers = "desktops".into();
+        let mut config = config.sanitized();
+        assert_eq!(config.launcher.win_numbers, "desktops");
+        config.launcher.win_numbers = "windows?".into();
+        assert_eq!(config.sanitized().launcher.win_numbers, "apps");
+    }
+
+    #[test]
     fn shortcuts_are_tidied_and_empty_ones_dropped() {
         let mut config = Config::default();
         for (id, keys) in [(" Wallpaper", "Ctrl+Shift+W "), ("next", ""), ("", "f8")] {
@@ -1547,6 +1698,18 @@ mod tests {
             [20, 20, 64, 100]
         );
         assert_eq!(Config::default().bar.icon_step(), 50);
+    }
+
+    #[test]
+    fn the_logo_fills_its_square_unless_told_otherwise() {
+        let mut config = Config::default();
+        assert!(config.bar.logo_covers());
+        assert_eq!(config.bar.logo_rounding, 30);
+        config.bar.logo_fit = "contain".into();
+        config.bar.logo_rounding = 400;
+        let config = config.sanitized();
+        assert!(!config.bar.logo_covers());
+        assert_eq!(config.bar.logo_rounding, 100);
     }
 
     #[test]
@@ -1710,6 +1873,30 @@ mod tests {
         let loaded: Config = serde_json::from_value(saved)?;
         assert_eq!(loaded.desktop, config.desktop);
         Ok(())
+    }
+
+    #[test]
+    fn quick_actions_settings_default_and_sanitize() {
+        let mut c = Config::default();
+        assert!(c.quick_actions.enabled);
+        assert!(c.quick_actions.notifications_enabled);
+        assert!(c.quick_actions.hover_activation);
+        assert_eq!(c.quick_actions.hide_delay, 500);
+        assert_eq!(c.quick_actions.recording_mode, "screen");
+        assert_eq!(c.quick_actions.recording_quality, "high");
+        // An old file without the section loads with the defaults.
+        let old: Config = serde_json::from_str("{}").unwrap_or_default();
+        assert_eq!(old.quick_actions, QuickActions::default());
+        c.quick_actions.hide_delay = 5;
+        c.quick_actions.recording_mode = "invalid".into();
+        c.quick_actions.recording_quality = "ultra".into();
+        c.quick_actions.extra_shortcut = "  ".into();
+        let c = c.sanitized();
+        assert_eq!(c.quick_actions.hide_delay, 100);
+        assert_eq!(c.quick_actions.recording_mode, "screen");
+        assert_eq!(c.quick_actions.recording_quality, "high");
+        assert_eq!(c.quick_actions.extra_shortcut, "taskmgr");
+        assert_eq!(c.version, CURRENT_VERSION);
     }
 
     #[test]

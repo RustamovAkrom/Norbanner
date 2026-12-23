@@ -227,6 +227,36 @@ pub fn set_radio(on: bool) {
     }
 }
 
+/// The Bluetooth radio's current on/off state, or `None` without Bluetooth.
+#[must_use]
+pub fn radio_state_checked() -> Option<bool> {
+    let radio = bluetooth_radio()?;
+    radio.State().ok().map(|s| s == RadioState::On)
+}
+
+/// Sets the Bluetooth radio and confirms the resulting state with Windows.
+pub fn set_radio_checked(on: bool) -> Result<bool, String> {
+    use windows::Devices::Radios::RadioAccessStatus;
+    let radio = bluetooth_radio().ok_or_else(|| "no Bluetooth adapter".to_string())?;
+    let target = if on { RadioState::On } else { RadioState::Off };
+    let status = radio
+        .SetStateAsync(target)
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|e| e.to_string())?;
+    if status != RadioAccessStatus::Allowed {
+        return Err(format!(
+            "Bluetooth radio change not allowed (status {})",
+            status.0
+        ));
+    }
+    let actual = radio.State().map_err(|e| e.to_string())? == target;
+    if actual != on {
+        return Err("Bluetooth radio state did not change".to_string());
+    }
+    Ok(actual)
+}
+
 /// The paired devices, one per physical device.
 fn paired() -> Vec<Device> {
     // Paired devices come from Windows' records at once; the watcher stops

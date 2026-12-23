@@ -5,6 +5,8 @@
 ; follows this window's progress bar, and brings this window back if the
 ; install fails. Silent installs show neither.
 !define NORBANNER_SPLASH "${__FILEDIR__}\..\binaries\norbanner-splash.exe"
+!define NORBANNER_IDENTITY_PACKAGE "${__FILEDIR__}\..\binaries\identity\Norbanner.Identity.msix"
+!define NORBANNER_IDENTITY_SCRIPT "${__FILEDIR__}\..\binaries\identity\Register-IdentityPackage.ps1"
 !define MUI_CUSTOMFUNCTION_GUIINIT NorbannerShowSplash
 
 Function NorbannerShowSplash
@@ -70,6 +72,26 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; These files are included only in a rebuild after SignPath has signed both
+  ; the identity MSIX and helper with the shell's publisher certificate.
+  !if /FileExists "${NORBANNER_IDENTITY_PACKAGE}"
+    !if /FileExists "${NORBANNER_IDENTITY_SCRIPT}"
+      SetOutPath "$INSTDIR\identity"
+      File /oname=Norbanner.Identity.msix "${NORBANNER_IDENTITY_PACKAGE}"
+      File /oname=Register-IdentityPackage.ps1 "${NORBANNER_IDENTITY_SCRIPT}"
+      SetOutPath "$INSTDIR"
+      DetailPrint "Registering Norbanner Windows package identity..."
+      ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "$INSTDIR\identity\Register-IdentityPackage.ps1" -PackagePath "$INSTDIR\identity\Norbanner.Identity.msix" -ExternalLocation "$INSTDIR"' $R0
+      ${If} $R0 <> 0
+        DetailPrint "Package identity registration failed (exit code $R0). Notification access may be unavailable."
+      ${Else}
+        DetailPrint "Norbanner package identity registered."
+      ${EndIf}
+    !else
+      !error "Norbanner identity MSIX exists but its signed registration helper is missing."
+    !endif
+  !endif
+
   ; Updates keep whatever the user chose in Settings.
   ${If} $UpdateMode <> 1
     ExecWait '"$INSTDIR\norbanner.exe" --autostart on'
@@ -80,6 +102,14 @@ FunctionEnd
 
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro NORBANNER_STOP_DOCK
+  ${If} $UpdateMode <> 1
+    ; Remove the per-user identity before its external executable location.
+    IfFileExists "$INSTDIR\identity\Register-IdentityPackage.ps1" 0 +3
+      ExecWait '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy AllSigned -File "$INSTDIR\identity\Register-IdentityPackage.ps1" -Unregister' $R0
+      ${If} $R0 <> 0
+        DetailPrint "Could not unregister Norbanner package identity (exit code $R0)."
+      ${EndIf}
+  ${EndIf}
   ; Removes the logon task (and an older Run entry), which would otherwise
   ; keep pointing at the deleted norbanner.exe. Updates keep it.
   ${If} $UpdateMode <> 1

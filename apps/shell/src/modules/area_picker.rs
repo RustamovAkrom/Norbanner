@@ -1,101 +1,73 @@
-//! A fullscreen area picker overlay: drag a rectangle across one or more
-//! monitors, then confirm to copy the selected pixels to the clipboard.
+//! Native screen-region selector used by the Screen Recorder.
 //!
-//! The overlay is a single topmost layered window covering the entire virtual
-//! screen. It captures all input while open: drag to select, move/resize the
-//! selection, Enter to confirm, Escape or right-click to cancel.
+//! Coordinates are physical virtual-screen pixels. A selection is constrained
+//! to the monitor on which the drag begins, because one WGC item represents
+//! one monitor.
 
+use norbanner_core::geom::Rect;
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::Gdi::{
-            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
-            GetDeviceCaps, GetDpiForMonitor, GetSystemMetrics, HBITMAP, HDC, HMONITOR,
-            MONITORINFO, MONITORINFOEXW, SelectObject, SRCCOPY,
+            BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, FrameRect,
+            GetMonitorInfoW, HDC, HMONITOR, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+            MonitorFromPoint, PAINTSTRUCT,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            HiDpi::MDT_EFFECTIVE_DPI,
-            Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN},
+            Input::KeyboardAndMouse::{
+                ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+                VK_ESCAPE, VK_RETURN,
+            },
             WindowsAndMessaging::{
-                GetCursorPos, GetForegroundWindow, GetMonitorInfoW, GetWindowLongPtrW,
-                GetWindowRect, MonitorFromPoint, PostQuitMessage, RegisterClassW,
-                SetCapture, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
-                ShowWindow, TrackMouseEvent, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MOUSELEAVE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR,
-                WM_SIZE, TME_LEAVE, TRACKMOUSEEVENT,
-                COLORREF, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
-                DestroyWindow, IDC_ARROW, IDC_CROSS, IDC_SIZEALL, IDC_SIZEWE,
-                IDC_SIZENS, LoadCursorW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-                SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SetWindowPos, SM_CXCURSOR, SM_CYCURSOR,
-                SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-                WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_POPUP, WNDCLASSW,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
+                GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, IDC_CROSS,
+                LWA_ALPHA, LoadCursorW, RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, SetCursor, SetForegroundWindow,
+                SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, WM_DESTROY, WM_KEYDOWN,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR,
+                WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
     core::w,
 };
 
-use norbanner_core::geom::Rect;
+const MIN_SELECTION: f32 = 8.0;
 
-/// How thick the selection border is, in overlay (virtual-screen) pixels.
-const BORDER_WIDTH: f32 = 2.0;
-/// How wide the resize handles are at each edge/corner.
-const HANDLE_SIZE: f32 = 10.0;
-/// Minimum selection size, in overlay pixels, before it is considered valid.
-const MIN_SELECTION: f32 = 4.0;
-
-/// An edge or corner the user can drag to resize the selection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Handle {
-    None,
-    TopLeft,
-    Top,
-    TopRight,
-    Right,
-    BottomRight,
-    Bottom,
-    BottomLeft,
-    Left,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RegionSelection {
+    /// Raw HMONITOR handle, valid for the current Windows session.
+    pub monitor: isize,
+    /// Physical monitor bounds in virtual-screen coordinates.
+    pub monitor_rect: RECT,
+    /// Selected rectangle in physical virtual-screen coordinates.
+    pub rect: Rect,
 }
 
-/// Where in the selection the grab started, for moving vs resizing.
 #[derive(Clone, Copy, Debug)]
 enum Grab {
-    /// Moving the whole selection; offset from the selection's top-left.
+    None,
+    Create,
     Move(f32, f32),
-    /// Resizing from a handle.
-    Resize(Handle),
+    Resize,
 }
 
-/// The picker's state across frames.
 struct PickerState {
-    /// The overlay window's handle.
     hwnd: HWND,
-    /// The overlay window's DC, for painting.
-    hdc: HDC,
-    /// The virtual screen rectangle, in physical pixels (may have negative
-    /// origin on multi-monitor setups).
     virtual_screen: RECT,
-    /// The current selection, in virtual-screen pixels.
     selection: Rect,
-    /// Where the drag started, in virtual-screen pixels.
     drag_start: Option<(f32, f32)>,
-    /// What is being grabbed, and where the grab started.
     grab: Grab,
-    /// The window in front before the overlay opened, to restore focus to.
     previous_front: HWND,
-    /// Whether the picker is still running.
+    capture_monitor: Option<(HMONITOR, RECT)>,
     running: bool,
-    /// The selection's confirmation result, if any.
-    confirmed: Option<Rect>,
+    confirmed: bool,
 }
 
 impl PickerState {
-    /// Creates the fullscreen overlay window across all monitors.
     fn new() -> Result<Self, windows::core::Error> {
         let instance = unsafe { GetModuleHandleW(None)? };
-
         let left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
         let top = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
         let right = left + unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
@@ -108,22 +80,19 @@ impl PickerState {
         };
 
         let class = WNDCLASSW {
-            style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(Self::wndproc),
             hInstance: instance.into(),
-            lpszClassName: w!("NorbannerAreaPicker"),
-            hCursor: LoadCursorW(None, IDC_CROSS)?,
+            lpszClassName: w!("NorbannerRegionPicker"),
+            hCursor: unsafe { LoadCursorW(None, IDC_CROSS)? },
             ..Default::default()
         };
-        unsafe {
-            RegisterClassW(&class);
-        }
+        unsafe { RegisterClassW(&class) };
 
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
-                w!("NorbannerAreaPicker"),
-                w!("Norbanner Area Picker"),
+                w!("NorbannerRegionPicker"),
+                w!("Select recording region"),
                 WS_POPUP,
                 left,
                 top,
@@ -135,181 +104,347 @@ impl PickerState {
                 None,
             )?
         };
-
-        unsafe {
-            SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, 0)?;
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-            SetCapture(hwnd);
-        }
-
-        let hdc = unsafe { GetDC(hwnd) };
-
-        let previous_front = unsafe { GetForegroundWindow() };
+        unsafe { SetLayeredWindowAttributes(hwnd, Default::default(), 155, LWA_ALPHA)? };
 
         Ok(Self {
             hwnd,
-            hdc,
             virtual_screen,
             selection: Rect::default(),
             drag_start: None,
             grab: Grab::None,
-            previous_front,
+            previous_front: unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+            },
+            capture_monitor: None,
             running: true,
-            confirmed: None,
+            confirmed: false,
         })
     }
 
-    /// The selection's handle under a point, or None.
-    fn handle_at(&self, x: f32, y: f32) -> Handle {
-        let s = &self.selection;
-        if s.w < HANDLE_SIZE * 2.0 || s.h < HANDLE_SIZE * 2.0 {
-            return Handle::None;
-        }
-        let half = HANDLE_SIZE / 2.0;
-        let on_left = x >= s.x - half && x < s.x + half;
-        let on_right = x >= s.right() - half && x < s.right() + half;
-        let on_top = y >= s.y - half && y < s.y + half;
-        let on_bottom = y >= s.bottom() - half && y < s.bottom() + half;
-        match (on_left, on_right, on_top, on_bottom) {
-            (true, false, true, false) => Handle::TopLeft,
-            (false, true, true, false) => Handle::TopRight,
-            (false, true, false, true) => Handle::BottomRight,
-            (true, false, false, true) => Handle::BottomLeft,
-            (false, true, false, false) => Handle::Right,
-            (true, false, false, false) => Handle::Left,
-            (false, false, true, false) => Handle::Top,
-            (false, false, false, true) => Handle::Bottom,
-            _ => Handle::None,
+    fn bounds(&self) -> RECT {
+        self.capture_monitor
+            .map_or(self.virtual_screen, |(_, rect)| rect)
+    }
+
+    fn pointer(&self) -> (f32, f32) {
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_ok() {
+            (point.x as f32, point.y as f32)
+        } else {
+            (-1.0, -1.0)
         }
     }
 
-    /// The cursor to show for a handle.
-    fn cursor_for(handle: Handle) -> windows::core::PCWSTR {
-        match handle {
-            Handle::TopLeft | Handle::BottomRight => w!("IDC_SIZENWSE"),
-            Handle::TopRight | Handle::BottomLeft => w!("IDC_SIZENESW"),
-            Handle::Top | Handle::Bottom => IDC_SIZENS,
-            Handle::Left | Handle::Right => IDC_SIZEWE,
-            Handle::None => IDC_CROSS,
-        }
-    }
-
-    /// Clamps the selection to the virtual screen.
-    fn clamp_to_screen(&mut self) {
-        let vs = &self.virtual_screen;
-        let left = vs.left as f32;
-        let top = vs.top as f32;
-        let right = vs.right as f32;
-        let bottom = vs.bottom as f32;
-        if self.selection.x < left {
-            self.selection.x = left;
-        }
-        if self.selection.y < top {
-            self.selection.y = top;
-        }
-        if self.selection.right() > right {
-            self.selection.x = (right - self.selection.w).max(left);
-        }
-        if self.selection.bottom() > bottom {
-            self.selection.y = (bottom - self.selection.h).max(top);
-        }
-    }
-
-    /// Starts a drag from the current pointer position.
     fn start_drag(&mut self, x: f32, y: f32) {
-        let handle = self.handle_at(x, y);
-        self.grab = match handle {
-            Handle::None => Grab::Move(x - self.selection.x, y - self.selection.y),
-            h => Grab::Resize(h),
+        if self.capture_monitor.is_none() {
+            let monitor = unsafe {
+                MonitorFromPoint(
+                    POINT {
+                        x: x as i32,
+                        y: y as i32,
+                    },
+                    MONITOR_DEFAULTTONEAREST,
+                )
+            };
+            if monitor.0.is_null() {
+                return;
+            }
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+                return;
+            }
+            self.capture_monitor = Some((monitor, info.rcMonitor));
+        }
+
+        let too_small = self.selection.w < MIN_SELECTION || self.selection.h < MIN_SELECTION;
+        let near_edge = (x - self.selection.x).abs() <= 14.0
+            || (x - self.selection.right()).abs() <= 14.0
+            || (y - self.selection.y).abs() <= 14.0
+            || (y - self.selection.bottom()).abs() <= 14.0;
+        self.grab = if too_small {
+            Grab::Create
+        } else if near_edge {
+            Grab::Resize
+        } else if self.selection.contains(x, y) {
+            Grab::Move(x - self.selection.x, y - self.selection.y)
+        } else {
+            Grab::Create
         };
         self.drag_start = Some((x, y));
     }
 
-    /// Updates the selection during a drag.
+    fn clamp_to_monitor(&mut self) {
+        let bounds = self.bounds();
+        let left = bounds.left as f32;
+        let top = bounds.top as f32;
+        let width = (bounds.right - bounds.left).max(1) as f32;
+        let height = (bounds.bottom - bounds.top).max(1) as f32;
+        self.selection.w = self.selection.w.clamp(0.0, width);
+        self.selection.h = self.selection.h.clamp(0.0, height);
+        self.selection.x = self
+            .selection
+            .x
+            .clamp(left, left + width - self.selection.w);
+        self.selection.y = self.selection.y.clamp(top, top + height - self.selection.h);
+    }
+
     fn drag_to(&mut self, x: f32, y: f32) {
         let Some((start_x, start_y)) = self.drag_start else {
             return;
         };
-        let dx = x - start_x;
-        let dy = y - start_y;
         match self.grab {
-            Grab::Move(ox, oy) => {
-                self.selection.x = (start_x - ox) + dx;
-                self.selection.y = (start_y - oy) + dy;
-                self.clamp_to_screen();
+            Grab::Create => {
+                let bounds = self.bounds();
+                let x2 = x.clamp(bounds.left as f32, bounds.right as f32);
+                let y2 = y.clamp(bounds.top as f32, bounds.bottom as f32);
+                let sx = start_x.clamp(bounds.left as f32, bounds.right as f32);
+                let sy = start_y.clamp(bounds.top as f32, bounds.bottom as f32);
+                self.selection =
+                    Rect::new(sx.min(x2), sy.min(y2), (x2 - sx).abs(), (y2 - sy).abs());
             }
-            Grab::Resize(handle) => {
-                let mut new = self.selection;
-                match handle {
-                    Handle::TopLeft => {
-                        new.x = (start_x + dx).min(new.right() - MIN_SELECTION);
-                        new.y = (start_y + dy).min(new.bottom() - MIN_SELECTION);
-                        new.w = new.right() - new.x;
-                        new.h = new.bottom() - new.y;
-                    }
-                    Handle::Top => {
-                        new.y = (start_y + dy).min(new.bottom() - MIN_SELECTION);
-                        new.h = new.bottom() - new.y;
-                    }
-                    Handle::TopRight => {
-                        new.w = (start_x + dx - new.x).max(MIN_SELECTION);
-                        new.y = (start_y + dy).min(new.bottom() - MIN_SELECTION);
-                        new.h = new.bottom() - new.y;
-                    }
-                    Handle::Right => {
-                        new.w = (start_x + dx - new.x).max(MIN_SELECTION);
-                    }
-                    Handle::BottomRight => {
-                        new.w = (start_x + dx - new.x).max(MIN_SELECTION);
-                        new.h = (start_y + dy - new.y).max(MIN_SELECTION);
-                    }
-                    Handle::Bottom => {
-                        new.h = (start_y + dy - new.y).max(MIN_SELECTION);
-                    }
-                    Handle::BottomLeft => {
-                        new.x = (start_x + dx).min(new.right() - MIN_SELECTION);
-                        new.w = new.right() - new.x;
-                        new.h = (start_y + dy - new.y).max(MIN_SELECTION);
-                    }
-                    Handle::Left => {
-                        new.x = (start_x + dx).min(new.right() - MIN_SELECTION);
-                        new.w = new.right() - new.x;
-                    }
-                    Handle::None => {}
+            Grab::Move(offset_x, offset_y) => {
+                self.selection.x = x - offset_x;
+                self.selection.y = y - offset_y;
+                self.clamp_to_monitor();
+            }
+            Grab::Resize => {
+                let old = self.selection;
+                let bounds = self.bounds();
+                let x = x.clamp(bounds.left as f32, bounds.right as f32);
+                let y = y.clamp(bounds.top as f32, bounds.bottom as f32);
+                let near_left = (start_x - old.x).abs() <= 14.0;
+                let near_right = (start_x - old.right()).abs() <= 14.0;
+                let near_top = (start_y - old.y).abs() <= 14.0;
+                let near_bottom = (start_y - old.bottom()).abs() <= 14.0;
+                let mut left = old.x;
+                let mut top = old.y;
+                let mut right = old.right();
+                let mut bottom = old.bottom();
+                if near_left {
+                    left = x.min(right - MIN_SELECTION);
+                } else if near_right {
+                    right = x.max(left + MIN_SELECTION);
                 }
-                self.selection = new;
-                self.clamp_to_screen();
+                if near_top {
+                    top = y.min(bottom - MIN_SELECTION);
+                } else if near_bottom {
+                    bottom = y.max(top + MIN_SELECTION);
+                }
+                self.selection = Rect::new(left, top, right - left, bottom - top);
+                self.clamp_to_monitor();
             }
+            Grab::None => {}
         }
     }
 
-    /// Ends a drag.
-    fn end_drag(&mut self) {
+    fn finish_drag(&mut self) {
         self.drag_start = None;
         self.grab = Grab::None;
     }
 
-    /// Confirms the selection if it is large enough.
     fn confirm(&mut self) {
-        if self.selection.w >= MIN_SELECTION && self.selection.h >= MIN_SELECTION {
-            self.confirmed = Some(self.selection);
-        }
+        self.confirmed = self.capture_monitor.is_some()
+            && self.selection.w >= MIN_SELECTION
+            && self.selection.h >= MIN_SELECTION;
         self.running = false;
     }
 
-    /// Cancels the picker.
     fn cancel(&mut self) {
+        self.confirmed = false;
         self.running = false;
     }
 
-    /// Closes the overlay window and restores focus.
+    fn paint(&self, dc: HDC) {
+        let bounds = RECT {
+            left: 0,
+            top: 0,
+            right: self.virtual_screen.right - self.virtual_screen.left,
+            bottom: self.virtual_screen.bottom - self.virtual_screen.top,
+        };
+        unsafe {
+            let background = CreateSolidBrush(COLORREF(0x00202024));
+            let _ = FillRect(dc, &bounds, background);
+            let _ = DeleteObject(background.into());
+
+            if self.selection.w >= 1.0 && self.selection.h >= 1.0 {
+                let selected = RECT {
+                    left: (self.selection.x - self.virtual_screen.left as f32) as i32,
+                    top: (self.selection.y - self.virtual_screen.top as f32) as i32,
+                    right: (self.selection.right() - self.virtual_screen.left as f32) as i32,
+                    bottom: (self.selection.bottom() - self.virtual_screen.top as f32) as i32,
+                };
+                let outline = CreateSolidBrush(COLORREF(0x00E7C56A));
+                let _ = FrameRect(dc, &selected, outline);
+                let _ = DeleteObject(outline.into());
+            }
+        }
+    }
+
     fn close(&mut self) {
+        if self.hwnd.0.is_null() {
+            return;
+        }
         unsafe {
             let _ = ReleaseCapture();
+            let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
             let _ = DestroyWindow(self.hwnd);
             if !self.previous_front.is_invalid() {
                 let _ = SetForegroundWindow(self.previous_front);
             }
         }
+        self.hwnd = HWND::default();
     }
+
+    fn run(&mut self) -> Result<Option<RegionSelection>, windows::core::Error> {
+        unsafe {
+            SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self as *mut Self as isize);
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(self.hwnd);
+            let _ = SetFocus(Some(self.hwnd));
+            SetCapture(self.hwnd);
+        }
+
+        let mut message = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+        loop {
+            if !self.running {
+                break;
+            }
+            let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
+            if result.0 <= 0 {
+                break;
+            }
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+
+        let selected = if self.confirmed {
+            self.capture_monitor
+                .map(|(monitor, monitor_rect)| RegionSelection {
+                    monitor: monitor.0 as isize,
+                    monitor_rect,
+                    rect: self.selection,
+                })
+        } else {
+            None
+        };
+        self.close();
+        Ok(selected)
+    }
+
+    unsafe extern "system" fn wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        _lparam: LPARAM,
+    ) -> LRESULT {
+        let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut PickerState };
+        if ptr.is_null() {
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, _lparam) };
+        }
+        let state = unsafe { &mut *ptr };
+        match msg {
+            WM_MOUSEMOVE => {
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                unsafe {
+                    let _ = TrackMouseEvent(&mut track);
+                }
+                if state.drag_start.is_some() {
+                    let (x, y) = state.pointer();
+                    state.drag_to(x, y);
+                    unsafe {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = state.pointer();
+                state.start_drag(x, y);
+                unsafe {
+                    SetCapture(hwnd);
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                if state.drag_start.is_some() {
+                    let (x, y) = state.pointer();
+                    state.drag_to(x, y);
+                    state.finish_drag();
+                    unsafe {
+                        let _ = ReleaseCapture();
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_RBUTTONDOWN => {
+                state.cancel();
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_KEYDOWN if wparam.0 as u32 == VK_ESCAPE.0 as u32 => {
+                state.cancel();
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_KEYDOWN if wparam.0 as u32 == VK_RETURN.0 as u32 => {
+                state.confirm();
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
+                }
+                LRESULT(0)
+            }
+            WM_SETCURSOR => {
+                if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_CROSS) } {
+                    unsafe {
+                        SetCursor(Some(cursor));
+                    }
+                }
+                LRESULT(1)
+            }
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                let dc = unsafe { BeginPaint(hwnd, &mut paint) };
+                state.paint(dc);
+                unsafe {
+                    let _ = EndPaint(hwnd, &paint);
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                // The active GetMessage loop observes this state immediately
+                // after DispatchMessage returns. Do not post WM_QUIT here:
+                // the same thread is reused by WGC after the picker closes.
+                state.running = false;
+                LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, _lparam) },
+        }
+    }
+}
+
+impl Drop for PickerState {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+/// Opens the native area selector. Enter confirms; Escape or right-click cancels.
+pub fn select_region() -> Result<Option<RegionSelection>, windows::core::Error> {
+    PickerState::new()?.run()
 }

@@ -117,7 +117,7 @@ pub fn draw(
     let head = PAD + 28.0 + 8.0;
     let note = widget
         .in_depth()
-        .then(|| crate::modules::clocks::depth_note(ui, at, bounds))
+        .then(|| crate::modules::depth::note(ui, at, bounds))
         .flatten();
     // Once off screen, to know its height; nothing of it can be pressed.
     let before = ui.hits.len();
@@ -256,51 +256,59 @@ fn rows(
     }
     select_row(ui, y, word("menu_background"), DeskList::Background);
     y += STEP;
-    if widget.kind == "clock" {
-        let action = Action::Desk(Desk::ToggleDepth(index));
-        switch(ui, x, y, word("depth"), widget.depth, action);
+    let action = Action::Desk(Desk::ToggleDepth(index));
+    switch(ui, x, y, word("depth"), widget.depth, action);
+    y += STEP;
+    if widget.in_depth() && crate::ui::still_wallpaper(ui.config, ui.state) {
+        let custom = matches!(&ui.state.depth_choice, Some((_, choice)) if choice.custom);
+        let half = (INNER - 6.0) / 2.0;
+        for (n, (name, by_hand)) in [("depth_auto", false), ("depth_custom", true)]
+            .into_iter()
+            .enumerate()
+        {
+            let r = Rect::new(x + n as f32 * (half + 6.0), y, half, ROW);
+            let action = Action::Desk(Desk::DepthByHand(by_hand));
+            chip(ui, r, word(name), custom == by_hand, action);
+        }
         y += STEP;
-        if let Some(note) = note {
-            ui.p.text(
-                word(note),
-                Rect::new(x, y - 5.0, INNER, 32.0),
-                TextStyle::new(11.5).weight(500.0).wrap(),
-                ui.pal.primary,
-            );
-            y += 32.0;
-        }
-        if widget.shows("date") {
-            let action = Action::Desk(Desk::ToggleDate(index));
-            switch(ui, x, y, word("date_free"), widget.date_free, action);
-            y += STEP;
-        }
+    }
+    if let Some(note) = note {
+        ui.p.text(
+            word(note),
+            Rect::new(x, y - 5.0, INNER, 32.0),
+            TextStyle::new(11.5).weight(500.0).wrap(),
+            ui.pal.primary,
+        );
+        y += 32.0;
+    }
+    if widget.kind == "clock" && widget.shows("date") {
+        let action = Action::Desk(Desk::ToggleDate(index));
+        switch(ui, x, y, word("date_free"), widget.date_free, action);
+        y += STEP;
     }
     y = colour(ui, x, y + 3.0, index, widget) + 10.0;
-    // A clock behind the wallpaper's subject stays flat, as the wallpaper.
-    if !widget.in_depth() {
-        y = section(ui, x, y, word("menu_tilt"));
-        let ways: [(&str, [i32; 5], f32, Turn); 2] = [
-            ("tilt_x", [-26, -14, 0, 14, 26], widget.tilt, Desk::SetTilt),
+    y = section(ui, x, y, word("menu_tilt"));
+    let ways: [(&str, [i32; 5], f32, Turn); 2] = [
+        ("tilt_x", [-26, -14, 0, 14, 26], widget.tilt, Desk::SetTilt),
+        (
+            "tilt_y",
+            [-22, -12, 0, 12, 22],
+            widget.tilt_y,
+            Desk::SetTiltY,
+        ),
+    ];
+    for (name, degrees, now, set) in ways {
+        label(ui, x, y, word(name));
+        let track = Rect::new(x + NAMES, y, INNER - NAMES, ROW);
+        let items = degrees.map(|d| {
             (
-                "tilt_y",
-                [-22, -12, 0, 12, 22],
-                widget.tilt_y,
-                Desk::SetTiltY,
-            ),
-        ];
-        for (name, degrees, now, set) in ways {
-            label(ui, x, y, word(name));
-            let track = Rect::new(x + NAMES, y, INNER - NAMES, ROW);
-            let items = degrees.map(|d| {
-                (
-                    format!("{d}°"),
-                    (now - d as f32).abs() < 0.5,
-                    Action::Desk(set(index, d)),
-                )
-            });
-            segments(ui, track, items);
-            y += STEP;
-        }
+                format!("{d}°"),
+                (now - d as f32).abs() < 0.5,
+                Action::Desk(set(index, d)),
+            )
+        });
+        segments(ui, track, items);
+        y += STEP;
     }
     let parts: &[(&str, bool)] = WIDGET_PARTS
         .iter()

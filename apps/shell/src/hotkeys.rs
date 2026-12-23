@@ -17,7 +17,7 @@
 //! kept from the hidden taskbar.
 //!
 //! Win+1 … Win+9 open the bar's apps, as Windows' taskbar would if it
-//! showed; Ctrl+Win+digit goes to a workspace.
+//! showed; Ctrl+Win+digit goes to a workspace. The settings can swap them.
 //!
 //! Win+Space goes to the shell while it shows the keyboard language, for its
 //! own switcher to answer instead of Windows'.
@@ -73,6 +73,8 @@ pub fn set_star_play(waiting: bool) {
 static VOLUME_KEYS: AtomicBool = AtomicBool::new(false);
 /// Win+Space changes the keyboard language through the shell.
 static LANGUAGE_KEY: AtomicBool = AtomicBool::new(false);
+/// See [`set_number_desktops`].
+static NUMBER_DESKTOPS: AtomicBool = AtomicBool::new(false);
 /// See [`set_numbers_shown`].
 static NUMBERS_SHOWN: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
@@ -109,6 +111,23 @@ pub fn language_key() -> bool {
 /// Whether the Windows key alone opens the shell's launcher.
 pub fn super_opens_launcher() -> bool {
     SUPER_TAP.load(Ordering::Relaxed)
+}
+
+/// Whether Win+digit goes to that desktop, and Ctrl+Win+digit to that app of
+/// the bar, instead of the other way round.
+pub fn set_number_desktops(enabled: bool) {
+    NUMBER_DESKTOPS.store(enabled, Ordering::Relaxed);
+}
+
+/// See [`set_number_desktops`].
+pub fn number_desktops() -> bool {
+    NUMBER_DESKTOPS.load(Ordering::Relaxed)
+}
+
+/// Whether Win+digit, with these keys too, goes to a desktop and not to an
+/// app. With Shift alone it always opens another window of the app.
+fn to_desktop(swapped: bool, ctrl: bool, shift: bool) -> bool {
+    if swapped { !ctrl && !shift } else { ctrl }
 }
 
 /// The bar's apps show their numbers: the Windows key was held to see them,
@@ -456,7 +475,7 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                     }
                 }
                 // Win+1 … Win+9: the bar's apps, as on Windows' taskbar, which
-                // is hidden. With Ctrl, workspaces.
+                // is hidden. With Ctrl, workspaces; or the other way round.
                 if (0x31..=0x39).contains(&vk.0) {
                     let repeat = SWALLOWED.load(Ordering::Relaxed) == vk.0;
                     // SAFETY: Reads key states.
@@ -465,7 +484,12 @@ unsafe fn keyboard_inner(code: i32, wparam: WPARAM, lparam: LPARAM) -> (LRESULT,
                         if !repeat {
                             let number = usize::from(vk.0 - 0x30);
                             SWALLOWED.store(vk.0, Ordering::Relaxed);
-                            if held(VK_CONTROL) {
+                            let linux = number_desktops();
+                            let desktop = to_desktop(linux, held(VK_CONTROL), held(VK_SHIFT));
+                            if desktop && linux {
+                                send_mask();
+                                events::push(Event::Hop(number - 1));
+                            } else if desktop {
                                 PENDING_WORKSPACE.store(number, Ordering::Relaxed);
                             } else {
                                 // Explorer never sees the digit: the release
@@ -628,6 +652,18 @@ impl Drop for Hooks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn number_keys_go_to_apps_or_desktops() {
+        // As they come: Win, Ctrl+Win, Shift+Win.
+        assert!(!to_desktop(false, false, false));
+        assert!(to_desktop(false, true, false));
+        assert!(!to_desktop(false, false, true));
+        // Swapped in the settings.
+        assert!(to_desktop(true, false, false));
+        assert!(!to_desktop(true, true, false));
+        assert!(!to_desktop(true, false, true));
+    }
 
     #[test]
     fn parses_shortcuts() {

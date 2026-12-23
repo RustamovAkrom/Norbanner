@@ -1,0 +1,500 @@
+//! The Control Center: one sheet with Keep Awake, the Screen Recorder, the
+//! saved recordings and the quick toggles.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use norbanner_core::geom::Rect;
+use norbanner_shell::quick_toggles::{ToggleKind, ToggleValue};
+use norbanner_theme::Color;
+
+use super::style::{BADGE, BUTTON, EDGE, GAP, Look, PAD, RADIUS};
+use crate::{
+    actions::Action,
+    icons,
+    render::paint::TextStyle,
+    screen_recorder::{RecorderSource, RecorderStatus, Recording},
+    state::SystemState,
+    ui::Ui,
+};
+
+/// A card's badge line, and the space before what follows it.
+const HEAD: f32 = BADGE;
+const STEP: f32 = 10.0;
+const HISTORY_HEAD: f32 = 22.0;
+const ROW: f32 = 34.0;
+const ROW_GAP: f32 = 4.0;
+const TITLE: f32 = 18.0;
+const TOGGLE: f32 = 44.0;
+const LABEL: f32 = 16.0;
+/// Recordings shown without scrolling.
+pub const RECORDINGS: usize = 3;
+
+const KEEP: f32 = PAD + HEAD + STEP + HEAD + PAD;
+/// The recorder's card without its recordings.
+const RECORDER: f32 = PAD + HEAD + STEP + BUTTON + PAD;
+const TOGGLES: f32 = PAD + TITLE + GAP + TOGGLE + 4.0 + LABEL + PAD;
+/// Everything but the recordings.
+const FIXED: f32 = KEEP + RECORDER + TOGGLES + 2.0 * GAP;
+
+const fn history_height(rows: usize) -> f32 {
+    STEP + HISTORY_HEAD + rows as f32 * ROW + (rows - 1) as f32 * ROW_GAP
+}
+
+/// The panel's height with nothing left out.
+pub const HEIGHT: f32 = 2.0 * EDGE + FIXED + history_height(RECORDINGS);
+
+/// How many recording rows fit in `content` high; `None` leaves the whole
+/// list out.
+fn history_rows(content: f32) -> Option<usize> {
+    let room = content - FIXED - STEP - HISTORY_HEAD;
+    let rows = ((room + ROW_GAP) / (ROW + ROW_GAP)).floor();
+    (rows >= 1.0).then(|| (rows as usize).min(RECORDINGS))
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+pub fn age(then: i64, now: i64) -> String {
+    let age = now.saturating_sub(then).max(0);
+    match age {
+        0..=59 => "now".into(),
+        60..=3599 => format!("{}m ago", age / 60),
+        3600..=86399 => format!("{}h ago", age / 3600),
+        _ => format!("{}d ago", age / 86400),
+    }
+}
+
+fn file_size(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    let mb = bytes as f64 / MB;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else if mb >= 1.0 {
+        format!("{mb:.0} MB")
+    } else {
+        format!("{} KB", (bytes / 1024).max(1))
+    }
+}
+
+fn clock(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    } else {
+        format!("{:02}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+fn row_of(area: Rect, y: f32, h: f32, count: usize) -> impl Iterator<Item = Rect> {
+    let w = ((area.w - GAP * (count as f32 - 1.0)) / count as f32).max(1.0);
+    (0..count).map(move |i| Rect::new(area.x + i as f32 * (w + GAP), y, w, h))
+}
+
+pub fn draw(ui: &mut Ui<'_, '_>, look: &Look, drawer: Rect, state: &SystemState) {
+    let area = look.area(ui, drawer);
+
+    let keep = Rect::new(area.x, area.y, area.w, KEEP);
+    look.card(ui, keep);
+    keep_awake(ui, look, keep.inset(PAD), state);
+
+    let rows = history_rows(area.h);
+    let height = RECORDER + rows.map_or(0.0, history_height);
+    let card = Rect::new(area.x, keep.bottom() + GAP, area.w, height);
+    look.card(ui, card);
+    recorder(ui, look, card.inset(PAD), rows, state);
+
+    let toggles = Rect::new(area.x, card.bottom() + GAP, area.w, TOGGLES);
+    look.card(ui, toggles);
+    quick(ui, look, toggles.inset(PAD), state);
+}
+
+/// A badge, a title and a line under it; `trailing` is kept free at the right.
+fn head(
+    ui: &mut Ui<'_, '_>,
+    look: &Look,
+    line: Rect,
+    (glyph, active): (char, bool),
+    title: &str,
+    (status, colour): (&str, Color),
+    trailing: f32,
+) {
+    let font = ui.t.font.small;
+    look.badge(ui, Rect::new(line.x, line.y, BADGE, BADGE), glyph, active);
+    let x = line.x + BADGE + 12.0;
+    let w = (line.right() - x - trailing).max(1.0);
+    ui.p.text(
+        title,
+        Rect::new(x, line.y + 2.0, w, 19.0),
+        TextStyle::new(font).weight(600.0),
+        look.text,
+    );
+    ui.p.text(
+        status,
+        Rect::new(x, line.y + 21.0, w, 17.0),
+        TextStyle::new(font * 0.82),
+        colour,
+    );
+}
+
+fn keep_awake(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, state: &SystemState) {
+    let sleep = state.keep_awake.prevent_sleep;
+    let display = state.keep_awake.keep_display_on;
+    let lines = [
+        (
+            icons::BEDTIME,
+            "Keep awake",
+            sleep,
+            ("Preventing sleep mode", "Normal power management"),
+            Action::KeepAwakeSleep(!sleep),
+        ),
+        (
+            icons::BRIGHTNESS_HIGH,
+            "Keep display on",
+            display,
+            ("The display stays on", "The display may turn off"),
+            Action::KeepAwakeDisplay(!display),
+        ),
+    ];
+    for (i, (glyph, title, on, (yes, no), action)) in lines.into_iter().enumerate() {
+        let line = Rect::new(area.x, area.y + i as f32 * (HEAD + STEP), area.w, HEAD);
+        let status = if state.keep_awake_failed {
+            ("Windows refused · try again", look.error)
+        } else {
+            (if on { yes } else { no }, look.dim)
+        };
+        head(ui, look, line, (glyph, on), title, status, 56.0);
+        let track = Rect::new(line.right() - 46.0, line.y + 7.0, 46.0, 26.0);
+        look.switch(ui, track, on, action);
+    }
+}
+
+fn recorder(
+    ui: &mut Ui<'_, '_>,
+    look: &Look,
+    area: Rect,
+    rows: Option<usize>,
+    state: &SystemState,
+) {
+    use RecorderStatus::*;
+    let font = ui.t.font.small;
+    let recorder = &state.recorder;
+    let source = match recorder.source {
+        RecorderSource::Display => "screen",
+        RecorderSource::Window => "window",
+        RecorderSource::Region => "region",
+    };
+    let (status, colour) = match recorder.status {
+        Idle | Cancelled => ("Ready".to_string(), look.dim),
+        Starting => (format!("Choosing a {source}…"), look.dim),
+        Recording => (format!("Recording the {source}"), look.dim),
+        Paused => ("Paused".to_string(), look.dim),
+        Finalizing => ("Saving…".to_string(), look.dim),
+        Completed => ("Recording saved".to_string(), look.accent),
+        Failed => (
+            recorder.error.as_ref().map_or_else(
+                || "Recording failed".to_string(),
+                |error| format!("Failed: {error}"),
+            ),
+            look.error,
+        ),
+    };
+    let live = matches!(recorder.status, Recording | Paused);
+    let line = Rect::new(area.x, area.y, area.w, HEAD);
+    head(
+        ui,
+        look,
+        line,
+        (icons::MOVIE, live),
+        "Screen recorder",
+        (&status, colour),
+        0.0,
+    );
+
+    let y = line.bottom() + STEP;
+    let pill = Rect::new(area.x, y, area.w, BUTTON);
+    match recorder.status {
+        Idle | Completed | Cancelled | Failed => {
+            let sources = [
+                ("Screen", RecorderSource::Display),
+                ("Window", RecorderSource::Window),
+                ("Region", RecorderSource::Region),
+            ];
+            for ((label, source), rect) in sources.into_iter().zip(row_of(area, y, BUTTON, 3)) {
+                look.button(ui, rect, None, label, Action::ScreenRecorderStart(source));
+            }
+        }
+        Recording | Paused => {
+            let paused = recorder.status == Paused;
+            // REC or PAUSED, and how long it has run.
+            let (word, fill, ink) = if paused {
+                ("PAUSED", look.tonal, look.on_tonal)
+            } else {
+                ("REC", look.error, look.on_error)
+            };
+            let style = TextStyle::new(font * 0.78).weight(700.0);
+            let (w, _) = ui.p.measure(word, style);
+            let chip = Rect::new(area.x, y + 6.0, w.ceil() + 20.0, 24.0);
+            ui.p.rect(chip, 12.0, fill);
+            ui.p.text(word, chip, style.center(), ink);
+            let side = BUTTON;
+            let discard = Rect::new(area.right() - side, y, side, side);
+            let stop = Rect::new(discard.x - GAP - side, y, side, side);
+            let pause = Rect::new(stop.x - GAP - side, y, side, side);
+            ui.p.text(
+                &clock(recorder.elapsed.as_secs()),
+                Rect::new(
+                    chip.right() + 10.0,
+                    y,
+                    (pause.x - chip.right() - 16.0).max(1.0),
+                    BUTTON,
+                ),
+                TextStyle::new(font * 1.05).weight(700.0),
+                look.text,
+            );
+            let (glyph, action) = if paused {
+                (icons::PLAY_ARROW, Action::ScreenRecorderResume)
+            } else {
+                (icons::PAUSE, Action::ScreenRecorderPause)
+            };
+            look.round(ui, pause, glyph, look.tonal, look.on_tonal, action);
+            look.round(
+                ui,
+                stop,
+                icons::CHECK,
+                look.accent,
+                look.on_accent,
+                Action::ScreenRecorderStop,
+            );
+            look.round(
+                ui,
+                discard,
+                icons::DELETE,
+                look.tile,
+                look.error,
+                Action::ScreenRecorderCancel,
+            );
+        }
+        Starting => look.button(
+            ui,
+            pill,
+            Some(icons::CLOSE),
+            "Cancel",
+            Action::ScreenRecorderCancel,
+        ),
+        Finalizing => ui.p.text(
+            "Writing the video file…",
+            pill,
+            TextStyle::new(font * 0.9).center(),
+            look.dim,
+        ),
+    }
+    if let Some(rows) = rows {
+        history(ui, look, area, pill.bottom() + STEP, rows, state);
+    }
+}
+
+fn history(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, y: f32, rows: usize, state: &SystemState) {
+    let font = ui.t.font.small;
+    ui.p.text(
+        "Recordings",
+        Rect::new(area.x, y, area.w - 30.0, HISTORY_HEAD),
+        TextStyle::new(font * 0.9).weight(600.0),
+        look.dim,
+    );
+    ui.icon_button(
+        Rect::new(area.right() - 24.0, y - 1.0, 24.0, 24.0),
+        icons::FOLDER,
+        16.0,
+        0.0,
+        None,
+        look.dim,
+        Action::OpenRecordingsFolder,
+    );
+    let y = y + HISTORY_HEAD;
+    let message = |ui: &mut Ui<'_, '_>, text: &str, colour| {
+        ui.p.text(
+            text,
+            Rect::new(area.x, y, area.w, ROW),
+            TextStyle::new(font * 0.85),
+            colour,
+        );
+    };
+    match &state.recordings {
+        None => message(ui, "Loading…", look.dim),
+        Some(Err(error)) => message(ui, error, look.error),
+        Some(Ok(found)) if found.is_empty() => message(ui, "No recordings yet", look.dim),
+        Some(Ok(found)) => {
+            let now = now_unix();
+            for (i, recording) in found.iter().take(rows).enumerate() {
+                let rect = Rect::new(area.x, y + i as f32 * (ROW + ROW_GAP), area.w, ROW);
+                recording_row(ui, look, rect, recording, now);
+            }
+        }
+    }
+}
+
+fn recording_row(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, item: &Recording, now: i64) {
+    let font = ui.t.font.small;
+    ui.p.rect(rect, RADIUS, look.tile);
+    let when = match age(item.modified, now).as_str() {
+        "now" => "Just recorded".to_string(),
+        ago => format!("Recorded {ago}"),
+    };
+    let words = (rect.w - 12.0 - 68.0).max(1.0);
+    let style = TextStyle::new(font * 0.85).weight(600.0);
+    let (w, _) = ui.p.measure(&when, style);
+    ui.p.text(
+        &when,
+        Rect::new(rect.x + 12.0, rect.y, words, rect.h),
+        style,
+        look.text,
+    );
+    ui.p.text(
+        &file_size(item.bytes),
+        Rect::new(
+            rect.x + 20.0 + w,
+            rect.y,
+            (words - w - 8.0).max(1.0),
+            rect.h,
+        ),
+        TextStyle::new(font * 0.76),
+        look.dim,
+    );
+    let show = Rect::new(rect.right() - 32.0, rect.y + 3.0, 28.0, 28.0);
+    let play = Rect::new(show.x - 30.0, show.y, 28.0, 28.0);
+    for (at, glyph, action) in [
+        (play, icons::PLAY_ARROW, Action::OpenPath(item.path.clone())),
+        (
+            show,
+            icons::FOLDER,
+            Action::ShowRecording(item.path.clone()),
+        ),
+    ] {
+        ui.icon_button(at, glyph, 16.0, 0.0, None, look.text, action);
+    }
+}
+
+fn quick(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, state: &SystemState) {
+    let font = ui.t.font.small;
+    ui.p.text(
+        "Quick toggles",
+        Rect::new(area.x, area.y, area.w, TITLE),
+        TextStyle::new(font * 0.95).weight(600.0),
+        look.text,
+    );
+    let kinds = [
+        ToggleKind::Wifi,
+        ToggleKind::Bluetooth,
+        ToggleKind::Microphone,
+        ToggleKind::Focus,
+        ToggleKind::WindowsSettings,
+    ];
+    let cells = row_of(area, area.y + TITLE + GAP, TOGGLE, kinds.len());
+    for (kind, rect) in kinds.into_iter().zip(cells) {
+        toggle(ui, look, rect, kind, state, font);
+    }
+}
+
+fn toggle(
+    ui: &mut Ui<'_, '_>,
+    look: &Look,
+    rect: Rect,
+    kind: ToggleKind,
+    state: &SystemState,
+    font: f32,
+) {
+    let view = state.quick_toggles.view(kind);
+    let on = matches!(view.value, ToggleValue::State { on: true });
+    let off = matches!(view.value, ToggleValue::State { on: false });
+    let gone = matches!(view.value, ToggleValue::Unavailable);
+    let (glyph, label) = match kind {
+        ToggleKind::Wifi if off || gone => (icons::WIFI_OFF, "Wi-Fi"),
+        ToggleKind::Wifi => (icons::SIGNAL_WIFI_4_BAR, "Wi-Fi"),
+        ToggleKind::Bluetooth if off || gone => (icons::BLUETOOTH_DISABLED, "Bluetooth"),
+        ToggleKind::Bluetooth => (icons::BLUETOOTH, "Bluetooth"),
+        ToggleKind::Microphone => (icons::MIC, "Mic"),
+        ToggleKind::Focus => (icons::BEDTIME, "Focus"),
+        ToggleKind::WindowsSettings => (icons::SETTINGS, "Settings"),
+    };
+    let fade = if gone { 0.45 } else { 1.0 };
+    // A pill when off; its corners tighten and it fills when on.
+    let radius = if on { RADIUS } else { rect.h / 2.0 };
+    ui.p.rect(
+        rect,
+        radius,
+        if on {
+            look.accent
+        } else {
+            look.tile.fade(fade)
+        },
+    );
+    let ink = if on {
+        look.on_accent
+    } else {
+        look.text.fade(fade)
+    };
+    if !view.busy && !gone {
+        ui.button(rect, radius, ink, Action::QuickToggle(kind));
+    }
+    let (cx, cy) = rect.center();
+    ui.p.icon(
+        if view.busy { icons::CACHED } else { glyph },
+        cx,
+        cy,
+        21.0,
+        if on { 1.0 } else { 0.0 },
+        ink,
+    );
+    // A shortcut opens Windows' own page: it has no state to show.
+    if matches!(view.value, ToggleValue::SettingsShortcut) {
+        ui.p.icon(
+            icons::OPEN_IN_NEW,
+            rect.right() - 11.0,
+            rect.y + 11.0,
+            9.0,
+            0.0,
+            look.dim,
+        );
+    }
+    let (words, colour) = if view.failed {
+        ("Failed", look.error)
+    } else {
+        (label, look.dim.fade(fade))
+    };
+    ui.p.text(
+        words,
+        Rect::new(rect.x - 3.0, rect.bottom() + 4.0, rect.w + 6.0, LABEL),
+        TextStyle::new(font * 0.74).weight(600.0).center(),
+        colour,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recordings_give_way_on_short_screens() {
+        let full = HEIGHT - 2.0 * EDGE;
+        assert_eq!(history_rows(full), Some(RECORDINGS));
+        assert_eq!(history_rows(full - ROW), Some(RECORDINGS - 1));
+        assert_eq!(history_rows(FIXED), None);
+    }
+
+    #[test]
+    fn times_and_sizes_are_short() {
+        assert_eq!(clock(65), "01:05");
+        assert_eq!(clock(3_661), "1:01:01");
+        assert_eq!(age(100, 130), "now");
+        assert_eq!(age(0, 7_200), "2h ago");
+        assert_eq!(file_size(5 * 1024 * 1024), "5 MB");
+        assert_eq!(file_size(10), "1 KB");
+    }
+}

@@ -5,7 +5,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { Card, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
@@ -238,12 +238,14 @@ export function App() {
 
   // A preview of the logo the bar shows, when it is the user's own image.
   const logoPath = config?.bar.logo ?? "";
+  const logoFit = config?.bar.logoFit ?? "cover";
+  const logoRounding = config?.bar.logoRounding ?? 30;
   useEffect(() => {
     let alive = true;
     if (!logoPath) { setCustomLogo(null); return; }
-    logoPreview(logoPath).then((uri) => { if (alive) setCustomLogo(uri); }).catch(() => { if (alive) setCustomLogo(null); });
+    logoPreview(logoPath, logoFit === "cover").then((uri) => { if (alive) setCustomLogo(uri); }).catch(() => { if (alive) setCustomLogo(null); });
     return () => { alive = false; };
-  }, [logoPath]);
+  }, [logoPath, logoFit]);
 
   // The window wears the colours the shell will use.
   const theme = config?.theme;
@@ -395,7 +397,7 @@ export function App() {
     { section: "bar", label: t.barSize, target: "bar-position", keywords: "bar size tamano barra" },
     { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
     { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size tamaño iconos barra pequeño mediano grande small large" },
-    { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen" },
+    { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen avatar redondeado circulo rounded circle" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
     { section: "bar", label: t.clock, target: "bar-clock", keywords: "clock reloj hora time" },
@@ -480,6 +482,7 @@ export function App() {
     { section: "wallpaper", label: t.wallpaperAnimated, hint: t.wallpaperAnimatedHint, target: "wallpaper-animated", keywords: "live animated video gif mp4 animado vivo fondo" },
     { section: "shortcuts", label: t.launcher, target: "shortcut-main", keywords: "hotkey shortcut atajo tecla windows super launcher lanzador" },
     { section: "shortcuts", label: t.session, target: "shortcut-main", keywords: "hotkey shortcut atajo sesion session" },
+    { section: "shortcuts", label: t.winNumbers, target: "shortcut-main", keywords: "linux win windows number numero 1 2 3 4 desktop escritorio workspace app ventana atajo shortcut" },
     ...Object.entries(t.commandNames as Record<string, string>).map(([id, label]) => ({
       section: "shortcuts" as Section, label, target: "shortcut-commands", keywords: `shortcut hotkey command atajo tecla comando ${id}`,
     })),
@@ -922,11 +925,15 @@ export function App() {
       </Card>
       <Card id="bar-logo" title={t.barLogo}>
         <div className="logo-picker">
-          <img className={config.bar.logo && customLogo ? "logo-preview" : "logo-preview brand-logo"}
-            src={config.bar.logo ? customLogo ?? norbannerLogo : norbannerLogo} alt="" />
+          {config.bar.logo && customLogo ? (
+            <img className="logo-preview" src={customLogo} alt=""
+              style={{ borderRadius: `${logoRounding / 2}%`, objectFit: logoFit }} />
+          ) : <img className="logo-preview brand-logo" src={norbannerLogo} alt="" />}
           <div className="logo-text">
             <span className="row-label">{config.bar.logo ? t.logoCustom : t.logoDefault}</span>
-            <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>{config.bar.logo || t.barLogoHint}</span>
+            <span className={config.bar.logo ? "row-hint logo-path" : "row-hint"} title={config.bar.logo || undefined}>
+              {config.bar.logo ? config.bar.logo.split(/[\\/]/).pop() : t.barLogoHint}
+            </span>
           </div>
           <div className="logo-actions">
             {config.bar.logo ? (
@@ -938,6 +945,28 @@ export function App() {
             </button>
           </div>
         </div>
+        {config.bar.logo ? (
+          <>
+            <Row label={t.logoFit} hint={t.logoFitHint}>
+              <Segmented<LogoFit> label={t.logoFit} value={logoFit}
+                options={[{ value: "cover", label: t.logoFitCover }, { value: "contain", label: t.logoFitContain }]}
+                onChange={(next) => change({ bar: { logoFit: next } })} />
+            </Row>
+            <Row label={t.logoShape}>
+              <Segmented label={t.logoShape} value={String(logoRounding)}
+                options={[
+                  { value: "0", label: t.logoShapeSquare },
+                  { value: "30", label: t.logoShapeRounded },
+                  { value: "100", label: t.logoShapeCircle },
+                ]}
+                onChange={(next) => change({ bar: { logoRounding: Number(next) } })} />
+            </Row>
+            <Row label={t.logoRounding}>
+              <Slider label={t.logoRounding} min={0} max={100} unit="%" value={logoRounding}
+                onChange={(next) => change({ bar: { logoRounding: next } })} />
+            </Row>
+          </>
+        ) : null}
       </Card>
       <Card id="bar-scroll" title={t.scroll}>
         <Row label={t.scrollWorkspaces}>
@@ -955,6 +984,55 @@ export function App() {
       </Card>
     </>,
     panels: <>
+      <Card id="control-center" title="Control Center" hint="Keep Awake, Screen Recorder and Quick Toggles in one corner; notifications in the corner above or below it.">
+        <Row label="Enabled">
+          <Toggle label="Control Center" checked={config.controlCenter?.enabled ?? true}
+            onChange={(enabled) => change({ controlCenter: { enabled } })} />
+        </Row>
+        <Row label="Notification Center">
+          <Toggle label="Notification Center" checked={config.quickActions?.notificationsEnabled ?? true}
+            onChange={(notificationsEnabled) => change({ quickActions: { notificationsEnabled } })} />
+        </Row>
+        <SubRow open label="Screen corner" stacked>
+          <Segmented<"topLeft" | "topRight" | "bottomLeft" | "bottomRight"> label="Screen corner"
+            value={config.controlCenter?.corner ?? "bottomRight"}
+            options={[
+              { value: "topLeft", label: "Top left" },
+              { value: "topRight", label: "Top right" },
+              { value: "bottomLeft", label: "Bottom left" },
+              { value: "bottomRight", label: "Bottom right" },
+            ]}
+            onChange={(corner) => change({ controlCenter: { corner } })} />
+        </SubRow>
+        <SubRow open label="Appearance" stacked>
+          <VisualChoices label="Appearance" hideLabel columns={3}
+            value={config.controlCenter?.style ?? "theme"}
+            options={[
+              { value: "theme", label: "Norbanner theme", preview: <Glyph name="sparkles" size={20} /> },
+              { value: "glassLight", label: "Glass Light", preview: <Glyph name="sun" size={20} /> },
+              { value: "glassDark", label: "Glass Dark", preview: <Glyph name="eye" size={20} /> },
+              { value: "white", label: "White", preview: <Glyph name="sparkles" size={20} /> },
+              { value: "neon", label: "Neon", preview: <Glyph name="bolt" size={20} /> },
+            ]}
+            onChange={(style) => change({ controlCenter: { style } })} />
+        </SubRow>
+        <SubRow open={config.controlCenter?.enabled ?? true} label="Horizontal offset">
+          <Slider label="Horizontal offset" unit=" px" min={0} max={400} value={config.controlCenter?.offsetX ?? 0}
+            onChange={(offsetX) => change({ controlCenter: { offsetX } })} />
+        </SubRow>
+        <SubRow open={config.controlCenter?.enabled ?? true} label="Vertical offset">
+          <Slider label="Vertical offset" unit=" px" min={0} max={400} value={config.controlCenter?.offsetY ?? 0}
+            onChange={(offsetY) => change({ controlCenter: { offsetY } })} />
+        </SubRow>
+        <SubRow open label="Open delay">
+          <Stepper label="Open delay" min={180} max={1200} step={50} value={config.controlCenter?.openDelay ?? 280}
+            format={(v) => `${v} ms`} onChange={(openDelay) => change({ controlCenter: { openDelay } })} />
+        </SubRow>
+        <SubRow open label="Hide delay">
+          <Stepper label="Hide delay" min={400} max={2500} step={100} value={config.controlCenter?.hideDelay ?? 850}
+            format={(v) => `${v} ms`} onChange={(hideDelay) => change({ controlCenter: { hideDelay } })} />
+        </SubRow>
+      </Card>
       <Card id="session" title={t.session}>
         <Row label={t.enabled} hint={t.sessionHint}>
           <Toggle label={t.session} checked={config.session.enabled}
@@ -1012,6 +1090,29 @@ export function App() {
             ]}
             onChange={(performanceStyle) => change({ dashboard: { performanceStyle: performanceStyle as "rings" | "tiles" | "caelestia" } })} />
         </Row>
+        {([
+          ["performanceCards", t.performanceCards, t.performanceCardsHint, [
+            ["cpu", t.cardCpu], ["memory", t.cardMemory], ["storage", t.cardStorage],
+            ["network", t.cardNetwork], ["battery", t.cardBattery],
+          ]],
+          ["weatherSections", t.weatherParts, undefined, [
+            ["details", t.weatherDetails], ["hourly", t.weatherHourly], ["forecast", t.weatherForecast],
+          ]],
+        ] as const).map(([field, title, hint, parts]) => {
+          const chosen: string[] = config.dashboard[field] ?? parts.map(([id]) => id);
+          return <SubRow key={field} open={config.dashboard.enabled} label={title} hint={hint} stacked>
+            <div className="dashboard-sections">
+              {parts.map(([id, label]) => (
+                <Row key={id} label={label}>
+                  <Toggle label={label} checked={chosen.includes(id)}
+                    onChange={(next) => change({ dashboard: { [field]: next
+                      ? [...chosen, id]
+                      : chosen.filter((part) => part !== id) } })} />
+                </Row>
+              ))}
+            </div>
+          </SubRow>;
+        })}
         <SubRow open={config.dashboard.enabled} label={t.dashboardWidgets} hint={t.dashboardWidgetsHint} stacked>
           <div className="dashboard-sections">
             {([
@@ -1222,6 +1323,11 @@ export function App() {
           <Select label={t.session} value={config.session.hotkey}
             options={withCurrent(["ctrl+alt+end", "ctrl+alt+home", "none"], config.session.hotkey).map((value) => ({ value, label: hotkeyLabel(value) }))}
             onChange={(hotkey) => change({ session: { hotkey } })} />
+        </Row>
+        <Row label={t.winNumbers} hint={config.launcher.winNumbers === "desktops" ? t.winNumbersDesktopsHint : t.winNumbersAppsHint}>
+          <Segmented<"apps" | "desktops"> label={t.winNumbers} value={config.launcher.winNumbers ?? "apps"}
+            options={[{ value: "apps", label: t.winNumbersApps }, { value: "desktops", label: t.winNumbersDesktops }]}
+            onChange={(winNumbers) => change({ launcher: { winNumbers } })} />
         </Row>
       </Card>
       <CommandShortcuts t={t} config={config} change={change} />

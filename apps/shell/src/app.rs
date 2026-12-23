@@ -83,6 +83,7 @@ use crate::{
     ui::{HitKind, Slider},
 };
 
+mod depth;
 mod desk;
 mod desk_icons;
 mod wallpaper;
@@ -144,6 +145,12 @@ const TIMER_KEYBOARD: usize = 41;
 const TIMER_LANGUAGE: usize = 42;
 /// Is the panel of Windows that came to the front its Start menu?
 const TIMER_START: usize = 43;
+/// A corner panel's dwell or dismissal delay ends.
+const TIMER_PANEL: usize = 47;
+/// Once a second while recording.
+const TIMER_RECORDER: usize = 48;
+/// A recording's outcome has been shown long enough.
+const TIMER_RECORDED: usize = 49;
 /// The Windows key held for a moment: the bar's apps show their numbers.
 const TIMER_NUMBERS: usize = 44;
 /// Start reaches the front a little before Windows says it is open.
@@ -212,16 +219,33 @@ enum Work {
     /// How a change to a device went: its id, whether it worked, and the
     /// words' key for when it did not.
     BluetoothDone(String, bool, &'static str),
+    /// Confirmed snapshots from the Quick Actions worker.
+    /// The saved recordings, or why they could not be listed.
+    Recordings(Result<Vec<crate::screen_recorder::Recording>, String>),
+    QuickToggles(
+        Vec<(
+            norbanner_shell::quick_toggles::ToggleKind,
+            norbanner_shell::quick_toggles::ToggleValue,
+        )>,
+    ),
+    /// Completion of one requested Quick Actions operation.
+    QuickToggleResult(
+        norbanner_shell::quick_toggles::ToggleKind,
+        Result<norbanner_shell::quick_toggles::ToggleValue, String>,
+    ),
     Brightness(isize, f32),
     Weather(Result<crate::weather::Report, String>),
     /// The bar's pins, rebuilt after `bar.pins` changed.
     Pins(Vec<norbanner_shell::pins::Pin>),
     /// An app to add to the bar's pins (asked for from its menu).
     Pinned(norbanner_shell::pins::Pin),
+    /// Shortcuts in the bar and what takes their place (see
+    /// `keep_shortcuts`).
+    Kept(Vec<(String, String)>),
     /// The wallpaper at the screens' size, for the desktop.
     Wallpaper(u64, norbanner_shell::icons::IconImage),
-    /// The subject of the wallpaper with that number, if it has one.
-    Subject(u32, Option<norbanner_shell::subject::Subject>),
+    /// What stands out in a wallpaper.
+    Subject(Box<depth::Found>),
     /// Claude Code's tokens and plan quota, for the Claude widget; a quota
     /// that could not be read keeps the last one.
     Claude(
@@ -244,6 +268,19 @@ enum Work {
     ),
 }
 
+/// Wakes the control window after a background worker has queued a result.
+fn notify_worker(control: isize) {
+    // SAFETY: Posting to a possibly destroyed window is harmless.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+            Some(HWND(control as *mut _)),
+            WM_WORKER,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    }
+}
+
 /// What the volume mixer's worker does, off the UI thread.
 enum MixerJob {
     /// Look again at the apps playing and the sound devices.
@@ -252,6 +289,14 @@ enum MixerJob {
     SetLevel(String, f32),
     /// Mute or unmute an app.
     SetMute(String, bool),
+}
+
+/// Work requested from the Quick Actions worker.
+enum QuickToggleJob {
+    Refresh,
+    Set(norbanner_shell::quick_toggles::ToggleKind, bool),
+    /// Lists the saved recordings.
+    Recordings,
 }
 
 unsafe extern "system" fn control_proc(
@@ -347,6 +392,10 @@ unsafe extern "system" fn win_event(
 ) {
     if object != OBJID_WINDOW.0 || child != 0 || hwnd.is_invalid() {
         return;
+    }
+    // An administrator prompt left in the taskbar Norbanner hides.
+    if matches!(event, EVENT_OBJECT_SHOW | EVENT_SYSTEM_MINIMIZESTART) {
+        norbanner_shell::elevation::raise_if_prompt(hwnd);
     }
     match event {
         // Windows' volume or brightness indicator: hidden at once, and
@@ -524,6 +573,18 @@ fn numbered(monitors: impl Iterator<Item = isize>) -> Vec<(isize, u32)> {
     list
 }
 
+/// Notes a screen's size and scale, to tell from the log what someone has.
+fn log_screen(rect: RECT, scale: f32) {
+    norbanner_shell::log::line(&format!(
+        "screen: {}x{} at {},{}, scale {:.0} %",
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+        rect.left,
+        rect.top,
+        scale * 100.0
+    ));
+}
+
 fn monitors() -> Vec<(isize, RECT, f32)> {
     unsafe extern "system" fn each(
         monitor: HMONITOR,
@@ -662,6 +723,20 @@ pub(super) fn pinnable_path(path: &str) -> bool {
         .any(|ext| lower.ends_with(ext))
 }
 
+/// Changes each id that has a new one in `kept`, without repeating any.
+fn replace_ids(ids: &mut Vec<String>, kept: &[(String, String)]) {
+    let old = std::mem::take(ids);
+    for id in old {
+        let new = kept
+            .iter()
+            .find(|(from, _)| *from == id)
+            .map_or(id, |(_, to)| to.clone());
+        if !ids.iter().any(|known| known.eq_ignore_ascii_case(&new)) {
+            ids.push(new);
+        }
+    }
+}
+
 /// Whether a full-screen app (a game, a presentation) is in front: the
 /// screen then shows it, not the wallpaper behind the card.
 fn full_screen_app() -> bool {
@@ -749,9 +824,9 @@ impl Drop for HiddenLayers {
 }
 
 /// The bar's logo: the image at `path` (any format Windows decodes, PNG
-/// with transparency included), or Norbanner's own when empty or unreadable.
-/// Requires COM on the calling thread.
-fn load_logo(path: &str) -> Option<Logo> {
+/// with transparency included) as a square, filled with `cover` or else whole;
+/// Norbanner's own when empty or unreadable. Requires COM on the calling thread.
+fn load_logo(path: &str, cover: bool) -> Option<Logo> {
     static BUNDLED: &[u8] = include_bytes!("../../../assets/brand/norbanner-1024.png");
     let path = Path::new(path.trim());
     let (frames, delays): (Vec<IconImage>, Vec<u32>) = if path.as_os_str().is_empty() {
@@ -768,40 +843,21 @@ fn load_logo(path: &str) -> Option<Logo> {
                 path.file_name().unwrap_or_default().display()
             ));
         }
-        let still = norbanner_shell::wallpaper::thumbnail(path, 256);
+        let still = norbanner_shell::wallpaper::thumbnail(path, 512);
         (still.into_iter().collect(), Vec::new())
     };
-    let frames = if frames.is_empty() {
+    let own = frames.is_empty();
+    let frames = if own {
         vec![norbanner_shell::imagery::decode(BUNDLED, 128, 4_000_000)?]
     } else {
-        trim_transparent(frames)
+        norbanner_shell::imagery::squared(frames, cover)
     };
     Some(Logo {
+        own,
         frames,
         delays,
         start: Instant::now(),
     })
-}
-
-/// Crops transparent margins (logos often come with a wide empty border),
-/// keeping the result square so it centres in its slot.
-fn trim_transparent(frames: Vec<IconImage>) -> Vec<IconImage> {
-    let Some(first) = frames.first() else {
-        return frames;
-    };
-    let (width, height, frames) = norbanner_core::crop::trim_transparent(
-        first.width,
-        first.height,
-        frames.into_iter().map(|image| image.bgra).collect(),
-    );
-    frames
-        .into_iter()
-        .map(|bgra| IconImage {
-            width,
-            height,
-            bgra,
-        })
-        .collect()
 }
 
 fn shows_logo(screen: &Screen, border: f32) -> bool {
@@ -961,6 +1017,22 @@ fn open_uri(uri: &str) {
             w!("open"),
             &HSTRING::from(uri),
             None,
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+/// Opens Explorer on a file's folder with it selected.
+fn show_in_folder(path: &std::path::Path) {
+    let argument = HSTRING::from(format!("/select,\"{}\"", path.display()));
+    // SAFETY: The strings live for the call.
+    unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            w!("explorer.exe"),
+            &argument,
             None,
             SW_SHOWNORMAL,
         );
@@ -1155,13 +1227,28 @@ pub struct App {
     wallpaper_generation: u64,
     /// Rejects logo results from an older configuration change.
     logo_generation: u64,
-    /// The wallpaper whose subject is being looked for.
-    subject_wanted: Option<u32>,
+    /// The wallpaper's subject is being looked for.
+    subject_wanted: bool,
+    /// Counts the changes of what the user chose as the wallpaper's front,
+    /// and the one its subject follows.
+    depth_version: u32,
+    subject_version: u32,
     /// Files to drag out of the shelf, once this event is handled.
     pub drag_out: Option<Vec<PathBuf>>,
+    /// The desktop items those files are, when they come from there.
+    carried_out: Option<desk_icons::IconDrag>,
+    /// The unseen window that has the keyboard after a click on the desktop.
+    desk_keys: Option<desk_icons::DeskKeys>,
     state: SystemState,
     launcher: LauncherState,
     session: SessionState,
+    /// Keeps the shell's main thread awake while the user requests it.
+    /// The service restores normal execution state when App is dropped.
+    keep_awake: norbanner_shell::keep_awake::KeepAwake,
+    /// Owns the WGC/MF worker and finalizes active recordings on shutdown.
+    recorder: crate::screen_recorder::RecorderController,
+    /// Reads and manages Windows Action Center notifications off the UI thread.
+    notification_service: crate::notifications::NotificationService,
     audio: Option<AudioWatch>,
     _network: Option<NetworkWatch>,
     bluetooth: Option<bluetooth::Monitor>,
@@ -1217,6 +1304,8 @@ pub struct App {
     work_tx: Sender<Work>,
     work_rx: Receiver<Work>,
     brightness_tx: Option<Sender<(isize, Option<f32>)>>,
+    /// Serializes Wi-Fi, Bluetooth and microphone operations off the UI thread.
+    quick_toggle_tx: Option<Sender<QuickToggleJob>>,
     /// When Settings last looked for a newer version in the background,
     /// and the version whose bubble the user closed.
     update_check: UpdateCheck,
@@ -1225,6 +1314,8 @@ pub struct App {
     /// When a lost work-area reservation was last put back (at most every
     /// few seconds, so Windows and the shell never fight over it).
     reservation_repaired: Option<Instant>,
+    /// When our windows were last fitted to the screens again.
+    screens_repaired: Option<Instant>,
     /// When the reservation was put back lately, and until when putting it
     /// back is paused after a fight.
     reservation_repairs: Vec<Instant>,
@@ -1385,14 +1476,23 @@ impl App {
             wallpaper_source: None,
             wallpaper_generation: 0,
             logo_generation: 0,
-            subject_wanted: None,
+            subject_wanted: false,
+            depth_version: 0,
+            subject_version: 0,
             drag_out: None,
+            carried_out: None,
+            desk_keys: None,
             state: SystemState {
                 shelf: crate::shelf::Shelf::load(),
                 ..Default::default()
             },
             launcher: LauncherState::default(),
             session: SessionState::default(),
+            keep_awake: norbanner_shell::keep_awake::KeepAwake::new(),
+            recorder: crate::screen_recorder::RecorderController::new(control.0 as isize),
+            notification_service: crate::notifications::NotificationService::start(
+                control.0 as isize,
+            )?,
             audio: AudioWatch::new(control.0 as isize, WM_AUDIO),
             _network: NetworkWatch::new(control.0 as isize, WM_NETWORK),
             bluetooth: bluetooth::Monitor::new(control.0 as isize, WM_BLUETOOTH).ok(),
@@ -1436,9 +1536,11 @@ impl App {
             work_tx,
             work_rx,
             brightness_tx: None,
+            quick_toggle_tx: None,
             update_check: UpdateCheck::load(&update_check_path(&config_path)),
             update_done: None,
             reservation_repaired: None,
+            screens_repaired: None,
             reservation_repairs: Vec::new(),
             reservation_paused: None,
             tray_host: None,
@@ -1487,6 +1589,7 @@ impl App {
         app.configure_hotkeys();
         crate::flyouts::set_enabled(app.config.osd.enabled);
         hotkeys::set_volume_keys(app.config.osd.enabled && app.audio.is_some());
+        hotkeys::set_number_desktops(app.config.launcher.win_numbers == "desktops");
         app.update_language_key();
         if app.config.general.replace_taskbar {
             taskbar::take_over();
@@ -1566,10 +1669,78 @@ impl App {
                 );
             }
         };
+
+        // WinRT radio and Core Audio calls are serialized on this MTA worker.
+        let (quick_toggle_tx, quick_toggle_rx) = mpsc::channel::<QuickToggleJob>();
+        let quick_work_tx = self.work_tx.clone();
+        let quick_control = self.control.0 as isize;
+        let quick_spawned = thread::Builder::new()
+            .name("quick-actions".into())
+            .spawn(move || {
+                // SAFETY: COM is initialized for this worker thread only.
+                let com_initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+                let refresh = || {
+                    let values = norbanner_shell::quick_toggles::read_states()
+                        .into_iter()
+                        .collect();
+                    let _ = quick_work_tx.send(Work::QuickToggles(values));
+                    notify_worker(quick_control);
+                };
+                refresh();
+
+                while let Ok(job) = quick_toggle_rx.recv() {
+                    match job {
+                        QuickToggleJob::Refresh => refresh(),
+                        QuickToggleJob::Recordings => {
+                            use crate::screen_recorder::{list_recordings, recordings_dir};
+                            let found = recordings_dir()
+                                .and_then(|folder| {
+                                    list_recordings(
+                                        &folder,
+                                        crate::modules::floating_panels::RECORDINGS,
+                                    )
+                                })
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = quick_work_tx.send(Work::Recordings(found));
+                            notify_worker(quick_control);
+                        }
+                        QuickToggleJob::Set(kind, on) => {
+                            use norbanner_shell::quick_toggles::ToggleKind;
+                            let result = match kind {
+                                ToggleKind::Wifi => norbanner_shell::quick_toggles::set_wifi(on),
+                                ToggleKind::Bluetooth => {
+                                    norbanner_shell::quick_toggles::set_bluetooth(on)
+                                }
+                                ToggleKind::Microphone => {
+                                    norbanner_shell::quick_toggles::set_microphone_on(on)
+                                }
+                                ToggleKind::WindowsSettings | ToggleKind::Focus => {
+                                    Err("this action does not support a binary state change"
+                                        .to_string())
+                                }
+                            };
+                            let _ = quick_work_tx.send(Work::QuickToggleResult(kind, result));
+                            notify_worker(quick_control);
+                        }
+                    }
+                }
+
+                if com_initialized {
+                    // SAFETY: Balances successful CoInitializeEx on this thread.
+                    unsafe { windows::Win32::System::Com::CoUninitialize() };
+                }
+            });
+        if quick_spawned.is_ok() {
+            self.quick_toggle_tx = Some(quick_toggle_tx);
+        } else {
+            norbanner_shell::log::line("could not start Quick Actions worker");
+        }
+
         self.load_backdrop(self.wallpaper_generation);
         // Apps, the account picture and the logo, once.
         let tx = self.work_tx.clone();
         let logo_path = self.config.bar.logo.clone();
+        let logo_covers = self.config.bar.logo_covers();
         let logo_generation = self.logo_generation;
         let own_pins = self.config.bar.pins.clone();
         let _ = thread::Builder::new()
@@ -1577,7 +1748,7 @@ impl App {
             .spawn(move || {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                if let Some(logo) = load_logo(&logo_path) {
+                if let Some(logo) = load_logo(&logo_path, logo_covers) {
                     let _ = tx.send(Work::Logo(logo_generation, logo));
                 }
                 if let Some(avatar) = norbanner_shell::user::picture()
@@ -1885,10 +2056,15 @@ impl App {
             .retain(|s| monitors.iter().any(|(m, _, _)| *m == s.monitor));
         for (monitor, rect, scale) in monitors {
             if let Some(screen) = self.screens.iter_mut().find(|s| s.monitor == monitor) {
-                if screen.rect != rect || (screen.scale - scale).abs() > f32::EPSILON {
+                if screen.rect != rect
+                    || (screen.scale - scale).abs() > f32::EPSILON
+                    || screen::out_of_place(screen.hwnd, rect)
+                {
+                    log_screen(rect, scale);
                     screen.relocate(&self.gpu, rect, scale)?;
                 }
             } else {
+                log_screen(rect, scale);
                 self.screens
                     .push(Screen::new(&self.gpu, monitor, rect, scale)?);
             }
@@ -1904,6 +2080,49 @@ impl App {
         }
         self.state.monitors = numbered(self.screens.iter().map(|s| s.monitor));
         Ok(())
+    }
+
+    /// Fits everything to the monitors as they are now.
+    fn follow_displays(&mut self) {
+        let synced = self.sync_screens();
+        self.sync_desks();
+        if let Err(error) = synced {
+            norbanner_shell::log::line(&format!("could not follow the displays: {error:#}"));
+        }
+        self.reserve_space();
+        self.mark_all_dirty();
+    }
+
+    /// Puts our windows back over their whole monitors if Windows moved or
+    /// resized them, or changed a monitor, without a word (waking up, a
+    /// display plugged in, a new scale).
+    fn repair_screens(&mut self) {
+        if self
+            .screens_repaired
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        let monitors = monitors();
+        let fits = monitors.len() == self.screens.len()
+            && monitors.iter().all(|(monitor, rect, scale)| {
+                self.screens.iter().any(|s| {
+                    s.monitor == *monitor
+                        && s.rect == *rect
+                        && (s.scale - scale).abs() <= f32::EPSILON
+                        && !screen::out_of_place(s.hwnd, *rect)
+                })
+            })
+            && self
+                .desks
+                .iter()
+                .all(|d| !screen::out_of_place(d.hwnd, d.rect));
+        if fits {
+            return;
+        }
+        self.screens_repaired = Some(Instant::now());
+        norbanner_shell::log::line("our windows no longer fit the screens; fitting them again");
+        self.follow_displays();
     }
 
     /// Keeps maximized windows inside the frame.
@@ -1923,7 +2142,7 @@ impl App {
                 border
             };
             let s = screen.scale;
-            let px = |v: f32| (v * s).round() as i32;
+            let px = |v: f32| screen::edge_px(v, s);
             let reserve = enabled.then(|| Reserve {
                 left: px(match self.config.bar.side {
                     Side::Left => bar,
@@ -2197,7 +2416,7 @@ impl App {
         let _ = thread::Builder::new().name("tray".into()).spawn(move || {
             // SAFETY: COM for this worker thread only (icons decode with WIC).
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            let _ = tx.send(Work::Tray(norbanner_shell::tray_apps::running()));
+            let _ = tx.send(Work::Tray(crate::tray_host::background_apps()));
             // SAFETY: As in `start_workers`.
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -2423,7 +2642,8 @@ impl App {
             return;
         }
         let theme_changed = config.theme != self.config.theme;
-        if config.bar.logo != self.config.bar.logo {
+        let cover = config.bar.logo_covers();
+        if config.bar.logo != self.config.bar.logo || cover != self.config.bar.logo_covers() {
             self.logo_generation = self.logo_generation.wrapping_add(1);
             let generation = self.logo_generation;
             let tx = self.work_tx.clone();
@@ -2432,7 +2652,7 @@ impl App {
             let _ = thread::Builder::new().name("logo".into()).spawn(move || {
                 // SAFETY: COM for this worker thread only.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                if let Some(logo) = load_logo(&path) {
+                if let Some(logo) = load_logo(&path, cover) {
                     let _ = tx.send(Work::Logo(generation, logo));
                     // SAFETY: Posting to a possibly destroyed window is harmless.
                     unsafe {
@@ -2483,6 +2703,7 @@ impl App {
         self.configure_hotkeys();
         crate::flyouts::set_enabled(self.config.osd.enabled);
         hotkeys::set_volume_keys(self.config.osd.enabled && self.audio.is_some());
+        hotkeys::set_number_desktops(self.config.launcher.win_numbers == "desktops");
         self.update_language_key();
         if self.config.general.replace_taskbar {
             taskbar::take_over();
@@ -2603,6 +2824,9 @@ impl App {
             saved.desktop.widgets.clone_from(&config.desktop.widgets);
             saved.desktop.icons = config.desktop.icons;
             saved.desktop.overlap = config.desktop.overlap;
+            saved.desktop.tools_compact = config.desktop.tools_compact;
+            saved.desktop.tools_x = config.desktop.tools_x;
+            saved.desktop.tools_y = config.desktop.tools_y;
             saved.desktop.arrange.clone_from(&config.desktop.arrange);
             saved.desktop.fences.clone_from(&config.desktop.fences);
             saved
@@ -2844,7 +3068,61 @@ impl App {
             .is_none_or(|f| f.apps.iter().any(|a| a.eq_ignore_ascii_case(app_id)));
         if !there {
             self.toggle_in_folder(k, app_id);
+            self.keep_shortcuts();
         }
+    }
+
+    /// Copies the shortcuts in the bar and its folders that are still files
+    /// of the desktop, off the UI thread, so that they open whatever happens
+    /// to those.
+    fn keep_shortcuts(&self) {
+        let bar = &self.config.bar;
+        let loose: Vec<String> = bar
+            .pins
+            .iter()
+            .flatten()
+            .chain(bar.folders.iter().flat_map(|folder| &folder.apps))
+            .filter(|id| norbanner_shell::pins::is_loose(id))
+            .cloned()
+            .collect();
+        if loose.is_empty() {
+            return;
+        }
+        let tx = self.work_tx.clone();
+        let apps = Arc::clone(&self.state.apps);
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("keep-pins".into())
+            .spawn(move || {
+                let kept: Vec<(String, String)> = loose
+                    .into_iter()
+                    .filter_map(|id| {
+                        let kept = norbanner_shell::pins::keep(&id, &apps)?;
+                        Some((id, kept))
+                    })
+                    .collect();
+                if !kept.is_empty() {
+                    let _ = tx.send(Work::Kept(kept));
+                    wake(control);
+                }
+            });
+    }
+
+    /// Puts what was kept in the place of the shortcuts it is of.
+    fn use_kept(&mut self, kept: &[(String, String)]) {
+        let pins = self.config.bar.pins.clone();
+        self.save_config(|c| {
+            if let Some(pins) = &mut c.bar.pins {
+                replace_ids(pins, kept);
+            }
+            for folder in &mut c.bar.folders {
+                replace_ids(&mut folder.apps, kept);
+            }
+        });
+        if self.config.bar.pins != pins {
+            self.rebuild_pins(self.config.bar.pins.clone());
+        }
+        self.mark_all_dirty();
     }
 
     /// The menu entries putting `app_id` in each app folder or taking it out,
@@ -2968,9 +3246,14 @@ impl App {
     }
 
     /// The files dragged out were let go somewhere (or the drag was given
-    /// up).
-    pub fn drag_ended(&mut self) {
+    /// up). `nowhere`: no program took them where they were let go.
+    pub fn drag_ended(&mut self, nowhere: bool) {
         self.state.shelf.receiving = false;
+        if let Some(icons) = self.carried_out.take()
+            && nowhere
+        {
+            self.bring_back(&icons);
+        }
         self.poll_pointer();
         self.mark_all_dirty();
     }
@@ -3673,6 +3956,31 @@ impl App {
             return Some(i);
         }
         (!self.screens.is_empty()).then_some(0)
+    }
+
+    fn notification_max_scroll(&self) -> usize {
+        let screen = self
+            .pointer_screen()
+            .and_then(|index| self.screens.get(index))
+            .filter(|screen| screen.notifications.wanted)
+            .or_else(|| {
+                self.screens
+                    .iter()
+                    .find(|screen| screen.notifications.wanted)
+            });
+        screen.map_or(0, |screen| {
+            let panel = crate::modules::floating_panels::regions(
+                screen.placements.size,
+                screen.placements.inner,
+                &self.config.control_center,
+                &self.state.notifications,
+            )
+            .notices;
+            crate::modules::floating_panels::notification_max_scroll(
+                panel.h,
+                &self.state.notifications,
+            )
+        })
     }
 
     fn screen_index(&self, hwnd: isize) -> Option<usize> {
@@ -4544,10 +4852,32 @@ impl App {
         };
         let now = Instant::now();
         let delay = Duration::from_millis(u64::from(self.config.osd.hide_delay));
+        let scale = self.config.appearance.anim();
         let screen = &mut self.screens[i];
+        let corners = crate::modules::floating_panels::regions(
+            screen.placements.size,
+            screen.placements.inner,
+            &self.config.control_center,
+            &self.state.notifications,
+        );
+        let osd = screen.placements.osd_open;
+        if osd.intersects(corners.control) {
+            screen.quick_activation.close();
+            screen.quick_actions.set(false, scale, now);
+            screen.dirty = true;
+        }
+        let hide_notifications = osd.intersects(corners.notices);
+        if hide_notifications {
+            screen.notification_activation.close();
+            screen.notifications.set(false, scale, now);
+            screen.dirty = true;
+        }
         screen.osd_state.until = Some(now + delay);
-        screen.osd.set(true, self.config.appearance.anim(), now);
+        screen.osd.set(true, scale, now);
         screen.dirty = true;
+        if hide_notifications {
+            self.notification_service.set_visible(false);
+        }
         // SAFETY: One-shot timer on our window (re-armed on every change).
         unsafe {
             SetTimer(
@@ -4566,6 +4896,204 @@ impl App {
         match action {
             Action::ToggleLauncher => self.toggle_launcher(),
             Action::ToggleSession => self.toggle_session(),
+            Action::KeepAwakeSleep(on) => {
+                if let Err(error) = self.keep_awake.set_prevent_sleep(on) {
+                    norbanner_shell::log::line(&format!("could not update Keep Awake: {error}"));
+                }
+                self.state.keep_awake = self.keep_awake.state();
+                self.state.keep_awake_failed = self.keep_awake.last_failed();
+                self.mark_all_dirty();
+            }
+            Action::KeepAwakeDisplay(on) => {
+                if let Err(error) = self.keep_awake.set_keep_display_on(on) {
+                    norbanner_shell::log::line(&format!(
+                        "could not update Keep Awake display state: {error}"
+                    ));
+                }
+                self.state.keep_awake = self.keep_awake.state();
+                self.state.keep_awake_failed = self.keep_awake.last_failed();
+                self.mark_all_dirty();
+            }
+            Action::QuickToggle(kind) => {
+                use norbanner_shell::quick_toggles::{ToggleKind, ToggleValue};
+                let view = self.state.quick_toggles.view(kind);
+                match view.value {
+                    ToggleValue::SettingsShortcut => {
+                        let uri = if kind == ToggleKind::Focus {
+                            "ms-settings:notifications"
+                        } else {
+                            "ms-settings:"
+                        };
+                        open_uri(uri);
+                    }
+                    ToggleValue::State { on } if !view.busy => {
+                        self.state.quick_toggles.begin(kind);
+                        let queued = self
+                            .quick_toggle_tx
+                            .as_ref()
+                            .is_some_and(|tx| tx.send(QuickToggleJob::Set(kind, !on)).is_ok());
+                        if !queued {
+                            self.state.quick_toggles.complete(
+                                kind,
+                                Err("Quick Actions worker is unavailable".to_string()),
+                            );
+                        }
+                        self.mark_all_dirty();
+                    }
+                    ToggleValue::State { .. } | ToggleValue::Unavailable => {}
+                }
+            }
+            Action::ScreenRecorderStart(source) => {
+                // The picker and the region selector need the screen: the
+                // panel does not stay in front of them.
+                if source != crate::screen_recorder::RecorderSource::Display {
+                    self.close_corner_panels();
+                }
+                let target = match source {
+                    crate::screen_recorder::RecorderSource::Display => self
+                        .pointer_screen()
+                        .and_then(|index| self.screens.get(index))
+                        .or_else(|| self.screens.first())
+                        .map_or(0, |screen| screen.monitor),
+                    crate::screen_recorder::RecorderSource::Window => unsafe {
+                        GetForegroundWindow().0 as isize
+                    },
+                    crate::screen_recorder::RecorderSource::Region => 0,
+                };
+                match self.recorder.start(source, target) {
+                    Ok(output) => {
+                        self.state.recorder = crate::screen_recorder::RecorderSnapshot {
+                            status: crate::screen_recorder::RecorderStatus::Starting,
+                            source,
+                            output: Some(output),
+                            ..Default::default()
+                        };
+                    }
+                    Err(error) => {
+                        norbanner_shell::log::line(&format!("screen recorder: {error:#}"));
+                        self.state.recorder = crate::screen_recorder::RecorderSnapshot {
+                            status: crate::screen_recorder::RecorderStatus::Failed,
+                            source,
+                            error: Some(format!("{error:#}")),
+                            ..Default::default()
+                        };
+                    }
+                }
+                self.watch_recorder();
+                self.mark_all_dirty();
+            }
+            Action::ScreenRecorderCancel => {
+                if self.state.recorder.status.busy() {
+                    self.recorder.cancel();
+                    self.state.recorder.status = crate::screen_recorder::RecorderStatus::Finalizing;
+                    self.mark_all_dirty();
+                }
+            }
+            Action::ShowRecording(path) => {
+                if path.is_file() {
+                    show_in_folder(&path);
+                } else if let Some(tx) = &self.quick_toggle_tx {
+                    // Gone since it was listed: list what there is.
+                    let _ = tx.send(QuickToggleJob::Recordings);
+                }
+            }
+            Action::OpenRecordingsFolder => {
+                match crate::screen_recorder::recordings_dir().and_then(|folder| {
+                    std::fs::create_dir_all(&folder)?;
+                    Ok(folder)
+                }) {
+                    Ok(folder) => open_uri(&folder.display().to_string()),
+                    Err(error) => {
+                        norbanner_shell::log::line(&format!("recordings folder: {error:#}"))
+                    }
+                }
+            }
+            Action::ScreenRecorderPause => {
+                if self.state.recorder.status == crate::screen_recorder::RecorderStatus::Recording {
+                    self.recorder.pause();
+                    self.state.recorder.status = crate::screen_recorder::RecorderStatus::Paused;
+                    self.mark_all_dirty();
+                }
+            }
+            Action::ScreenRecorderResume => {
+                if self.state.recorder.status == crate::screen_recorder::RecorderStatus::Paused {
+                    self.recorder.resume();
+                    self.state.recorder.status = crate::screen_recorder::RecorderStatus::Recording;
+                    self.mark_all_dirty();
+                }
+            }
+            Action::RequestNotificationAccess => {
+                self.state.notifications.access =
+                    crate::notifications::NotificationAccess::Requesting;
+                self.state.notifications.error = None;
+                if let Err(error) = self.notification_service.request_access() {
+                    self.state.notifications.access =
+                        crate::notifications::NotificationAccess::Unavailable;
+                    self.state.notifications.error = Some(format!("{error:#}"));
+                }
+                self.mark_all_dirty();
+            }
+            Action::OpenNotificationSettings => {
+                open_uri("ms-settings:privacy-notifications");
+            }
+            Action::RefreshNotifications => {
+                self.state.notifications.refreshing = true;
+                self.state.notifications.action_error = None;
+                self.notification_service.refresh();
+                self.mark_all_dirty();
+            }
+            Action::DismissNotification(id) => {
+                self.state.notifications.action_error = None;
+                self.notification_service.dismiss(vec![id]);
+            }
+            Action::DismissNotificationGroup(application) => {
+                self.state.notifications.action_error = None;
+                let ids = self
+                    .state
+                    .notifications
+                    .items
+                    .iter()
+                    .filter(|item| item.application == application)
+                    .map(|item| item.id)
+                    .collect();
+                self.notification_service.dismiss(ids);
+            }
+            Action::ToggleNotificationGroup(application) => {
+                let expanded = &mut self.state.notifications.expanded;
+                match expanded.iter().position(|a| *a == application) {
+                    Some(i) => {
+                        expanded.remove(i);
+                    }
+                    None => expanded.push(application),
+                }
+                let max_scroll = self.notification_max_scroll();
+                self.state.notifications.scroll = self.state.notifications.scroll.min(max_scroll);
+                self.mark_all_dirty();
+            }
+            Action::ClearNotifications => {
+                self.state.notifications.refreshing = true;
+                self.state.notifications.action_error = None;
+                self.notification_service.clear();
+            }
+            Action::NotificationScroll(delta) => {
+                let max_scroll = self.notification_max_scroll();
+                let next = (self.state.notifications.scroll as i64 + i64::from(delta))
+                    .clamp(0, max_scroll as i64);
+                self.state.notifications.scroll = next as usize;
+                self.mark_all_dirty();
+            }
+            Action::ScreenRecorderStop => {
+                if matches!(
+                    self.state.recorder.status,
+                    crate::screen_recorder::RecorderStatus::Starting
+                        | crate::screen_recorder::RecorderStatus::Recording
+                        | crate::screen_recorder::RecorderStatus::Paused
+                ) {
+                    self.recorder.stop();
+                    self.state.recorder.status = crate::screen_recorder::RecorderStatus::Finalizing;
+                    self.mark_all_dirty();
+                }
+            }
             Action::ToggleDashboard => self.toggle_dashboard(),
             Action::DashboardPage(page) => {
                 let Some(i) = self.pointer_screen() else {
@@ -4883,7 +5411,7 @@ impl App {
                         norbanner_shell::tray_apps::quit(&path);
                         // SAFETY: COM for this worker thread only (icons decode with WIC).
                         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-                        let _ = tx.send(Work::Tray(norbanner_shell::tray_apps::running()));
+                        let _ = tx.send(Work::Tray(crate::tray_host::background_apps()));
                         // SAFETY: As in `start_workers`.
                         unsafe {
                             let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -4920,6 +5448,7 @@ impl App {
                 }
             }
             Action::OpenNetworkSettings => open_uri("ms-settings:network"),
+            Action::OpenVpnSettings => open_uri("ms-settings:network-vpn"),
             Action::OpenBluetoothSettings => open_uri("ms-settings:bluetooth"),
             Action::OpenSoundSettings => open_uri("ms-settings:sound"),
             Action::OpenPowerSettings => {
@@ -5682,6 +6211,7 @@ impl App {
                 return self.finish_note();
             }
             Event::Key { vk, ctrl, .. } if self.note_key(vk, ctrl) => return,
+            Event::Key { vk, ctrl, .. } if self.desk_key(vk, ctrl) => return,
             Event::Char(c) if self.note_char(c) => return,
             _ => {}
         }
@@ -5879,6 +6409,9 @@ impl App {
                         self.request_visible_icons();
                         self.mark_all_dirty();
                     }
+                    Some(Action::NotificationScroll(_)) => {
+                        self.perform(Action::NotificationScroll(-step));
+                    }
                     _ => {}
                 }
             }
@@ -5933,17 +6466,7 @@ impl App {
                     self.recompute_theme();
                 }
             }
-            Event::DisplayChange => {
-                let synced = self.sync_screens();
-                self.sync_desks();
-                if let Err(error) = synced {
-                    norbanner_shell::log::line(&format!(
-                        "could not follow the displays: {error:#}"
-                    ));
-                }
-                self.reserve_space();
-                self.mark_all_dirty();
-            }
+            Event::DisplayChange => self.follow_displays(),
             Event::FilesOver(over) => {
                 self.state.shelf.receiving = over;
                 self.mark_all_dirty();
@@ -5977,6 +6500,25 @@ impl App {
                     self.pointer_polled = Some(now);
                     self.poll_pointer();
                     self.desk_poll();
+                }
+            }
+            Event::Timer(TIMER_PANEL) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_PANEL);
+                }
+                self.poll_pointer();
+            }
+            Event::Timer(TIMER_RECORDER) => self.tick_recorder(),
+            Event::Timer(TIMER_RECORDED) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_RECORDED);
+                }
+                if self.state.recorder.status.feedback().is_some() {
+                    self.state.recorder.status = crate::screen_recorder::RecorderStatus::Idle;
+                    self.state.recorder.error = None;
+                    self.mark_all_dirty();
                 }
             }
             Event::Timer(TIMER_DWELL) => {
@@ -6205,7 +6747,9 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.control), TIMER_NUMBERS);
                 }
-                self.show_app_numbers(hotkeys::win_held());
+                // They are what the Windows key opens: not while it goes to
+                // desktops.
+                self.show_app_numbers(hotkeys::win_held() && !hotkeys::number_desktops());
             }
             Event::Timer(_) => {}
             Event::SuperTap | Event::Hotkey(hotkeys::HOTKEY_LAUNCHER) => self.toggle_launcher(),
@@ -6213,6 +6757,7 @@ impl App {
             Event::Hotkey(id) if id >= hotkeys::HOTKEY_COMMANDS => {
                 self.run_shortcut((id - hotkeys::HOTKEY_COMMANDS) as usize);
             }
+            Event::Hop(index) => desktops::hop(index),
             Event::Workspace(index) => desktops::go_to(index),
             Event::AppKey { index, new } => self.app_key(index, new),
             Event::WinKey(down) => {
@@ -6485,10 +7030,162 @@ impl App {
         }
     }
 
+    /// Ticks the recording's clock while there is one.
+    fn watch_recorder(&mut self) {
+        // SAFETY: A repeating timer on our window, stopped when idle.
+        unsafe {
+            if self.state.recorder.status.busy() {
+                SetTimer(Some(self.control), TIMER_RECORDER, 500, None);
+            } else {
+                let _ = KillTimer(Some(self.control), TIMER_RECORDER);
+            }
+        }
+    }
+
+    fn tick_recorder(&mut self) {
+        if !matches!(
+            self.state.recorder.status,
+            crate::screen_recorder::RecorderStatus::Recording
+        ) {
+            return;
+        }
+        let elapsed = self.recorder.elapsed();
+        if elapsed.as_secs() != self.state.recorder.elapsed.as_secs() {
+            self.state.recorder.elapsed = elapsed;
+            self.mark_all_dirty();
+        }
+    }
+
+    fn close_corner_panels(&mut self) {
+        let now = Instant::now();
+        let scale = self.config.appearance.anim();
+        for screen in &mut self.screens {
+            screen.quick_activation.close();
+            screen.notification_activation.close();
+            screen.quick_actions.set(false, scale, now);
+            screen.notifications.set(false, scale, now);
+            screen.dirty = true;
+        }
+        self.notification_service.set_visible(false);
+    }
+
     fn receive_work(&mut self) {
         let now = Instant::now();
+        for mut snapshot in self.recorder.drain_updates() {
+            match snapshot.status {
+                crate::screen_recorder::RecorderStatus::Starting
+                | crate::screen_recorder::RecorderStatus::Recording
+                | crate::screen_recorder::RecorderStatus::Paused
+                    if self.recorder.is_stopping() =>
+                {
+                    snapshot.status = crate::screen_recorder::RecorderStatus::Finalizing;
+                }
+                crate::screen_recorder::RecorderStatus::Recording
+                | crate::screen_recorder::RecorderStatus::Paused => {
+                    snapshot.status = if self.recorder.is_paused() {
+                        crate::screen_recorder::RecorderStatus::Paused
+                    } else {
+                        crate::screen_recorder::RecorderStatus::Recording
+                    };
+                }
+                _ => {}
+            }
+            let status = snapshot.status;
+            self.state.recorder = snapshot;
+            match status.feedback() {
+                Some(Duration::ZERO) => {
+                    self.state.recorder.status = crate::screen_recorder::RecorderStatus::Idle;
+                }
+                // SAFETY: One-shot timer on our window.
+                Some(shown) => unsafe {
+                    SetTimer(
+                        Some(self.control),
+                        TIMER_RECORDED,
+                        shown.as_millis() as u32,
+                        None,
+                    );
+                },
+                None => {}
+            }
+            if !status.busy()
+                && let Some(tx) = &self.quick_toggle_tx
+            {
+                let _ = tx.send(QuickToggleJob::Recordings);
+            }
+            self.watch_recorder();
+            self.mark_all_dirty();
+        }
+        for event in self.notification_service.drain_events() {
+            match event {
+                crate::notifications::NotificationEvent::Access(access) => {
+                    let preserve_explicit_state = access
+                        == crate::notifications::NotificationAccess::Unspecified
+                        && self.state.notifications.access
+                            != crate::notifications::NotificationAccess::Unspecified;
+                    if !preserve_explicit_state {
+                        self.state.notifications.access = access;
+                        self.state.notifications.refreshing =
+                            access == crate::notifications::NotificationAccess::Allowed;
+                        if access != crate::notifications::NotificationAccess::Allowed {
+                            self.state.notifications.items.clear();
+                            self.state.notifications.scroll = 0;
+                        }
+                    }
+                    self.mark_all_dirty();
+                }
+                crate::notifications::NotificationEvent::Permission(access) => {
+                    self.state.notifications.access = access;
+                    self.state.notifications.refreshing =
+                        access == crate::notifications::NotificationAccess::Allowed;
+                    self.state.notifications.error = None;
+                    if access != crate::notifications::NotificationAccess::Allowed {
+                        self.state.notifications.items.clear();
+                        self.state.notifications.scroll = 0;
+                    }
+                    self.mark_all_dirty();
+                }
+                crate::notifications::NotificationEvent::Items(items) => {
+                    self.state.notifications.items = items;
+                    self.state.notifications.refreshing = false;
+                    self.state.notifications.error = None;
+                    let max_scroll = self.notification_max_scroll();
+                    self.state.notifications.scroll =
+                        self.state.notifications.scroll.min(max_scroll);
+                    self.mark_all_dirty();
+                }
+                crate::notifications::NotificationEvent::Error(error) => {
+                    self.state.notifications.refreshing = false;
+                    self.state.notifications.error = Some(error);
+                    self.mark_all_dirty();
+                }
+                crate::notifications::NotificationEvent::ActionFailed(error) => {
+                    self.state.notifications.refreshing = false;
+                    self.state.notifications.action_error = Some(error);
+                    self.mark_all_dirty();
+                }
+            }
+        }
         while let Ok(work) = self.work_rx.try_recv() {
             match work {
+                Work::Recordings(found) => {
+                    self.state.recordings = Some(found);
+                    self.mark_all_dirty();
+                }
+                Work::QuickToggles(values) => {
+                    for (kind, value) in values {
+                        self.state.quick_toggles.refresh(kind, value);
+                    }
+                    self.mark_all_dirty();
+                }
+                Work::QuickToggleResult(kind, result) => {
+                    if let Err(error) = &result {
+                        norbanner_shell::log::line(&format!(
+                            "quick action {kind:?} failed: {error}"
+                        ));
+                    }
+                    self.state.quick_toggles.complete(kind, result);
+                    self.mark_all_dirty();
+                }
                 Work::Theme(generation, source) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
                         continue;
@@ -6500,8 +7197,13 @@ impl App {
                     self.state.apps = Arc::new(apps);
                     self.launcher.windows_usage = used;
                     self.set_pins(pins);
+                    self.keep_shortcuts();
                 }
-                Work::Pins(pins) => self.set_pins(pins),
+                Work::Pins(pins) => {
+                    self.set_pins(pins);
+                    self.keep_shortcuts();
+                }
+                Work::Kept(kept) => self.use_kept(&kept),
                 Work::Wallpaper(generation, image) => {
                     if !wallpaper_result_is_current(self.wallpaper_generation, generation) {
                         continue;
@@ -6525,16 +7227,7 @@ impl App {
                         self.mark_all_dirty();
                     }
                 }
-                Work::Subject(number, image) => {
-                    self.subject_wanted = None;
-                    if self.state.wallpaper.as_ref().map(|(n, _)| *n) == Some(number) {
-                        self.forget_subject();
-                        self.state.subject = Some((number, image.map(Arc::new)));
-                        // Looking for it took a lot of memory.
-                        self.rest_soon();
-                        self.mark_desks_dirty();
-                    }
-                }
+                Work::Subject(found) => self.subject_found(*found),
                 Work::DeskItems(items, layout) => self.desk_items_arrived(items, &layout),
                 Work::ShelfKept(files) => self.keep_on_shelf(crate::draft::Taken {
                     files,
@@ -6590,6 +7283,7 @@ impl App {
                         pins.push(pin);
                         self.store_pins(&pins);
                         self.set_pins(pins);
+                        self.keep_shortcuts();
                     }
                 }
                 Work::Avatar(image) => self.state.avatar = Some(Arc::new(image)),
@@ -7001,24 +7695,24 @@ impl App {
             self.state.battery = battery;
             self.mark_all_dirty();
         }
-        let resources_visible = self.screens.iter().any(|screen| {
-            screen.dashboard.wanted
-                && matches!(
-                    screen.dash_state.page,
-                    crate::modules::dashboard::Page::Dashboard
-                )
-        });
+        // The pages that show live figures.
+        let measured = |page| {
+            matches!(
+                page,
+                crate::modules::dashboard::Page::Dashboard
+                    | crate::modules::dashboard::Page::Performance
+            )
+        };
+        let resources_visible = self
+            .screens
+            .iter()
+            .any(|screen| screen.dashboard.wanted && measured(screen.dash_state.page));
         if resources_visible {
             let usage = self.sampler.sample();
             if usage != self.state.usage {
                 self.state.usage = usage;
                 for screen in &mut self.screens {
-                    if screen.dashboard.wanted
-                        && matches!(
-                            screen.dash_state.page,
-                            crate::modules::dashboard::Page::Dashboard
-                        )
-                    {
+                    if screen.dashboard.wanted && measured(screen.dash_state.page) {
                         screen.dirty = true;
                     }
                 }
@@ -7059,6 +7753,7 @@ impl App {
         {
             self.perform(Action::DismissUpdate);
         }
+        self.repair_screens();
         // Cheap (one monitor query each): a dropped reservation is put
         // back within a second, before maximized windows stay under the bar.
         self.repair_reservation();
@@ -7118,6 +7813,7 @@ impl App {
         let mut wanted_session = false;
         let mut wanted_dwell = false;
         let mut wanted_keyboard = false;
+        let mut panel_deadline: Option<Instant> = None;
         // While something is carried over the bar only the folders open, to
         // take it.
         let carrying = self.desk_icon_drag.as_ref().is_some_and(|d| d.moved);
@@ -7128,6 +7824,80 @@ impl App {
             let p = screen.placements;
             if screen.is_fullscreen {
                 continue;
+            }
+            // The corner panels: a still pause on the strip at the corner
+            // opens one, and it stays while the pointer is on it.
+            let corners = crate::modules::floating_panels::regions(
+                p.size,
+                p.inner,
+                &config.control_center,
+                &self.state.notifications,
+            );
+            let point = pointer.unwrap_or((-1.0, -1.0));
+            let open_delay = Duration::from_millis(u64::from(config.control_center.open_delay));
+            let hide_delay = Duration::from_millis(u64::from(config.control_center.hide_delay));
+            // Not while something is dragged or selected.
+            let held = mouse_button_held();
+            for (enabled, activation, trigger, panel) in [
+                (
+                    config.control_center.enabled,
+                    &mut screen.quick_activation,
+                    corners.control_trigger,
+                    corners.control,
+                ),
+                (
+                    config.quick_actions.notifications_enabled,
+                    &mut screen.notification_activation,
+                    corners.notice_trigger,
+                    corners.notices,
+                ),
+            ] {
+                if !enabled {
+                    activation.close();
+                } else if held {
+                    activation.interrupt();
+                } else {
+                    activation.update(point, trigger, panel, now, open_delay, hide_delay);
+                }
+            }
+            // Whatever else opens there (the volume, a flyout, the
+            // launcher) has the place to itself.
+            if screen.another_panel_over(corners.control) {
+                screen.quick_activation.close();
+            }
+            if screen.another_panel_over(corners.notices) {
+                screen.notification_activation.close();
+            }
+            // One at a time: the one just opened takes the other's place.
+            if screen.quick_activation.visible() && !screen.quick_actions.wanted {
+                screen.notification_activation.close();
+            } else if screen.notification_activation.visible() && !screen.notifications.wanted {
+                screen.quick_activation.close();
+            }
+            for deadline in [
+                screen.quick_activation.deadline(open_delay),
+                screen.notification_activation.deadline(open_delay),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                panel_deadline = Some(panel_deadline.map_or(deadline, |d| d.min(deadline)));
+            }
+            let quick_visible = screen.quick_activation.visible();
+            let notice_visible = screen.notification_activation.visible();
+            if quick_visible != screen.quick_actions.wanted {
+                screen.quick_actions.set(quick_visible, scale, now);
+                if quick_visible && let Some(tx) = &self.quick_toggle_tx {
+                    let _ = tx.send(QuickToggleJob::Refresh);
+                    let _ = tx.send(QuickToggleJob::Recordings);
+                }
+                screen.dirty = true;
+            }
+            if notice_visible != screen.notifications.wanted {
+                screen.notifications.set(notice_visible, scale, now);
+                // Reads the list again as it comes into view.
+                self.notification_service.set_visible(notice_visible);
+                screen.dirty = true;
             }
             // Dashboard: the edge it opens from, and the drawer itself.
             if config.dashboard.enabled && config.dashboard.show_on_hover {
@@ -7227,6 +7997,13 @@ impl App {
                 // monitor or reaching for a window's scroll bar; and never
                 // with a button held, dragging that scroll bar.
                 if hovered && !screen.osd.wanted && mouse_button_held() {
+                    hovered = false;
+                }
+                // Nor from the control centre's own side of that edge.
+                if !screen.osd.wanted
+                    && screen.quick_actions.wanted
+                    && pointer.is_some_and(|(x, y)| corners.control.contains(x, y))
+                {
                     hovered = false;
                 }
                 let dwell = if shared { EDGE_DWELL } else { OSD_DWELL };
@@ -7510,6 +8287,13 @@ impl App {
         }
         if wanted_keyboard {
             self.keyboard_timer(KEYBOARD_LEFT);
+        }
+        if let Some(deadline) = panel_deadline {
+            let wait = deadline.saturating_duration_since(now).as_millis() as u32 + 10;
+            // SAFETY: One-shot timer on our window, re-armed as it changes.
+            unsafe {
+                SetTimer(Some(self.control), TIMER_PANEL, wait, None);
+            }
         }
         if wanted_dwell {
             // SAFETY: One-shot timer on our window.
@@ -7801,6 +8585,7 @@ fn is_windows_arrow(vk: u16, win: bool) -> bool {
 
 impl Drop for App {
     fn drop(&mut self) {
+        self.recorder.shutdown();
         for hook in self.win_hooks.drain(..) {
             // SAFETY: Removes hooks installed in `install_win_events`.
             unsafe {
@@ -7910,6 +8695,16 @@ mod tests {
         ));
         assert!(!starting(Some(&last), "brave", now + APP_KEY_STARTING));
         assert!(!starting(None, "brave", now));
+    }
+
+    #[test]
+    fn a_kept_shortcut_takes_its_place_once() {
+        let kept = [("desk/a.lnk".to_string(), "pins/a.lnk".to_string())];
+        let mut ids = ["x", "desk/a.lnk", "y", "PINS/a.lnk"]
+            .map(String::from)
+            .to_vec();
+        replace_ids(&mut ids, &kept);
+        assert_eq!(ids, ["x", "pins/a.lnk", "y"]);
     }
 
     #[test]

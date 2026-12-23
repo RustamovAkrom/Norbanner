@@ -1,0 +1,543 @@
+# IMPLEMENTATION TASK: Native Windows Quick Actions & Notification Center for Norbanner
+
+You have already completed a full exploration and architectural analysis of the Norbanner repository.
+
+Use your previous analysis as the architectural baseline. Do not restart the full-project exploration or repeat the analysis.
+
+Your task now is to IMPLEMENT the new functionality directly in the existing repository.
+
+Repository: https://github.com/RustamovAkrom/Norbanner
+
+Project version: v0.2.22
+
+Target platform: Windows 10/11
+
+Target branch: `feat/windows-quick-actions-notification-center`
+
+## 1. Development rules
+
+You can inspect and edit repository files, but you cannot execute terminal commands.
+
+The repository owner manages:
+- Git operations.
+- Branch creation and switching.
+- Builds.
+- Tests.
+- Runtime verification.
+- Commits and pushes.
+
+Therefore:
+
+- Do not execute or claim to execute terminal commands.
+- Do not create or switch branches.
+- Do not commit or push.
+- Do not report unverified build or test results.
+- Make all implementation changes directly in the currently opened repository.
+- Preserve all existing modifications.
+- Do not discard or overwrite unrelated changes.
+
+The repository owner will create the feature branch before implementation.
+
+Your responsibility is to implement the functionality, review your modifications manually, and provide exact PowerShell commands for subsequent validation.
+
+## 2. Implementation objective
+
+Recreate the functionality and interaction model of Caelestia Shell's:
+
+1. Quick Actions panel.
+2. Keep Awake.
+3. Screen Recorder.
+4. Recordings management.
+5. Quick Toggles.
+6. Notification Center.
+
+Reference screenshots were provided earlier in this conversation. Use them as the visual reference.
+
+The result must feel like a native part of Norbanner, not an isolated application or an embedded mockup.
+
+Use the existing:
+- Direct3D 11 rendering.
+- Direct2D/DirectWrite drawing.
+- DirectComposition.
+- Floating/per-monitor window architecture.
+- Event queue and non-reentrant event loop.
+- Animation framework.
+- Windows services.
+- Configuration system.
+- Theme system.
+
+Do not introduce Tauri or React into the native shell implementation unless an existing architectural requirement explicitly calls for it.
+
+## 3. First inspect existing feature implementations
+
+Use the previous architectural analysis to identify relevant modules.
+
+Pay particular attention to:
+
+- `apps/shell/src/app.rs`
+- `apps/shell/src/app/`
+- `apps/shell/src/modules/`
+- `apps/shell/src/render/`
+- `crates/norbanner-shell/`
+- `crates/norbanner-config/`
+- `crates/norbanner-core/`
+- `crates/norbanner-theme/`
+
+Search for and reuse existing implementations of:
+
+- Notification handling.
+- Sidebar and floating panels.
+- Hover detection.
+- Window positioning.
+- Window focus and activation.
+- AppBar/work-area integration.
+- Screen capture.
+- Area picker.
+- System tray.
+- Power management.
+- Wi-Fi and Bluetooth.
+- Audio and microphone state.
+- Configuration persistence.
+- Localization.
+- IPC and application lifecycle.
+
+Important: the architectural analysis already identified a large `app.rs` with 141 methods. Keep new functionality modular. Prefer dedicated service modules and focused `app/` submodules over adding another large collection of methods to `App`.
+
+Do not refactor unrelated parts of `app.rs`.
+
+## 4. Quick Actions panel
+
+Create a floating Liquid Glass panel in the bottom-right corner.
+
+### Interaction
+
+- Reveal when the pointer enters a dedicated bottom-right activation area.
+- Smooth hover animation.
+- Delayed dismissal.
+- No flickering between the activation area and panel.
+- No unnecessary keyboard focus.
+- Correct multi-monitor positioning.
+- Correct DPI scaling.
+- Respect existing shell interaction and window hit-testing.
+
+### A. Keep Awake
+
+Implement real Windows sleep prevention.
+
+Use `SetThreadExecutionState` or the existing power-management abstraction.
+
+Requirements:
+
+- Toggle system sleep prevention.
+- Support display sleep prevention separately where appropriate.
+- Show the actual system state.
+- Restore normal power behavior when disabled.
+- Restore normal behavior during shutdown.
+- Handle API failures.
+- Do not permanently modify Windows power plans.
+
+### B. Screen Recorder
+
+Implement actual screen recording.
+
+Investigate and use native Windows APIs:
+
+- Windows Graphics Capture.
+- Direct3D 11 frame capture.
+- Media Foundation encoding.
+
+Reuse existing Norbanner area-picker functionality for region selection if technically appropriate.
+
+Required recording states:
+
+`Idle → Initializing → Recording → Paused → Finalizing → Completed`
+
+Support:
+
+- Fullscreen recording.
+- Window recording where supported.
+- Region recording where supported.
+- Recording timer.
+- Pause/resume.
+- Stop.
+- Initialization and encoding errors.
+- Correct resource disposal.
+
+Default output:
+
+`%USERPROFILE%\Videos\Norbanner\`
+
+Prevent filename collisions.
+
+Use hardware encoding when available and a reasonable fallback otherwise.
+
+Keep recording on worker threads or an appropriate asynchronous pipeline. Never block the shell rendering loop.
+
+### C. Recordings
+
+Implement a collapsible recordings list.
+
+Read actual files from the recording directory.
+
+Display:
+
+- Filename.
+- Duration when available.
+- File size.
+- Creation date.
+
+Actions:
+
+- Open recording.
+- Open containing folder.
+- Delete recording with confirmation.
+
+Empty state:
+
+`No recordings found`
+
+Do not display fake entries.
+
+### D. Quick Toggles
+
+Implement native controls for:
+
+- Wi-Fi.
+- Bluetooth.
+- Microphone mute.
+- Windows Settings.
+- Focus / Do Not Disturb.
+- One configurable additional shortcut.
+
+Use existing Windows services wherever available.
+
+For each toggle:
+
+- Read actual system state.
+- Execute an actual system operation.
+- Update UI only after confirming the operation.
+- Handle unsupported hardware.
+- Handle permission failures.
+
+Do not simulate unsupported functionality.
+
+Where safe system control is unavailable, provide a Windows Settings shortcut.
+
+## 5. Notification Center
+
+Create an independent floating panel in the top-right corner.
+
+It must be separate from Quick Actions.
+
+### Interaction
+
+- Dedicated top-right activation region.
+- Smooth reveal and hide.
+- Delayed dismissal.
+- Scrollable notification list.
+- Independent hover handling.
+- Correct z-order.
+- Multi-monitor and DPI support.
+
+### Notification integration
+
+Investigate the actual Windows notification architecture.
+
+Determine which supported Windows APIs can provide notification access and dismissal.
+
+Integrate the existing Norbanner notification infrastructure if present.
+
+Support:
+
+- Real notification sources.
+- Application name and icon.
+- Notification title.
+- Body.
+- Timestamp.
+- Newest-first ordering.
+- Individual dismissal where supported.
+- Clear all.
+- Empty state.
+
+Empty state:
+
+`No Notifications`
+
+Important Windows limitation:
+
+Do not claim universal access to all third-party Windows notifications unless the implementation genuinely supports it.
+
+Document API and OS limitations.
+
+Do not fabricate notifications or notification history.
+
+If a requested operation is not supported by the selected Windows API, expose only the functionality that can actually be implemented.
+
+## 6. Visual implementation
+
+Use the reference screenshots as the source of truth for layout and interaction.
+
+### Quick Actions visual hierarchy
+
+1. Keep Awake card.
+2. Screen Recorder card.
+3. Collapsible Recordings section.
+4. Quick Toggles row.
+
+### Notification Center visual hierarchy
+
+1. Notifications header.
+2. Scrollable notification content.
+3. Empty state when no notifications exist.
+
+Design requirements:
+
+- Liquid Glass.
+- Translucent surfaces.
+- Rounded corners.
+- Subtle borders.
+- Soft shadows.
+- Consistent icons.
+- Compact spacing.
+- Smooth animations.
+- Light and dark themes.
+- Theme-aware text contrast.
+
+Follow Norbanner's existing Material You theme system.
+
+Do not hardcode colors that should come from the theme.
+
+Avoid unnecessary visual complexity.
+
+## 7. Architecture and implementation quality
+
+Keep concerns separated.
+
+Use appropriate dedicated modules for:
+
+- Quick Actions state.
+- Keep Awake service.
+- Screen recording.
+- Recording file management.
+- Quick Toggles.
+- Notification service.
+- Floating panel interactions.
+- Settings/configuration.
+
+The exact file structure must follow the existing project conventions.
+
+Requirements:
+
+- Thread-safe state transitions.
+- Event-driven updates.
+- Correct ownership and resource lifetime.
+- Appropriate error types.
+- Existing logging infrastructure.
+- No unnecessary polling.
+- No blocking rendering.
+- No Windows handle leaks.
+- No COM or Direct3D resource leaks.
+- Proper shutdown behavior.
+
+Respect the shell's existing event queue architecture. Window procedures and hooks must not introduce re-entrant UI operations.
+
+Do not add unnecessary global state.
+
+## 8. Configuration and localization
+
+Persist relevant settings using the existing `norbanner-config` infrastructure.
+
+Add configuration options where appropriate:
+
+- Quick Actions enabled.
+- Notification Center enabled.
+- Hover activation enabled.
+- Hide delay.
+- Recording output directory.
+- Default recording mode.
+- Recording quality.
+- Individual Quick Toggles visibility.
+
+Preserve existing configuration compatibility and defaults.
+
+If configuration schema changes, update sanitization and migration logic where necessary.
+
+Update all eight existing Settings locales:
+
+- Arabic.
+- Bengali.
+- English.
+- Spanish.
+- French.
+- Hindi.
+- Portuguese.
+- Chinese.
+
+Use the existing localization conventions.
+
+Do not leave untranslated user-facing strings in the implementation.
+
+## 9. Windows compatibility
+
+Support Windows 10 and Windows 11 wherever the underlying APIs allow it.
+
+Check actual API availability.
+
+Handle unsupported Windows versions and unavailable hardware gracefully.
+
+Do not assume all Quick Toggles work on every machine.
+
+Do not require administrator privileges unnecessarily.
+
+Preserve compatibility with existing Norbanner features, particularly:
+
+- Taskbar takeover.
+- Work-area reservation.
+- Floating windows.
+- Desktop replacement.
+- Fullscreen applications.
+- Multi-monitor setups.
+- Existing drawers and widgets.
+
+The new panels must not interfere with desktop replacement or normal application input.
+
+## 10. Performance
+
+Norbanner is intended to remain lightweight.
+
+Requirements:
+
+- No continuous high-frequency polling.
+- Event-driven system monitoring where practical.
+- No unnecessary background threads.
+- No permanent timers when panels are hidden.
+- No rendering when there is nothing to animate.
+- Recording pipeline isolated from UI.
+- Efficient notification updates.
+- Correct GPU resource disposal.
+
+The shell must remain lightweight when all panels are hidden and screen recording is inactive.
+
+## 11. Implementation priorities
+
+Follow this order:
+
+**Phase 1 — Infrastructure**
+
+- Create modular state and service boundaries.
+- Implement independent floating panel integration.
+- Implement activation regions and hover behavior.
+- Integrate configuration.
+
+**Phase 2 — Quick Actions**
+
+- Keep Awake.
+- Quick Toggles.
+- Actual system-state synchronization.
+
+**Phase 3 — Screen Recorder**
+
+- Native capture.
+- Encoding.
+- Recording lifecycle.
+- File storage.
+- Recordings management.
+
+**Phase 4 — Notification Center**
+
+- Windows notification integration.
+- Notification state management.
+- Top-right panel.
+- Scrolling and dismissal.
+- Empty state.
+
+**Phase 5 — Integration**
+
+- Settings.
+- Localization.
+- Theme.
+- Animations.
+- Multi-monitor behavior.
+- Shutdown cleanup.
+
+**Phase 6 — Manual code review**
+
+Inspect every modified file and related call site.
+
+Check imports, type references, ownership, error propagation, configuration compatibility, and event handling.
+
+Do not skip a phase simply because the UI can be implemented more quickly.
+
+## 12. Testing requirements
+
+Add appropriate tests for:
+
+- Keep Awake lifecycle.
+- Recording state transitions.
+- Recording file management.
+- Notification state management.
+- Quick Toggle state management.
+- Configuration persistence.
+- Error handling.
+
+You cannot execute tests in your environment.
+
+Write the tests and provide the exact commands required to execute them.
+
+Do not claim that compilation or tests succeeded.
+
+## 13. Final delivery
+
+After modifying the repository, report:
+
+1. Implemented functionality.
+2. Created files.
+3. Modified files.
+4. Architecture and service integration.
+5. Windows APIs used.
+6. Tests added.
+7. Potential compilation risks.
+8. Functionality requiring real Windows runtime validation.
+9. Known limitations.
+
+Then provide exact PowerShell commands in execution order.
+
+For example:
+
+```powershell
+cargo fmt --all -- --check
+cargo check --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+If Settings frontend files changed:
+
+```powershell
+cd apps/settings
+pnpm test
+pnpm build
+```
+
+Also provide suggested Git commands separately:
+
+```powershell
+git status
+git diff --check
+git diff --stat
+git diff
+```
+
+Do not execute these commands yourself.
+
+Do not claim the feature is complete until the owner has validated it on Windows.
+
+## FINAL OBJECTIVE
+
+Deliver a genuine, production-quality Windows implementation of Caelestia-inspired Quick Actions and Notification Center, deeply integrated into the existing Norbanner architecture.
+
+The repository owner expects actual source-code modifications, not an implementation proposal, architectural essay, mockup, or instructions to manually write the code.
+
+Start implementing now.
+
+Do not ask for confirmation. Do not repeat the completed project analysis. Make the changes directly in repository files.

@@ -40,12 +40,14 @@ mod media;
 mod menu;
 mod modules;
 mod notes;
+mod notifications;
 mod pace;
 mod picker;
 mod popup;
 mod previews;
 mod render;
 mod screen;
+mod screen_recorder;
 mod shelf;
 mod state;
 mod strings;
@@ -252,8 +254,8 @@ fn run(recovered: Option<u32>) -> Result<()> {
         if let Some(files) = app.drag_out.take() {
             let shell: *mut app::App = &mut app;
             // SAFETY: `app` is only used through `shell` until it returns.
-            unsafe { dragdrop::drag_files(&files, step, shell.cast()) };
-            app.drag_ended();
+            let nowhere = unsafe { dragdrop::drag_files(&files, step, shell.cast()) };
+            app.drag_ended(nowhere);
             continue;
         }
         app.keep_polling();

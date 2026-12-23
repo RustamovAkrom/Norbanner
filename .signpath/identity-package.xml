@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Both files use the same publisher certificate as norbanner.exe. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <msix-file path="Norbanner.Identity.msix">
+      <authenticode-sign />
+    </msix-file>
+    <powershell-file path="Register-IdentityPackage.ps1">
+      <authenticode-sign />
+    </powershell-file>
+  </zip-file>
+</artifact-configuration>

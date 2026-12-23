@@ -132,6 +132,73 @@ jobs:
             -ProductionThumbprint $env:PRODUCTION_THUMBPRINT -ReportDirectory sign/verification-binaries `
             -Path sign/binaries-signed/norbanner.exe,sign/binaries-signed/norbanner-settings.exe
 
+      # Sparse identity is signed separately: AppxManifest Publisher must
+      # exactly match the Authenticode subject of the signed Norbanner binary.
+      - name: Build sparse identity package
+        if: steps.signing-lane.outputs.mode == 'Test' || steps.signing-lane.outputs.mode == 'Production'
+        shell: pwsh
+        run: |
+          $shell = Get-AuthenticodeSignature -LiteralPath 'sign/binaries-signed/norbanner.exe'
+          if ($shell.Status -ne 'Valid' -or -not $shell.SignerCertificate) {
+            throw 'The signed Norbanner shell binary has no valid Authenticode publisher.'
+          }
+          ./scripts/Build-IdentityPackage.ps1 -Publisher $shell.SignerCertificate.Subject -Version $env:VERSION -OutputDirectory 'sign/identity-package'
+
+      - name: Upload sparse identity package for signing
+        if: steps.signing-lane.outputs.mode == 'Test' || steps.signing-lane.outputs.mode == 'Production'
+        id: unsigned-identity-package
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-identity-package
+          path: sign/identity-package
+
+      - name: Sign sparse identity package
+        if: steps.signing-lane.outputs.mode == 'Test' || steps.signing-lane.outputs.mode == 'Production'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNING_POLICY }}
+          artifact-configuration-slug: identity-package
+          github-artifact-id: ${{ steps.unsigned-identity-package.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: sign/identity-package-signed
+
+      - name: Verify signed identity package and stage it for NSIS
+        if: steps.signing-lane.outputs.mode == 'Test' || steps.signing-lane.outputs.mode == 'Production'
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          PRODUCTION_THUMBPRINT: ${{ vars.SIGNPATH_PRODUCTION_CERTIFICATE_THUMBPRINT }}
+        run: |
+          $binarySignature = Get-AuthenticodeSignature -LiteralPath 'sign/binaries-signed/norbanner.exe'
+          $helperPath = 'sign/identity-package-signed/Register-IdentityPackage.ps1'
+          ./scripts/Assert-Authenticode.ps1 -Mode $env:SIGNING_MODE -ProductionThumbprint $env:PRODUCTION_THUMBPRINT -Path $helperPath
+          $helperSignature = Get-AuthenticodeSignature -LiteralPath $helperPath
+          if ($helperSignature.Status -ne 'Valid' -or $helperSignature.SignerCertificate.Subject -ne $binarySignature.SignerCertificate.Subject) {
+            throw 'Identity helper is not signed by the shell publisher certificate.'
+          }
+          Add-Type -AssemblyName System.IO.Compression
+          $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath 'sign/identity-package-signed/Norbanner.Identity.msix').Path)
+          try {
+            $entry = $archive.GetEntry('AppxManifest.xml')
+            if (-not $entry) { throw 'Signed identity MSIX has no AppxManifest.xml.' }
+            $stream = $entry.Open()
+            try {
+              $reader = [IO.StreamReader]::new($stream)
+              try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            } finally { $stream.Dispose() }
+          } finally { $archive.Dispose() }
+          if ($manifest.Package.Identity.Name -ne 'NobodyNot543.Norbanner' -or $manifest.Package.Identity.Publisher -ne $binarySignature.SignerCertificate.Subject) {
+            throw 'Identity MSIX manifest Publisher/Name does not match the signed shell binary.'
+          }
+          $identityBinaries = 'apps/settings/src-tauri/binaries/identity'
+          New-Item -ItemType Directory -Force $identityBinaries | Out-Null
+          Copy-Item 'sign/identity-package-signed/Norbanner.Identity.msix' (Join-Path $identityBinaries 'Norbanner.Identity.msix') -Force
+          Copy-Item $helperPath (Join-Path $identityBinaries 'Register-IdentityPackage.ps1') -Force
+
       # Tauri marks the settings program while bundling; it is already marked
       # from the first build, so bundling again keeps the signature intact
       # (checked locally with a test certificate).
@@ -209,6 +276,7 @@ jobs:
           name: signpath-${{ steps.signing-lane.outputs.mode }}-${{ steps.signing-lane.outputs.version }}
           path: |
             sign/binaries-signed/
+            sign/identity-package-signed/
             sign/installer-signed/
             sign/verification-*/
           retention-days: 14

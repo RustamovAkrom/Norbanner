@@ -103,6 +103,37 @@ pub fn circular(image: IconImage) -> IconImage {
     }
 }
 
+/// The user's image for the bar's logo, still (any format Windows decodes), as
+/// the square the bar shows. Requires COM on the calling thread.
+#[must_use]
+pub fn logo(path: &std::path::Path, cover: bool) -> Option<IconImage> {
+    let image = crate::wallpaper::thumbnail(path, 512)?;
+    squared(vec![image], cover).pop()
+}
+
+/// The frames without their transparent margins (logos often come with a wide
+/// empty border), as one square: see [`norbanner_core::crop::squared`].
+#[must_use]
+pub fn squared(frames: Vec<IconImage>, cover: bool) -> Vec<IconImage> {
+    let Some(first) = frames.first() else {
+        return frames;
+    };
+    let (width, height, frames) = norbanner_core::crop::squared(
+        first.width,
+        first.height,
+        frames.into_iter().map(|image| image.bgra).collect(),
+        cover,
+    );
+    frames
+        .into_iter()
+        .map(|bgra| IconImage {
+            width,
+            height,
+            bgra,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

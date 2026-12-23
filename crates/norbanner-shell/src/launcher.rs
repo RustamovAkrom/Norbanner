@@ -90,10 +90,25 @@ pub fn open_as_admin_detached(id: &str) {
 }
 
 fn detached(id: &str, admin: bool) {
+    let target = id.to_owned();
+    off_thread(id, move || {
+        let opened = if admin {
+            open_as_admin(&target)
+        } else {
+            open(&target)
+        };
+        if let Err(error) = opened {
+            crate::log::line(&format!("{error}"));
+        }
+    });
+}
+
+/// Runs `work`, which starts `what`, on a thread of its own ready for the
+/// Windows shell's calls, without waiting for it.
+pub fn off_thread(what: &str, work: impl FnOnce() + Send + 'static) {
     // The right to take the foreground is the shell's now, while the key or
     // click that asked for the app is the last input.
     allow_foreground();
-    let target = id.to_owned();
     let started = std::thread::Builder::new()
         .name("norbanner-open".into())
         .spawn(move || {
@@ -103,31 +118,40 @@ fn detached(id: &str, admin: bool) {
             let com =
                 unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
                     .is_ok();
-            let opened = if admin {
-                open_as_admin(&target)
-            } else {
-                open(&target)
-            };
-            if let Err(error) = opened {
-                crate::log::line(&format!("{error}"));
-            }
+            work();
             if com {
                 // SAFETY: Pairs with the successful initialisation above.
                 unsafe { CoUninitialize() };
             }
         });
     if let Err(error) = started {
-        crate::log::line(&format!("could not start opening {id}: {error}"));
+        crate::log::line(&format!("could not start opening {what}: {error}"));
     }
 }
 
 /// Opens `id` as administrator, with the UAC prompt, as the taskbar's
 /// "Run as administrator" and Ctrl+Shift+click do.
 pub fn open_as_admin(id: &str) -> Result<(), LaunchError> {
-    shell_execute(w!("runas"), id, None)
+    // In front while the prompt is asked for, or Windows leaves it minimised.
+    let asker = crate::elevation::Asker::new();
+    execute(
+        w!("runas"),
+        id,
+        None,
+        asker.as_ref().map(crate::elevation::Asker::hwnd),
+    )
 }
 
 fn shell_execute(verb: PCWSTR, id: &str, arguments: Option<&str>) -> Result<(), LaunchError> {
+    execute(verb, id, arguments, None)
+}
+
+fn execute(
+    verb: PCWSTR,
+    id: &str,
+    arguments: Option<&str>,
+    owner: Option<HWND>,
+) -> Result<(), LaunchError> {
     allow_foreground();
     // SAFETY: Suppresses system modal error popups (e.g. broken shell extensions or missing ordinals).
     unsafe {
@@ -141,6 +165,7 @@ fn shell_execute(verb: PCWSTR, id: &str, arguments: Option<&str>) -> Result<(), 
         // its thread exits. This does not wait for the launched app to close.
         // SEE_MASK_FLAG_NO_UI suppresses shell error dialogs without hiding UAC prompts.
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        hwnd: owner.unwrap_or_default(),
         lpVerb: verb,
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: arguments
@@ -629,7 +654,7 @@ fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
 /// dock makes an input of its own and asks once more, then switches to it
 /// as Alt+Tab does. Nothing is asked later, so a later user action, such as
 /// Alt+Tab, still wins.
-unsafe fn bring_to_front(hwnd: HWND) -> bool {
+pub(crate) unsafe fn bring_to_front(hwnd: HWND) -> bool {
     // SAFETY: Calls on another window; they fail without effect if it is gone.
     unsafe {
         if SetForegroundWindow(hwnd).as_bool() {

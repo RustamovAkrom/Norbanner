@@ -240,21 +240,42 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         0.0,
         pal.outline_variant,
     );
+    let end = foot_link(
+        ui,
+        foot,
+        foot.x + t.spacing.small,
+        word("wifi_settings"),
+        icons::SETTINGS,
+        Action::OpenNetworkSettings,
+    );
+    foot_link(
+        ui,
+        foot,
+        end + t.spacing.small,
+        "VPN",
+        icons::LOCK,
+        Action::OpenVpnSettings,
+    );
+}
+
+/// A button of the foot starting at `x`; returns where it ends.
+fn foot_link(ui: &mut Ui, foot: Rect, x: f32, label: &str, icon: char, action: Action) -> f32 {
+    let t = *ui.t;
+    let pal = *ui.pal;
     let style = TextStyle::new(t.font.smaller).weight(600.0);
-    let label = word("wifi_settings");
     let (lw, _) = ui.p.measure(label, style);
     let link = Rect::new(
-        foot.x + t.spacing.small,
+        x,
         foot.y + t.spacing.small,
         lw + t.icon.small * 1.6,
         foot.h - t.spacing.small * 1.5,
     );
     ui.p.rect(link, link.h / 2.0, ui.layer);
     ui.p.outline(link, link.h / 2.0, 1.0, pal.primary.with_alpha(0.35));
-    ui.button(link, link.h / 2.0, pal.primary, Action::OpenNetworkSettings);
+    ui.button(link, link.h / 2.0, pal.primary, action);
     let (_, lcy) = link.center();
     ui.p.icon(
-        icons::SETTINGS,
+        icon,
         link.x + t.icon.small * 0.6,
         lcy,
         t.icon.small * 0.8,
@@ -267,6 +288,7 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
         style,
         pal.primary,
     );
+    link.right()
 }
 
 /// Degrees for a spinning icon, a turn a second.

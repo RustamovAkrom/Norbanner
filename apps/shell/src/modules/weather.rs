@@ -79,7 +79,21 @@ pub fn page(ui: &mut Ui, area: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
     let gap = t.spacing.medium;
-    let hero_w = (area.w * 0.32).max(t.font.normal * 14.0).min(area.w * 0.5);
+    let shown = |part: &str| {
+        ui.config
+            .dashboard
+            .weather_sections
+            .iter()
+            .any(|s| s == part)
+    };
+    let (show_details, show_hourly, show_forecast) =
+        (shown("details"), shown("hourly"), shown("forecast"));
+    // With nothing beside it, the current weather takes the whole page.
+    let hero_w = if show_details || show_hourly || show_forecast {
+        (area.w * 0.32).max(t.font.normal * 14.0).min(area.w * 0.5)
+    } else {
+        area.w
+    };
     let hero = Rect::new(area.x, area.y, hero_w, area.h);
     let right = Rect::new(hero.right() + gap, area.y, area.w - hero_w - gap, area.h);
 
@@ -221,236 +235,257 @@ pub fn page(ui: &mut Ui, area: Rect) {
     }
 
     // ---- Right side: details, next hours, the week ----------------------
-    let spare = right.h - gap * 2.0;
-    let details_h = spare * 0.27;
-    let hours_h = spare * 0.34;
-    let days_h = spare - details_h - hours_h;
-    let details = Rect::new(right.x, right.y, right.w, details_h);
-    let hours = Rect::new(right.x, details.bottom() + gap, right.w, hours_h);
-    let days = Rect::new(right.x, hours.bottom() + gap, right.w, days_h);
-
-    // Details: five columns, a label over a value.
-    ui.card(details, t.rounding.extra_large);
-    let first_fact = if selected_index == 0 {
-        (
-            word("weather_humidity"),
-            format!("{}%", report.humidity),
-            pal.primary,
-        )
-    } else if let Some(day) = selected_day {
-        (
-            word("weather_high_low"),
-            format!(
-                "{} / {}",
-                temp(fahrenheit, day.high),
-                temp(fahrenheit, day.low)
-            ),
-            pal.primary,
-        )
-    } else {
-        (
-            word("weather_humidity"),
-            format!("{}%", report.humidity),
-            pal.primary,
-        )
-    };
-    let facts = [
-        first_fact,
-        (
-            word("weather_wind"),
-            wind_text(
-                fahrenheit,
-                selected_day.map_or(report.wind_kmh, |day| day.wind_kmh),
-            ),
-            pal.secondary,
-        ),
-        (
-            word("weather_rain_chance"),
-            format!(
-                "{}%",
-                selected_day.map_or(report.rain_chance, |day| day.rain_chance)
-            ),
-            pal.tertiary,
-        ),
-        (
-            word("weather_sunrise"),
-            clock_text(
-                selected_day.map_or(&report.sunrise, |day| &day.sunrise),
-                twelve,
-            ),
-            pal.primary,
-        ),
-        (
-            word("weather_sunset"),
-            clock_text(
-                selected_day.map_or(&report.sunset, |day| &day.sunset),
-                twelve,
-            ),
-            pal.secondary,
-        ),
+    // The parts turned on share the column by their weights.
+    let weight = |on: bool, share: f32| if on { share } else { 0.0 };
+    let weights = [
+        weight(show_details, 0.27),
+        weight(show_hourly, 0.34),
+        weight(show_forecast, 0.39),
     ];
-    let area = details.inset_xy(t.padding.large, t.padding.medium);
-    let column = area.w / facts.len() as f32;
-    for (i, (label, value, colour)) in facts.into_iter().enumerate() {
-        let cell = Rect::new(area.x + column * i as f32, area.y, column, area.h);
-        let label_h = (t.font.small * 1.5).min(cell.h * 0.4);
-        let value_h = (t.font.large * 1.5).min((cell.h - label_h).max(1.0));
-        let top = cell.y + (cell.h - value_h - label_h) / 2.0;
-        ui.p.text(
-            label,
-            Rect::new(cell.x, top, cell.w, label_h),
-            TextStyle::new(t.font.small).center(),
-            pal.on_surface_variant,
-        );
-        ui.p.text(
-            &value,
-            Rect::new(cell.x, top + label_h, cell.w, value_h),
-            TextStyle::new(t.font.large).weight(650.0).center(),
-            colour,
-        );
+    let count = weights.iter().filter(|w| **w > 0.0).count();
+    if count == 0 {
+        return;
     }
+    let spare = right.h - gap * (count - 1) as f32;
+    let total: f32 = weights.iter().sum();
+    let mut top = right.y;
+    let [details, hours, days] = weights.map(|share| {
+        let rect = Rect::new(right.x, top, right.w, spare * share / total);
+        if share > 0.0 {
+            top = rect.bottom() + gap;
+        }
+        rect
+    });
 
-    // Hourly forecast follows the day selected in the seven-day strip.
-    ui.card(hours, t.rounding.extra_large);
-    let area = hours.inset_xy(t.padding.large, t.padding.medium);
-    let title_h = t.font.small * 1.6;
-    let selected_hours = selected_day
-        .map(|day| day.hourly.as_slice())
-        .filter(|hours| !hours.is_empty())
-        .unwrap_or(report.hourly.as_slice());
-    let heading = selected_day.map_or_else(
-        || word("weather_next_hours").to_string(),
-        |day| {
-            format!(
-                "{} · {}",
-                word("weather_next_hours"),
-                format_date(day.year, day.month, day.day, "ddd")
+    if show_details {
+        // Details: five columns, a label over a value.
+        ui.card(details, t.rounding.extra_large);
+        let first_fact = if selected_index == 0 {
+            (
+                word("weather_humidity"),
+                format!("{}%", report.humidity),
+                pal.primary,
             )
-        },
-    );
-    ui.p.text(
-        &heading,
-        Rect::new(area.x, area.y, area.w, title_h),
-        TextStyle::new(t.font.small).weight(600.0),
-        pal.primary,
-    );
-    let strip = Rect::new(area.x, area.y + title_h, area.w, area.h - title_h);
-    // Eight evenly spaced samples keep the strip readable at dashboard width.
-    let hourly_steps = selected_hours.iter().step_by(3).take(8).collect::<Vec<_>>();
-    if !hourly_steps.is_empty() {
-        let column = strip.w / hourly_steps.len() as f32;
-        for (i, step) in hourly_steps.iter().enumerate() {
-            let cell = Rect::new(strip.x + column * i as f32, strip.y, column, strip.h);
+        } else if let Some(day) = selected_day {
+            (
+                word("weather_high_low"),
+                format!(
+                    "{} / {}",
+                    temp(fahrenheit, day.high),
+                    temp(fahrenheit, day.low)
+                ),
+                pal.primary,
+            )
+        } else {
+            (
+                word("weather_humidity"),
+                format!("{}%", report.humidity),
+                pal.primary,
+            )
+        };
+        let facts = [
+            first_fact,
+            (
+                word("weather_wind"),
+                wind_text(
+                    fahrenheit,
+                    selected_day.map_or(report.wind_kmh, |day| day.wind_kmh),
+                ),
+                pal.secondary,
+            ),
+            (
+                word("weather_rain_chance"),
+                format!(
+                    "{}%",
+                    selected_day.map_or(report.rain_chance, |day| day.rain_chance)
+                ),
+                pal.tertiary,
+            ),
+            (
+                word("weather_sunrise"),
+                clock_text(
+                    selected_day.map_or(&report.sunrise, |day| &day.sunrise),
+                    twelve,
+                ),
+                pal.primary,
+            ),
+            (
+                word("weather_sunset"),
+                clock_text(
+                    selected_day.map_or(&report.sunset, |day| &day.sunset),
+                    twelve,
+                ),
+                pal.secondary,
+            ),
+        ];
+        let area = details.inset_xy(t.padding.large, t.padding.medium);
+        let column = area.w / facts.len() as f32;
+        for (i, (label, value, colour)) in facts.into_iter().enumerate() {
+            let cell = Rect::new(area.x + column * i as f32, area.y, column, area.h);
+            let label_h = (t.font.small * 1.5).min(cell.h * 0.4);
+            let value_h = (t.font.large * 1.5).min((cell.h - label_h).max(1.0));
+            let top = cell.y + (cell.h - value_h - label_h) / 2.0;
             ui.p.text(
-                &hour_text(step.hour, twelve),
-                Rect::new(cell.x, cell.y, cell.w, t.font.smaller * 1.5),
-                TextStyle::new(t.font.smaller).center(),
+                label,
+                Rect::new(cell.x, top, cell.w, label_h),
+                TextStyle::new(t.font.small).center(),
                 pal.on_surface_variant,
             );
-            let small = Rect::new(
-                cell.x + cell.w * 0.2,
-                cell.y + t.font.smaller * 1.5,
-                cell.w * 0.6,
-                (cell.h - t.font.smaller * 3.1).max(0.0),
-            );
-            condition(
-                ui,
-                small,
-                crate::weather::kind(step.code),
-                selected_day.map_or_else(
-                    || day_at_clocks(&report.sunrise, &report.sunset, step.hour),
-                    |day| day_at_clocks(&day.sunrise, &day.sunset, step.hour),
-                ),
-            );
             ui.p.text(
-                &temp(fahrenheit, step.temperature),
-                Rect::new(
-                    cell.x,
-                    cell.bottom() - t.font.smaller * 1.6,
-                    cell.w,
-                    t.font.smaller * 1.6,
-                ),
-                TextStyle::new(t.font.smaller).weight(600.0).center(),
-                pal.on_surface,
+                &value,
+                Rect::new(cell.x, top + label_h, cell.w, value_h),
+                TextStyle::new(t.font.large).weight(650.0).center(),
+                colour,
             );
         }
     }
 
-    // The week.
-    ui.card(days, t.rounding.extra_large);
-    let area = days.inset_xy(t.padding.large, t.padding.medium);
-    ui.p.text(
-        word("weather_forecast"),
-        Rect::new(area.x, area.y, area.w, title_h),
-        TextStyle::new(t.font.small).weight(600.0),
-        pal.primary,
-    );
-    let strip = Rect::new(area.x, area.y + title_h, area.w, area.h - title_h);
-    let count = report.forecast.len().min(7);
-    if count > 0 {
-        let column = strip.w / count as f32;
-        for (i, day) in report.forecast.iter().take(count).enumerate() {
-            let cell = Rect::new(strip.x + column * i as f32, strip.y, column, strip.h);
-            let selected = i == selected_index;
-            ui.button(
-                cell,
-                t.rounding.medium,
-                pal.on_surface,
-                Action::SelectWeatherDay(i),
-            );
-            if selected {
-                ui.p.rect(
-                    cell.inset_xy(2.0, 0.0),
-                    t.rounding.medium,
-                    pal.primary.with_alpha(0.16),
+    // The height of the two strips' headings.
+    let title_h = t.font.small * 1.6;
+    if show_hourly {
+        // Hourly forecast follows the day selected in the seven-day strip.
+        ui.card(hours, t.rounding.extra_large);
+        let area = hours.inset_xy(t.padding.large, t.padding.medium);
+        let selected_hours = selected_day
+            .map(|day| day.hourly.as_slice())
+            .filter(|hours| !hours.is_empty())
+            .unwrap_or(report.hourly.as_slice());
+        let heading = selected_day.map_or_else(
+            || word("weather_next_hours").to_string(),
+            |day| {
+                format!(
+                    "{} · {}",
+                    word("weather_next_hours"),
+                    format_date(day.year, day.month, day.day, "ddd")
+                )
+            },
+        );
+        ui.p.text(
+            &heading,
+            Rect::new(area.x, area.y, area.w, title_h),
+            TextStyle::new(t.font.small).weight(600.0),
+            pal.primary,
+        );
+        let strip = Rect::new(area.x, area.y + title_h, area.w, area.h - title_h);
+        // Eight evenly spaced samples keep the strip readable at dashboard width.
+        let hourly_steps = selected_hours.iter().step_by(3).take(8).collect::<Vec<_>>();
+        if !hourly_steps.is_empty() {
+            let column = strip.w / hourly_steps.len() as f32;
+            for (i, step) in hourly_steps.iter().enumerate() {
+                let cell = Rect::new(strip.x + column * i as f32, strip.y, column, strip.h);
+                ui.p.text(
+                    &hour_text(step.hour, twelve),
+                    Rect::new(cell.x, cell.y, cell.w, t.font.smaller * 1.5),
+                    TextStyle::new(t.font.smaller).center(),
+                    pal.on_surface_variant,
                 );
-                ui.p.outline(
-                    cell.inset_xy(2.0, 0.0),
-                    t.rounding.medium,
-                    1.0,
-                    pal.primary.with_alpha(0.55),
+                let small = Rect::new(
+                    cell.x + cell.w * 0.2,
+                    cell.y + t.font.smaller * 1.5,
+                    cell.w * 0.6,
+                    (cell.h - t.font.smaller * 3.1).max(0.0),
+                );
+                condition(
+                    ui,
+                    small,
+                    crate::weather::kind(step.code),
+                    selected_day.map_or_else(
+                        || day_at_clocks(&report.sunrise, &report.sunset, step.hour),
+                        |day| day_at_clocks(&day.sunrise, &day.sunset, step.hour),
+                    ),
+                );
+                ui.p.text(
+                    &temp(fahrenheit, step.temperature),
+                    Rect::new(
+                        cell.x,
+                        cell.bottom() - t.font.smaller * 1.6,
+                        cell.w,
+                        t.font.smaller * 1.6,
+                    ),
+                    TextStyle::new(t.font.smaller).weight(600.0).center(),
+                    pal.on_surface,
                 );
             }
-            let name = format_date(day.year, day.month, day.day, "ddd");
-            ui.p.text(
-                &name,
-                Rect::new(cell.x, cell.y, cell.w, t.font.smaller * 1.5),
-                TextStyle::new(t.font.smaller).weight(600.0).center(),
+        }
+    }
+
+    if show_forecast {
+        // The week.
+        ui.card(days, t.rounding.extra_large);
+        let area = days.inset_xy(t.padding.large, t.padding.medium);
+        ui.p.text(
+            word("weather_forecast"),
+            Rect::new(area.x, area.y, area.w, title_h),
+            TextStyle::new(t.font.small).weight(600.0),
+            pal.primary,
+        );
+        let strip = Rect::new(area.x, area.y + title_h, area.w, area.h - title_h);
+        let count = report.forecast.len().min(7);
+        if count > 0 {
+            let column = strip.w / count as f32;
+            for (i, day) in report.forecast.iter().take(count).enumerate() {
+                let cell = Rect::new(strip.x + column * i as f32, strip.y, column, strip.h);
+                let selected = i == selected_index;
+                ui.button(
+                    cell,
+                    t.rounding.medium,
+                    pal.on_surface,
+                    Action::SelectWeatherDay(i),
+                );
                 if selected {
-                    pal.primary
-                } else {
-                    pal.on_surface_variant
-                },
-            );
-            let small = Rect::new(
-                cell.x + cell.w * 0.2,
-                cell.y + t.font.smaller * 1.5,
-                cell.w * 0.6,
-                (cell.h - t.font.smaller * 4.6).max(0.0),
-            );
-            condition(ui, small, crate::weather::kind(day.code), true);
-            ui.p.text(
-                &temp(fahrenheit, day.high),
-                Rect::new(
-                    cell.x,
-                    cell.bottom() - t.font.smaller * 3.1,
-                    cell.w,
-                    t.font.smaller * 1.5,
-                ),
-                TextStyle::new(t.font.smaller).weight(600.0).center(),
-                pal.on_surface,
-            );
-            ui.p.text(
-                &temp(fahrenheit, day.low),
-                Rect::new(
-                    cell.x,
-                    cell.bottom() - t.font.smaller * 1.6,
-                    cell.w,
-                    t.font.smaller * 1.6,
-                ),
-                TextStyle::new(t.font.smaller).center(),
-                pal.on_surface_variant,
-            );
+                    ui.p.rect(
+                        cell.inset_xy(2.0, 0.0),
+                        t.rounding.medium,
+                        pal.primary.with_alpha(0.16),
+                    );
+                    ui.p.outline(
+                        cell.inset_xy(2.0, 0.0),
+                        t.rounding.medium,
+                        1.0,
+                        pal.primary.with_alpha(0.55),
+                    );
+                }
+                let name = format_date(day.year, day.month, day.day, "ddd");
+                ui.p.text(
+                    &name,
+                    Rect::new(cell.x, cell.y, cell.w, t.font.smaller * 1.5),
+                    TextStyle::new(t.font.smaller).weight(600.0).center(),
+                    if selected {
+                        pal.primary
+                    } else {
+                        pal.on_surface_variant
+                    },
+                );
+                let small = Rect::new(
+                    cell.x + cell.w * 0.2,
+                    cell.y + t.font.smaller * 1.5,
+                    cell.w * 0.6,
+                    (cell.h - t.font.smaller * 4.6).max(0.0),
+                );
+                condition(ui, small, crate::weather::kind(day.code), true);
+                ui.p.text(
+                    &temp(fahrenheit, day.high),
+                    Rect::new(
+                        cell.x,
+                        cell.bottom() - t.font.smaller * 3.1,
+                        cell.w,
+                        t.font.smaller * 1.5,
+                    ),
+                    TextStyle::new(t.font.smaller).weight(600.0).center(),
+                    pal.on_surface,
+                );
+                ui.p.text(
+                    &temp(fahrenheit, day.low),
+                    Rect::new(
+                        cell.x,
+                        cell.bottom() - t.font.smaller * 1.6,
+                        cell.w,
+                        t.font.smaller * 1.6,
+                    ),
+                    TextStyle::new(t.font.smaller).center(),
+                    pal.on_surface_variant,
+                );
+            }
         }
     }
 }
@@ -490,7 +525,7 @@ pub fn summary(ui: &mut Ui, rect: Rect) {
         pal.on_surface_variant,
     );
     let body = Rect::new(area.x, area.y + name_h, area.w, area.h - name_h);
-    let side = (body.h * 0.82).min(body.w * 0.34);
+    let side = (body.h * 0.82).min(body.w * 0.28);
     let icon = Rect::new(body.x, body.y + (body.h - side) / 2.0, side, side);
     condition(ui, icon, kind, is_day);
     let text_x = icon.right() + t.spacing.small;
@@ -514,17 +549,21 @@ pub fn summary(ui: &mut Ui, rect: Rect) {
             temp(fahrenheit, today.high),
             temp(fahrenheit, today.low)
         );
-        ui.p.text(
-            &range,
-            Rect::new(
-                range_x,
-                body.y + temp_h * 0.22,
-                (area.right() - range_x).max(0.0),
-                temp_h * 0.78,
-            ),
-            TextStyle::new(t.font.small).weight(600.0),
-            pal.on_surface_variant,
-        );
+        // Only where all of it fits: half a range says nothing.
+        let style = TextStyle::new(t.font.small * 0.92).weight(600.0);
+        if ui.p.measure(&range, style).0 <= area.right() - range_x {
+            ui.p.text(
+                &range,
+                Rect::new(
+                    range_x,
+                    body.y + temp_h * 0.22,
+                    (area.right() - range_x).max(0.0),
+                    temp_h * 0.78,
+                ),
+                style,
+                pal.on_surface_variant,
+            );
+        }
     }
     // The condition, and the chance of rain when there is one.
     let line = Rect::new(text_x, body.y + temp_h, text_w, (body.h - temp_h).max(0.0));

@@ -5,7 +5,10 @@
 //! Quick Launch\User Pinned\TaskBar`; Store app pins only appear, by their
 //! AppUserModelID, inside the `Favorites` value of the `Taskband` key.
 
-use std::path::PathBuf;
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+};
 
 use windows::{
     Win32::{
@@ -134,6 +137,104 @@ pub fn configured(ids: &[String]) -> Vec<Pin> {
         }
     }
     pins
+}
+
+/// Whether `id` is a shortcut's file that is not one of the bar's own
+/// copies: moved or deleted, what is pinned with it would stop opening.
+#[must_use]
+pub fn is_loose(id: &str) -> bool {
+    let path = Path::new(id);
+    is_shortcut(path) && path.is_absolute() && path.parent() != Some(kept_folder().as_path())
+}
+
+fn is_shortcut(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("lnk") || x.eq_ignore_ascii_case("url"))
+}
+
+/// Where the bar keeps its copies of shortcuts, as Windows' taskbar does.
+fn kept_folder() -> PathBuf {
+    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
+        .join("Norbanner")
+        .join("pins")
+}
+
+/// The id to use instead of the shortcut `id`: a copy of the bar's own. If
+/// the shortcut is gone already, it is looked for in the folders of the
+/// desktop and then among `apps`. `None` when it is nowhere. Reads folders,
+/// so call it off the UI thread.
+#[must_use]
+pub fn keep(id: &str, apps: &[App]) -> Option<String> {
+    keep_in(
+        Path::new(id),
+        &kept_folder(),
+        &crate::desktop_items::folders(),
+        apps,
+    )
+}
+
+fn keep_in(shortcut: &Path, kept: &Path, desktops: &[PathBuf], apps: &[App]) -> Option<String> {
+    let found = if shortcut.is_file() {
+        Some(shortcut.to_path_buf())
+    } else {
+        shortcut.file_name().and_then(|name| find(desktops, name))
+    };
+    match found {
+        Some(found) => match copy_into(&found, kept) {
+            Ok(copy) => Some(copy.to_string_lossy().to_string()),
+            Err(error) => {
+                crate::log::line(&format!("could not keep a pinned shortcut: {error}"));
+                None
+            }
+        },
+        None => by_name(apps, &shortcut.file_stem()?.to_string_lossy()),
+    }
+}
+
+/// Copies a shortcut into `folder`, next to any other of the same name; one
+/// already there is not copied again.
+fn copy_into(shortcut: &Path, folder: &Path) -> std::io::Result<PathBuf> {
+    let content = std::fs::read(shortcut)?;
+    std::fs::create_dir_all(folder)?;
+    let stem = shortcut.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = shortcut.extension().unwrap_or_default().to_string_lossy();
+    let mut copy = folder.join(format!("{stem}.{extension}"));
+    let mut n = 2;
+    while copy.exists() {
+        if std::fs::read(&copy)? == content {
+            return Ok(copy);
+        }
+        copy = folder.join(format!("{stem} ({n}).{extension}"));
+        n += 1;
+    }
+    std::fs::write(&copy, content)?;
+    Ok(copy)
+}
+
+/// The file `name` in `folders` or the folders in them, nearest first.
+fn find(folders: &[PathBuf], name: &std::ffi::OsStr) -> Option<PathBuf> {
+    // A desktop can hold whole projects: neither deep nor for long.
+    const DEPTH: u32 = 3;
+    const MOST: usize = 500;
+    let mut queue: VecDeque<(PathBuf, u32)> = folders.iter().map(|f| (f.clone(), 0)).collect();
+    for _ in 0..MOST {
+        let (folder, depth) = queue.pop_front()?;
+        let file = folder.join(name);
+        if file.is_file() {
+            return Some(file);
+        }
+        if depth < DEPTH
+            && let Ok(entries) = std::fs::read_dir(&folder)
+        {
+            queue.extend(
+                entries
+                    .flatten()
+                    .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+                    .map(|entry| (entry.path(), depth + 1)),
+            );
+        }
+    }
+    None
 }
 
 /// What to pin for a window of the app `window_app` (an id from the
@@ -323,6 +424,60 @@ mod tests {
             Some(format!("{APPS_FOLDER}Brave").as_str())
         );
         assert_eq!(by_name(&apps, "Edge"), None);
+    }
+
+    #[test]
+    fn a_pinned_shortcut_outlives_the_desktops() -> std::io::Result<()> {
+        let base = std::env::temp_dir().join(format!("norbanner-pins-{}", std::process::id()));
+        let (desktop, kept) = (base.join("Desktop"), base.join("pins"));
+        let games = desktop.join("Games");
+        std::fs::create_dir_all(&games)?;
+        let desktops = [desktop.clone()];
+        let shortcut = desktop.join("Game.lnk");
+        let keep = |path: &Path| keep_in(path, &kept, &desktops, &[]).map(PathBuf::from);
+
+        // Kept once, however often it is pinned, and still there after.
+        std::fs::write(&shortcut, "one")?;
+        let copy = kept.join("Game.lnk");
+        assert_eq!(keep(&shortcut), Some(copy.clone()));
+        assert_eq!(keep(&shortcut), Some(copy.clone()));
+        std::fs::remove_file(&shortcut)?;
+        assert_eq!(std::fs::read_to_string(&copy)?, "one");
+
+        // Another of the same name does not take its place.
+        std::fs::write(&shortcut, "two")?;
+        assert_eq!(keep(&shortcut), Some(kept.join("Game (2).lnk")));
+
+        // Put in a folder before it was kept: found there.
+        std::fs::remove_file(&shortcut)?;
+        std::fs::write(games.join("Moved.url"), "three")?;
+        assert_eq!(
+            keep(&desktop.join("Moved.url")),
+            Some(kept.join("Moved.url"))
+        );
+
+        // Deleted: the app of that name, if there is one.
+        let app = App {
+            id: format!("{APPS_FOLDER}Gone"),
+            name: "Gone".into(),
+            search: "gone".into(),
+        };
+        let gone = desktop.join("Gone.lnk");
+        assert_eq!(keep(&gone), None);
+        assert_eq!(
+            keep_in(&gone, &kept, &desktops, std::slice::from_ref(&app)),
+            Some(app.id.clone())
+        );
+        std::fs::remove_dir_all(&base)
+    }
+
+    #[test]
+    fn only_shortcuts_out_of_the_bars_folder_are_loose() {
+        assert!(is_loose(r"C:\Users\a\Desktop\Game.LNK"));
+        assert!(is_loose(r"C:\Users\a\Desktop\Game.url"));
+        assert!(!is_loose(r"C:\Games\game.exe"));
+        assert!(!is_loose(&format!("{APPS_FOLDER}Brave")));
+        assert!(!is_loose(&kept_folder().join("Game.lnk").to_string_lossy()));
     }
 
     #[test]

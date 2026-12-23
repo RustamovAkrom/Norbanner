@@ -451,7 +451,7 @@ fn memory_held() -> Result<()> {
     draw(&state, 300)?;
     say("300 frames");
     if let Some((number, wall)) = state.wallpaper.clone() {
-        let cut = norbanner_shell::subject::Subject::find(&wall);
+        let cut = norbanner_shell::subject::Subject::of(&wall, &Default::default());
         println!("subject: {}", cut.is_some());
         state.subject = Some((number, cut.map(Arc::new)));
     }

@@ -279,11 +279,38 @@ async fn open_repository() -> Result<(), String> {
     .map_err(|error| error.to_string())?
 }
 
+/// The picture as a PNG data URI.
+fn png_uri(image: norbanner_shell::icons::IconImage) -> Option<String> {
+    use base64::Engine;
+    let mut rgba = image.bgra;
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        // Decoded pixels carry premultiplied alpha; PNG wants it straight.
+        let alpha = u32::from(pixel[3]);
+        pixel.swap(0, 2);
+        for value in &mut pixel[..3] {
+            *value = (u32::from(*value) * 255)
+                .checked_div(alpha)
+                .unwrap_or(0)
+                .min(255) as u8;
+        }
+    }
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, image.width, image.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().ok()?.write_image_data(&rgba).ok()?;
+    }
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
 /// A small data URI, never a path or screenshot of the user's desktop.
 #[tauri::command]
 async fn wallpaper_preview() -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use base64::Engine;
         use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
         // SAFETY: COM for this blocking worker thread only.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
@@ -291,30 +318,7 @@ async fn wallpaper_preview() -> Option<String> {
         let image = norbanner_shell::wallpaper::visible(&live)
             .iter()
             .find_map(|path| norbanner_shell::wallpaper::preview(path, 384))?;
-        let mut rgba = image.bgra;
-        for pixel in rgba.as_chunks_mut::<4>().0 {
-            // Wallpaper decodes are opaque in normal use. Unpremultiply when
-            // a PNG wallpaper does carry alpha, before encoding straight RGBA.
-            let alpha = u32::from(pixel[3]);
-            pixel.swap(0, 2);
-            for value in &mut pixel[..3] {
-                *value = (u32::from(*value) * 255)
-                    .checked_div(alpha)
-                    .unwrap_or(0)
-                    .min(255) as u8;
-            }
-        }
-        let mut bytes = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut bytes, image.width, image.height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            encoder.write_header().ok()?.write_image_data(&rgba).ok()?;
-        }
-        Some(format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        ))
+        png_uri(image)
     })
     .await
     .ok()
@@ -474,29 +478,25 @@ fn pick_path(owner: isize, filter: Option<(&str, &str)>) -> Option<String> {
     }
 }
 
-/// The image at `path` as a data URI for the logo preview; `None` when it
-/// cannot be read or is not a small image.
+/// The logo at `path` exactly as the bar shows it (a square, before its
+/// corners are rounded); `None` when it cannot be read. A GIF comes as it is,
+/// so it moves, and the page fits it to the square.
 #[tauri::command]
-async fn logo_preview(path: String) -> Option<String> {
+async fn logo_preview(path: String, cover: bool) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use base64::Engine;
-        let path = std::path::Path::new(&path);
-        let mime = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "bmp" => "image/bmp",
-            "gif" => "image/gif",
-            "ico" => "image/x-icon",
-            _ => return None,
-        };
-        if std::fs::metadata(path).ok()?.len() > 8 * 1024 * 1024 {
-            return None;
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+        // SAFETY: COM for this blocking worker thread only.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let path = Path::new(path.trim());
+        let gif = path
+            .extension()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("gif"));
+        if gif && std::fs::metadata(path).ok()?.len() <= 8 * 1024 * 1024 {
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).ok()?);
+            return Some(format!("data:image/gif;base64,{bytes}"));
         }
-        let bytes = std::fs::read(path).ok()?;
-        Some(format!(
-            "data:{mime};base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        ))
+        png_uri(norbanner_shell::imagery::logo(path, cover)?)
     })
     .await
     .ok()

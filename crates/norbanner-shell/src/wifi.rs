@@ -100,6 +100,39 @@ pub fn set_radio(on: bool) {
     }
 }
 
+/// The Wi-Fi radio's current on/off state, or `None` when there is no Wi-Fi
+/// adapter or Windows will not report it.
+#[must_use]
+pub fn radio_state_checked() -> Option<bool> {
+    let radio = wifi_radio()?;
+    radio.State().ok().map(|s| s == RadioState::On)
+}
+
+/// Sets the Wi-Fi radio and waits for Windows, then re-reads the radio so
+/// callers only show the change once it is confirmed. Errors name permission
+/// refusals (`DeniedByUser`/`DeniedBySystem`) and missing hardware.
+pub fn set_radio_checked(on: bool) -> Result<bool, String> {
+    use windows::Devices::Radios::RadioAccessStatus;
+    let radio = wifi_radio().ok_or_else(|| "no Wi-Fi adapter".to_string())?;
+    let target = if on { RadioState::On } else { RadioState::Off };
+    let status = radio
+        .SetStateAsync(target)
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|e| e.to_string())?;
+    if status != RadioAccessStatus::Allowed {
+        return Err(format!(
+            "Wi-Fi radio change not allowed (status {})",
+            status.0
+        ));
+    }
+    let actual = radio.State().map_err(|e| e.to_string())? == target;
+    if actual != on {
+        return Err("Wi-Fi radio state did not change".to_string());
+    }
+    Ok(actual)
+}
+
 fn connected_ssid(adapter: &WiFiAdapter) -> Option<String> {
     let profile = adapter
         .NetworkAdapter()

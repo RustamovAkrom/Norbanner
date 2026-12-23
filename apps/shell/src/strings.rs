@@ -448,6 +448,29 @@ pub fn word(key: &str) -> &str {
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
     (
+        "workspaces_empty",
+        [
+            "No windows are open on any desktop",
+            "No hay ventanas abiertas en ningún escritorio",
+            "Aucune fenêtre ouverte sur les bureaux",
+            "Nenhuma janela aberta em nenhuma área de trabalho",
+        ],
+    ),
+    ("perf_network", ["Network", "Red", "Réseau", "Rede"]),
+    (
+        "perf_battery",
+        ["Battery", "Batería", "Batterie", "Bateria"],
+    ),
+    (
+        "perf_none",
+        [
+            "Turn on a card in Settings",
+            "Activa una tarjeta en Ajustes",
+            "Activez une carte dans les réglages",
+            "Ative um cartão nas Configurações",
+        ],
+    ),
+    (
         "wall_choose_folder",
         [
             "Choose folder…",
@@ -1969,6 +1992,84 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "depth_auto",
+        ["Automatic", "Automática", "Automatique", "Automática"],
+    ),
+    (
+        "depth_custom",
+        ["Custom", "Personalizada", "Personnalisée", "Personalizada"],
+    ),
+    (
+        "depth_edit",
+        [
+            "Edit the wallpaper's depth",
+            "Editar profundidad del fondo",
+            "Modifier la profondeur du fond",
+            "Editar profundidade do fundo",
+        ],
+    ),
+    (
+        "depth_choose",
+        [
+            "Choose what goes in front…",
+            "Elegir lo que va delante…",
+            "Choisir ce qui passe devant…",
+            "Escolher o que fica na frente…",
+        ],
+    ),
+    ("brush_front", ["Front", "Frente", "Devant", "Frente"]),
+    ("brush_back", ["Back", "Fondo", "Fond", "Fundo"]),
+    (
+        "brush_fit",
+        [
+            "Follow the edges",
+            "Ajustar a los bordes",
+            "Suivre les contours",
+            "Ajustar às bordas",
+        ],
+    ),
+    ("brush_undo", ["Undo", "Deshacer", "Annuler", "Desfazer"]),
+    (
+        "brush_clear",
+        ["Clear all", "Vaciar", "Tout effacer", "Limpar tudo"],
+    ),
+    (
+        "brush_size_less",
+        [
+            "Smaller brush",
+            "Pincel más pequeño",
+            "Pinceau plus petit",
+            "Pincel menor",
+        ],
+    ),
+    (
+        "brush_size_more",
+        [
+            "Larger brush",
+            "Pincel más grande",
+            "Pinceau plus grand",
+            "Pincel maior",
+        ],
+    ),
+    (
+        "tools_expand",
+        [
+            "Show the names",
+            "Mostrar los nombres",
+            "Afficher les noms",
+            "Mostrar os nomes",
+        ],
+    ),
+    (
+        "brush_hint",
+        [
+            "Paint what goes in front of the widgets. The wheel changes the brush’s size.",
+            "Pinta lo que irá delante de los widgets. La rueda cambia el tamaño del pincel.",
+            "Peignez ce qui passera devant les widgets. La molette change la taille du pinceau.",
+            "Pinte o que ficará na frente dos widgets. A roda muda o tamanho do pincel.",
+        ],
+    ),
+    (
         "depth_moving",
         [
             "Needs a still wallpaper: yours moves.",
@@ -1998,19 +2099,19 @@ const WORDS: &[(&str, [&str; 4])] = &[
     (
         "depth_none",
         [
-            "No clear figure in this wallpaper. Try another one.",
-            "Este fondo no tiene una figura clara. Prueba con otro.",
-            "Pas de sujet net dans ce fond. Essayez-en un autre.",
-            "Este fundo não tem uma figura clara. Tente outro.",
+            "No clear figure in this wallpaper. Paint yours in “Custom”.",
+            "Este fondo no tiene una figura clara. Píntala en «Personalizada».",
+            "Pas de sujet net dans ce fond. Peignez-le dans « Personnalisée ».",
+            "Este fundo não tem uma figura clara. Pinte a sua em “Personalizada”.",
         ],
     ),
     (
         "depth_apart",
         [
-            "Drag the clock over the figure to see it.",
-            "Arrastra el reloj sobre la figura para notarlo.",
-            "Faites glisser l'horloge sur le sujet pour le voir.",
-            "Arraste o relógio sobre a figura para notar.",
+            "Drag the widget over the figure to see it.",
+            "Arrastra el widget sobre la figura para notarlo.",
+            "Faites glisser le widget sur le sujet pour le voir.",
+            "Arraste o widget sobre a figura para notar.",
         ],
     ),
     ("huge", ["Huge", "Enorme", "Énorme", "Enorme"]),
@@ -2500,3 +2601,40 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["Bongo cat", "Gato bongo", "Chat bongo", "Gato bongo"],
     ),
 ];
+
+#[cfg(test)]
+mod word_tests {
+    use super::*;
+
+    /// A key with no row is drawn as the key itself.
+    #[test]
+    fn every_word_the_shell_asks_for_is_in_the_table() {
+        fn visit(folder: &std::path::Path, missing: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(folder) else {
+                return;
+            };
+            for path in entries.flatten().map(|e| e.path()) {
+                if path.is_dir() {
+                    visit(&path, missing);
+                    continue;
+                }
+                let Ok(source) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                for rest in source.split("word(\"").skip(1) {
+                    if let Some((key, _)) = rest.split_once("\")")
+                        && !WORDS.iter().any(|(k, _)| *k == key)
+                    {
+                        missing.push(key.to_string());
+                    }
+                }
+            }
+        }
+        let mut missing = Vec::new();
+        visit(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut missing,
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+}

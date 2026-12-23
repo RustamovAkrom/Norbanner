@@ -21,7 +21,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use norbanner_shell::taskbar;
+use norbanner_shell::{taskbar, tray_apps::TrayApp};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -669,6 +669,54 @@ pub enum Click {
     Menu,
 }
 
+/// The apps running in the background: those Windows keeps a tray icon of,
+/// then those that gave the shell theirs and Windows has no entry for (just
+/// updated, so in another folder, or never seen by Explorer). Requires COM on
+/// the calling thread.
+pub fn background_apps() -> Vec<TrayApp> {
+    let mut apps = norbanner_shell::tray_apps::running();
+    let received = ICONS.lock().map_or_else(
+        |_| Vec::new(),
+        |icons| {
+            icons
+                .iter()
+                .filter(|icon| !icon.hidden && icon.callback != 0)
+                .map(|icon| icon.path.clone())
+                .collect()
+        },
+    );
+    let known: Vec<&str> = apps.iter().map(|app| app.path.as_str()).collect();
+    let missing = unlisted(&known, received);
+    apps.extend(missing.into_iter().map(|path| {
+        TrayApp {
+            name: std::path::Path::new(&path)
+                .file_stem()
+                .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
+            path,
+            icon: None,
+        }
+    }));
+    apps
+}
+
+/// The programs in `received` that `known` lacks, once each. Explorer's own
+/// icons (volume, network…) are not apps.
+fn unlisted(known: &[&str], received: Vec<String>) -> Vec<String> {
+    let mut missing: Vec<String> = Vec::new();
+    for path in received {
+        let same = |other: &str| other.eq_ignore_ascii_case(&path);
+        let explorer = path.to_ascii_lowercase().ends_with(r"\explorer.exe");
+        if !path.is_empty()
+            && !explorer
+            && !known.iter().any(|k| same(k))
+            && !missing.iter().any(|m| same(m))
+        {
+            missing.push(path);
+        }
+    }
+    missing
+}
+
 /// Whether the program at `path` has a tray icon the shell can press.
 pub fn has_icon(path: &str) -> bool {
     ICONS.lock().is_ok_and(|icons| {
@@ -772,6 +820,23 @@ mod tests {
         assert!(parse(&wrong).is_none());
         assert!(parse(&[0; 16]).is_none());
         Ok(())
+    }
+
+    #[test]
+    fn apps_windows_has_not_listed_are_added_once() {
+        let received = [
+            r"C:\Discord\app-2\Discord.exe",
+            r"C:\DISCORD\app-2\discord.exe",
+            r"C:\Steam\Steam.exe",
+            r"C:\Windows\Explorer.EXE",
+            "",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            unlisted(&[r"c:\steam\steam.exe"], received),
+            [r"C:\Discord\app-2\Discord.exe"]
+        );
     }
 
     #[test]

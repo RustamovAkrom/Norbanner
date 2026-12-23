@@ -9,6 +9,41 @@ use crate::media::Control;
 pub enum Action {
     ToggleLauncher,
     ToggleSession,
+    /// Prevents Windows from entering system sleep until disabled.
+    KeepAwakeSleep(bool),
+    /// Prevents the display from sleeping while Keep Awake is active.
+    KeepAwakeDisplay(bool),
+    /// Changes a Quick Actions control or opens its associated settings page.
+    QuickToggle(norbanner_shell::quick_toggles::ToggleKind),
+    /// Starts a Windows Graphics Capture recording from the chosen source.
+    ScreenRecorderStart(crate::screen_recorder::RecorderSource),
+    /// Pauses the current screen recording.
+    ScreenRecorderPause,
+    /// Resumes a paused screen recording.
+    ScreenRecorderResume,
+    /// Stops capture and finalizes the MP4 file.
+    ScreenRecorderStop,
+    /// Stops the recording and throws it away.
+    ScreenRecorderCancel,
+    /// Shows a recording in its folder.
+    ShowRecording(std::path::PathBuf),
+    OpenRecordingsFolder,
+    /// Asks Windows on the UI thread for permission to read other apps' toasts.
+    RequestNotificationAccess,
+    /// Opens Windows notification privacy settings.
+    OpenNotificationSettings,
+    /// Refreshes the notification snapshot.
+    RefreshNotifications,
+    /// Removes one notification from Action Center.
+    DismissNotification(u32),
+    /// Removes every notification of one application.
+    DismissNotificationGroup(String),
+    /// Shows an application's notifications in full, or closes them again.
+    ToggleNotificationGroup(String),
+    /// Clears all notifications exposed by Windows' listener.
+    ClearNotifications,
+    /// Scrolls the Notification Center list; positive moves toward older items.
+    NotificationScroll(i32),
     ToggleDashboard,
     /// Switches the dashboard category.
     DashboardPage(crate::modules::dashboard::Page),
@@ -136,6 +171,8 @@ pub enum Action {
     /// Closes a background app from the tray bubble.
     CloseTrayApp(String),
     OpenNetworkSettings,
+    /// Windows' VPN page: its connections, to turn on or off.
+    OpenVpnSettings,
     OpenBluetoothSettings,
     OpenSoundSettings,
     OpenPowerSettings,
@@ -234,8 +271,12 @@ pub enum Desk {
     TogglePart(usize, String),
     /// Back to the style's designed size.
     ResetSize(usize),
-    /// Puts a clock behind the wallpaper's subject, or back in front.
+    /// Puts a widget behind the wallpaper's subject, or back in front.
     ToggleDepth(usize),
+    /// The wallpaper's front as it was found, or painted by hand.
+    DepthByHand(bool),
+    /// A tool of the brush that paints it.
+    Pick(Pick),
     /// Takes a clock's date out of it, to be moved, or puts it back.
     ToggleDate(usize),
     /// Opens a list of the inspector, scrolled this far.
@@ -244,6 +285,27 @@ pub enum Desk {
     /// Scrolling regions of the inspector, with how far each can go.
     ScrollPanel(i32),
     ScrollList(i32),
+}
+
+/// The tools that choose the wallpaper's front by hand.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    /// Not a tool: what is around them, by which they are moved.
+    Hold,
+    /// Shows the tools' names, or only their icons.
+    Compact,
+    /// The brush paints the front, or the back.
+    Front(bool),
+    /// It reaches the edges of what it touches, or not.
+    Fit,
+    /// So many steps wider.
+    Size(i32),
+    Undo,
+    /// Back to what was found.
+    Auto,
+    /// Nothing in front.
+    Clear,
+    Done,
 }
 
 /// The inspector's lists.

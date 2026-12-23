@@ -254,6 +254,18 @@ pub struct SystemState {
     pub network: Option<Network>,
     pub bluetooth: Option<bool>,
     pub battery: Option<Battery>,
+    /// Confirmed values for hardware-backed Quick Actions controls.
+    pub quick_toggles: norbanner_shell::quick_toggles::QuickToggleStates,
+    /// Keep Awake choices currently applied by the shell main thread.
+    pub keep_awake: norbanner_shell::keep_awake::KeepAwakeState,
+    /// The most recent Keep Awake system call failed.
+    pub keep_awake_failed: bool,
+    /// Latest Screen Recorder lifecycle and progress.
+    pub recorder: crate::screen_recorder::RecorderSnapshot,
+    /// The newest saved recordings; `None` until first read.
+    pub recordings: Option<Result<Vec<crate::screen_recorder::Recording>, String>>,
+    /// Windows Action Center snapshot and listener permission state.
+    pub notifications: crate::notifications::NotificationState,
     /// The charger was just plugged in (`true`) or out, and when: the
     /// battery's short animation and notice. Only real changes set it.
     pub plug: Option<(bool, Instant)>,
@@ -320,9 +332,13 @@ pub struct SystemState {
     pub wallpaper: Option<(u32, Arc<IconImage>)>,
     /// The one it took the place of, while it fades in over it.
     pub wallpaper_before: Option<(u32, Arc<IconImage>, Instant)>,
-    /// What stands out in that wallpaper, for the depth clock, with the
+    /// What stands out in that wallpaper, for the widgets in depth, with the
     /// wallpaper's number; none when nothing does.
     pub subject: Option<(u32, Option<Arc<norbanner_shell::subject::Subject>>)>,
+    /// How the user wants that found, with the wallpaper's number.
+    pub depth_choice: Option<(u32, norbanner_shell::subject::Choice)>,
+    /// The brush, while the user paints what stands out.
+    pub brush: Option<crate::modules::depth::Brush>,
     /// The playing song's cover as a soft wash of colour, for the music
     /// widgets' backgrounds: the cover's identity and the wash.
     pub ambient: Option<(usize, Arc<IconImage>)>,
@@ -575,6 +591,9 @@ pub struct Logo {
     pub delays: Vec<u32>,
     /// When it started moving.
     pub start: Instant,
+    /// Norbanner's own, which is drawn as it is: only the user's image takes
+    /// the corners chosen in Settings.
+    pub own: bool,
 }
 
 impl Logo {

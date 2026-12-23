@@ -35,6 +35,19 @@ impl Rect {
     }
 
     /// Whether the two share some area: touching edges do not count.
+    /// The part both cover; empty (zero-sized) when they do not meet.
+    #[must_use]
+    pub fn intersection(&self, other: Self) -> Self {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        Self::new(
+            x,
+            y,
+            (self.right().min(other.right()) - x).max(0.0),
+            (self.bottom().min(other.bottom()) - y).max(0.0),
+        )
+    }
+
     #[must_use]
     pub fn intersects(&self, other: Self) -> bool {
         self.x < other.right()

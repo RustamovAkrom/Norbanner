@@ -33,7 +33,9 @@ try {
     New-Item -ItemType Directory -Path $root | Out-Null
     $fixture = Join-Path $root 'fixture.exe'
     Set-Content -LiteralPath $fixture -Value 'test-owned bytes only'
-    foreach ($script in @($modeScript, $verifyScript, $PSCommandPath)) {
+    $identityBuild = Join-Path $PSScriptRoot 'Build-IdentityPackage.ps1'
+    $identityRegister = Join-Path $PSScriptRoot 'Register-IdentityPackage.ps1'
+    foreach ($script in @($modeScript, $verifyScript, $identityBuild, $identityRegister, $PSCommandPath)) {
         $tokens = $null; $errors = $null
         $null = [Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
         if ($errors) { throw ($errors | Out-String) }
@@ -100,6 +102,19 @@ try {
     }
     if ($workflow -notmatch "Fork release: skipping latest\.json and updater signature") {
         throw 'Fork releases must skip updater metadata.'
+    }
+    foreach ($stepName in @('Build sparse identity package', 'Upload sparse identity package for signing', 'Sign sparse identity package', 'Verify signed identity package and stage it for NSIS')) {
+        if ($workflow -notmatch ("- name: " + [regex]::Escape($stepName))) {
+            throw "Release workflow is missing identity step: $stepName"
+        }
+    }
+    if ($workflow -notmatch 'artifact-configuration-slug: identity-package' -or
+        $workflow -notmatch 'identity-package-signed/Norbanner\.Identity\.msix') {
+        throw 'Release workflow must sign and stage the sparse identity package.'
+    }
+    $identityBuilderText = Get-Content $identityBuild -Raw
+    if ($identityBuilderText -notmatch 'pack /d \$tempDirectory /p \$packagePath /o /nv') {
+        throw 'Sparse package must use MakeAppx /nv for the external executable reference.'
     }
     Write-Host 'PASS: tests cannot prepare release files, updater signatures or releases'
     # A native verification call can wait on Windows UI or certificate services.

@@ -1,6 +1,7 @@
 //! The shell's modules. The bar is part of the frame; every other module is
 //! a drawer that grows out of one edge of the frame.
 
+pub mod area_picker;
 pub mod bar;
 pub mod battery;
 pub mod bluetooth;
@@ -8,7 +9,9 @@ pub mod bongo;
 pub mod categories;
 pub mod clocks;
 pub mod dashboard;
+pub mod depth;
 pub mod drip;
+pub mod floating_panels;
 pub mod folder;
 pub mod gallery;
 pub mod inspector;
@@ -21,6 +24,7 @@ pub mod neon;
 pub mod notice;
 pub mod osd;
 pub mod overlay;
+pub mod panel_activation;
 pub mod session;
 pub mod shelf;
 pub mod tray;

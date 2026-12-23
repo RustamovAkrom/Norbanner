@@ -35,6 +35,11 @@ pub struct Usage {
     pub network_tx_per_second: Option<u64>,
     /// Recent combined traffic, normalized to the highest sample for the graph.
     pub network_history: [f32; 32],
+    /// Processor and memory use of the latest samples, oldest first, 0–1;
+    /// only the last `history_len` are real.
+    pub cpu_history: [f32; 32],
+    pub memory_history: [f32; 32],
+    pub history_len: u8,
     /// Logical processors across all processor groups.
     pub cpu_threads: Option<u32>,
     /// System uptime in whole seconds.
@@ -68,6 +73,15 @@ pub struct Sampler {
     previous: Option<(u64, u64)>,
     previous_network: Option<(Instant, u64, u64)>,
     network_history: [f32; 32],
+    cpu_history: [f32; 32],
+    memory_history: [f32; 32],
+    history_len: u8,
+}
+
+/// Drops the oldest sample and adds the newest.
+fn push(history: &mut [f32; 32], value: f32) {
+    history.rotate_left(1);
+    history[31] = value.clamp(0.0, 1.0);
 }
 
 fn ticks(time: FILETIME) -> u64 {
@@ -141,6 +155,14 @@ impl Sampler {
         usage.network_history = self
             .network_history
             .map(|sample| (sample / peak).clamp(0.0, 1.0));
+        if usage.cpu_available {
+            push(&mut self.cpu_history, usage.cpu);
+            push(&mut self.memory_history, usage.memory());
+            self.history_len = (self.history_len + 1).min(32);
+        }
+        usage.cpu_history = self.cpu_history;
+        usage.memory_history = self.memory_history;
+        usage.history_len = self.history_len;
         usage
     }
 

@@ -184,12 +184,21 @@ float drawn(float2 p, float d)
     return smoothstep(0.0, 6.0, -roundedBox(p, inner, params.x) - d);
 }
 
+// Whether what is behind, this bright, is close to the ink's brightness (1)
+// or not (0).
+float clashes(float luma)
+{
+    return liquidTint.y > 0.5 ? smoothstep(0.2, 0.75, luma) : 1.0 - smoothstep(0.25, 0.8, luma);
+}
+
 // What is behind (`a` of it) with the tint and the solid colour of one kind
 // of glass over it: a drawer's or the frame's. Premultiplied.
-float4 toned(float3 seen, float a, float clash, float carries, float bare, float solid, float3 ink)
+float4 toned(float3 seen, float a, float luma, float carries, float bare, float solid, float3 ink)
 {
     // Tint, only as strong as the words on the glass need. Even the clearest
     // one keeps them readable; the bare frame carries none and stays clear.
+    bool dark = liquidTint.y > 0.5;
+    float clash = clashes(luma);
     float needs = clash * lerp(liquidHas.z, 1.0, carries);
     float words = max(carries, liquidHas.z);
     // The configured tint is the upper-level control: zero must remain
@@ -197,6 +206,11 @@ float4 toned(float3 seen, float a, float clash, float carries, float bare, float
     // a tint when the user has disabled it.
     float tint = saturate(saturate(liquidTint.x) * (0.30 + 1.20 * saturate(needs)))
         * (1.0 - bare);
+    // A panel or a menu over a picture of what is behind keeps the theme's
+    // colour wherever that is not close to it already; a tint of zero still
+    // means clear.
+    float differs = dark ? smoothstep(0.08, 0.35, luma) : 1.0 - smoothstep(0.65, 0.92, luma);
+    tint = max(tint, 0.9 * differs * carries * liquidHas.y * step(0.001, liquidTint.x));
     a *= 1.0 - bare;
     float4 result = float4(seen * a, a);
     result = float4(ink * tint, tint) + result * (1.0 - tint);
@@ -269,20 +283,20 @@ float4 liquidGlass(float2 p, float d)
     // wallpaper's picture covers it.
     live = lerp(live, liquidHas.x, corner);
     live = lerp(live, liquidHas.x, frosted);
-    // What is behind, close to the ink's brightness or not.
+    // How bright what is behind is, around here.
     float3 wide = window > 0.5
         ? behind.SampleLevel(linearClamp, unframed(p, 32.0) * behindCover.xy + behindCover.zw, 5.0).rgb
         : wallpaper.SampleLevel(linearClamp, p * cover.xy + cover.zw, 5.0).rgb;
     float luma = dot(wide, float3(0.2126, 0.7152, 0.0722))
         * max(liquidHas.x, liquidHas.y);
     bool dark = liquidTint.y > 0.5;
-    float clash = dark ? smoothstep(0.2, 0.75, luma) : 1.0 - smoothstep(0.25, 0.8, luma);
+    float clash = clashes(luma);
     float3 ink = dark ? surfaceColor.rgb * 0.6 : lerp(surfaceColor.rgb, float3(1.0, 1.0, 1.0), 0.6);
     float bare = clear * (1.0 - panel) * (1.0 - corner);
     // Each kind of glass whole, then one over into the other: mixing their
     // parts instead leaves a pale line where they meet.
     float lone = liquidTint.w;
-    float4 result = toned(seen, lerp(live, 1.0, liquidHas.y), clash, max(liquidHas.y, lone),
+    float4 result = toned(seen, lerp(live, 1.0, liquidHas.y), luma, max(liquidHas.y, lone),
         0.0, 0.0, ink);
     // A panel with no picture behind it lets everything through live, as it
     // moves, under a veil its words read on.
@@ -292,7 +306,7 @@ float4 liquidGlass(float2 p, float d)
     if (panel < 0.999)
     {
         // The frame and the bar as solid as asked for.
-        float4 frame = toned(seen, live, clash, lone, clear,
+        float4 frame = toned(seen, live, luma, lone, clear,
             liquidFrame.x * (1.0 - lone), ink);
         // A moving wallpaper has no picture to blur or to judge the words
         // by: a light veil of the theme's colour stands for the glass.

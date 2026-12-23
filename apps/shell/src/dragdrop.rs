@@ -22,6 +22,7 @@ use windows::{
             SystemServices::MODIFIERKEYS_FLAGS,
         },
         UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE},
             Shell::{
                 BHID_DataObject, Common::ITEMIDLIST, DragQueryFileW, HDROP,
                 SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
@@ -257,35 +258,43 @@ unsafe extern "system" fn beat(_: HWND, _: u32, _: usize, _: u32) {
 
 /// Drags these files out until the user lets go. Windows runs its own
 /// message loop meanwhile; `step` is called with `with` from it, again and
-/// again, so the shell goes on living.
+/// again, so the shell goes on living. `true` if they were let go where
+/// nothing takes them (and not given up with Escape).
 ///
 /// # Safety
 /// `with` must be valid for `step`, and nothing else may be using it, until
 /// this returns.
-pub unsafe fn drag_files(paths: &[PathBuf], step: unsafe fn(*mut ()), with: *mut ()) {
+pub unsafe fn drag_files(paths: &[PathBuf], step: unsafe fn(*mut ()), with: *mut ()) -> bool {
     let data = match data_object(paths) {
         Ok(data) => data,
         Err(error) => {
             norbanner_shell::log::line(&format!("drag out: {error}"));
-            return;
+            return false;
         }
     };
     BEAT.set(Some((step, with)));
     // SAFETY: A timer of this thread, ended below; no drop source means
     // Windows' usual one. Copy or link only: the originals never move.
-    unsafe {
+    let nowhere = unsafe {
         let timer = SetTimer(None, 0, 15, Some(beat));
-        if let Err(error) = SHDoDragDrop(
+        let done = SHDoDragDrop(
             None,
             &data,
             None::<&IDropSource>,
             DROPEFFECT_COPY | DROPEFFECT_LINK,
-        ) {
-            norbanner_shell::log::line(&format!("drag out: {error}"));
-        }
+        );
+        let given_up = GetAsyncKeyState(i32::from(VK_ESCAPE.0)) < 0;
         let _ = KillTimer(None, timer);
-    }
+        match done {
+            Ok(effect) => effect == DROPEFFECT_NONE && !given_up,
+            Err(error) => {
+                norbanner_shell::log::line(&format!("drag out: {error}"));
+                false
+            }
+        }
+    };
     BEAT.set(None);
+    nowhere
 }
 
 #[cfg(test)]

@@ -476,7 +476,7 @@ fn layout(ui: &Ctx) -> Layout {
             + t.padding.large * 2.0,
         date_w,
         calendar_w: (cell * 7.0 + t.padding.large * 2.0) * d.calendar_scale.clamp(0.75, 1.4) * 1.12,
-        resources_w: t.font.normal * 6.4 + t.padding.large * 2.0,
+        resources_w: t.font.normal * 7.6 + t.padding.large * 2.0,
         media_w,
         footer_h,
         bongo_h,
@@ -736,7 +736,9 @@ fn tabs(
             style.size *= (text_room / measured_w).clamp(0.72, 1.0);
         }
         let (label_w, _) = ui.p.measure(label, style);
-        let group_w = icon_w + gap + label_w.min(text_room);
+        // Whole points and one over: a box of exactly the measured width can
+        // round down and cut the last letters off.
+        let group_w = icon_w + gap + (label_w.ceil() + 1.0).min(text_room + 1.0);
         let left = pill.center().0 - group_w / 2.0;
         let ink = if open {
             pal.primary
@@ -903,9 +905,9 @@ fn terminal_page(ui: &mut Ui, area: Rect) {
 /// Keep the weather summary proportional without allowing an inverted
 /// clamp range when the dashboard is compressed by DPI or user scaling.
 fn weather_summary_width(main_width: f32, date_width: f32) -> f32 {
-    let maximum = (main_width * 0.35).max(1.0);
+    let maximum = (main_width * 0.42).max(1.0);
     let minimum = (date_width * 1.15).min(maximum);
-    (main_width * 0.27).clamp(minimum, maximum)
+    (main_width * 0.36).clamp(minimum, maximum)
 }
 
 fn dashboard_page(ui: &mut Ui, area: Rect, dash: &DashState) {
@@ -1741,13 +1743,8 @@ fn short_resources(ui: &mut Ui, rect: Rect, dash: &DashState) {
         let percent_y = column.y + t.padding.medium + icon_size + t.spacing.small;
         ui.p.text(
             &percent,
-            Rect::new(
-                column.x + t.padding.extra_small,
-                percent_y,
-                (column.w - t.padding.extra_small * 2.0).max(1.0),
-                t.font.normal * 1.25,
-            ),
-            TextStyle::new(t.font.normal * 0.88).weight(700.0).center(),
+            Rect::new(column.x, percent_y, column.w, t.font.normal * 1.25),
+            TextStyle::new(t.font.normal * 0.82).weight(700.0).center(),
             accents[index],
         );
 
@@ -2258,7 +2255,7 @@ fn user_card(ui: &mut Ui, rect: Rect) {
     let chip_w = if system_name.is_some() {
         (label_w + t.icon.small + t.padding.medium * 3.0).clamp(
             t.dash_date_width * 0.8,
-            (rect.w * 0.4).max(t.dash_date_width * 0.8),
+            (rect.w * 0.48).max(t.dash_date_width * 0.8),
         )
     } else {
         0.0
@@ -2360,8 +2357,16 @@ fn user_card(ui: &mut Ui, rect: Rect) {
         0.0,
         pal.tertiary,
     );
+    // "Up 10 hours, 12 minutes" where it fits, "10h 12m" where not.
+    let long = format!("{} {uptime}", text().up_for);
+    let room = line.w - t.icon.small - t.spacing.small;
+    let uptime_line = if ui.p.measure(&long, TextStyle::new(uptime_font)).0 <= room {
+        long
+    } else {
+        short_uptime(cached_uptime(ui.now))
+    };
     ui.p.text(
-        &format!("{} {uptime}", text().up_for),
+        &uptime_line,
         Rect::new(
             line.x + t.icon.small + t.spacing.small,
             line.y,
@@ -2432,6 +2437,17 @@ fn format_uptime(uptime: std::time::Duration) -> String {
         )
     } else {
         unit(mins, s.minute, s.minutes)
+    }
+}
+
+/// Days and hours, or hours and minutes: `2d 4h`, `10h 12m`.
+fn short_uptime(uptime: Duration) -> String {
+    let minutes = uptime.as_secs() / 60;
+    let (days, hours, mins) = (minutes / 1440, (minutes / 60) % 24, minutes % 60);
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else {
+        format!("{hours}h {mins}m")
     }
 }
 
@@ -2755,13 +2771,24 @@ fn resources_tiles(ui: &mut Ui, rect: Rect, dash: &DashState) {
     }
 }
 
-/// A compact Caelestia-inspired mosaic: CPU and memory summaries above a
-/// full-width storage gauge. It only shows metrics the shell actually reads.
-fn resources_caelestia(ui: &mut Ui, rect: Rect, dash: &DashState) {
-    let t = *ui.t;
-    let pal = *ui.pal;
-    card(ui, rect, t.rounding.extra_large);
+/// What one performance card shows.
+struct Meter {
+    glyph: char,
+    title: &'static str,
+    /// The big figure.
+    value: String,
+    detail: String,
+    accent: norbanner_theme::Color,
+    /// A share of the whole, drawn as a bar, where there is one.
+    level: Option<f32>,
+    /// Recent samples, drawn as a graph, where they are kept.
+    history: Option<([f32; 32], usize)>,
+}
 
+/// The performance cards the configuration names and this computer has, in
+/// its order.
+fn meters(ui: &Ui, dash: &DashState) -> Vec<Meter> {
+    let pal = *ui.pal;
     let usage = ui.state.usage;
     let targets = [
         usage.cpu_available.then_some(usage.cpu.clamp(0.0, 1.0)),
@@ -2773,101 +2800,245 @@ fn resources_caelestia(ui: &mut Ui, rect: Rect, dash: &DashState) {
     } else {
         targets
     };
-    let details = [
-        String::new(),
-        usage_pair_short(usage.memory_used, usage.memory_total),
-        usage_pair_short(usage.disk_used, usage.disk_total),
-    ];
-    let labels = [text().cpu, text().memory, text().storage];
-    let colors = [
-        pal.primary,
-        if targets[1].is_some_and(|v| v >= theme::PERFORMANCE_MEMORY_WARNING) {
+    let percent =
+        |v: Option<f32>| v.map_or_else(|| "—".to_string(), |v| format!("{:.0}%", v * 100.0));
+    let warn = |v: Option<f32>, limit: f32, usual| {
+        if v.is_some_and(|v| v >= limit) {
             pal.error
         } else {
-            pal.secondary
-        },
-        if targets[2].is_some_and(|v| v >= theme::PERFORMANCE_STORAGE_WARNING) {
-            pal.error
-        } else {
-            pal.tertiary
-        },
-    ];
+            usual
+        }
+    };
+    let samples = usize::from(usage.history_len);
+    ui.config
+        .dashboard
+        .performance_cards
+        .iter()
+        .filter_map(|card| {
+            Some(match card.as_str() {
+                "cpu" => Meter {
+                    glyph: icons::MEMORY,
+                    title: text().cpu,
+                    value: percent(values[0]),
+                    detail: usage
+                        .cpu_threads
+                        .map_or_else(String::new, |n| format!("{n} {}", word("logical_threads"))),
+                    accent: pal.primary,
+                    level: None,
+                    history: Some((usage.cpu_history, samples)),
+                },
+                "memory" => Meter {
+                    glyph: icons::MEMORY_ALT,
+                    title: text().memory,
+                    value: percent(values[1]),
+                    detail: usage_pair_short(usage.memory_used, usage.memory_total),
+                    accent: warn(targets[1], theme::PERFORMANCE_MEMORY_WARNING, pal.secondary),
+                    level: None,
+                    history: Some((usage.memory_history, samples)),
+                },
+                "storage" => Meter {
+                    glyph: icons::HARD_DRIVE,
+                    title: text().storage,
+                    value: percent(values[2]),
+                    detail: usage_pair_short(usage.disk_used, usage.disk_total),
+                    accent: warn(targets[2], theme::PERFORMANCE_STORAGE_WARNING, pal.tertiary),
+                    level: values[2],
+                    history: None,
+                },
+                "network" => Meter {
+                    glyph: icons::LAN,
+                    title: word("perf_network"),
+                    value: usage
+                        .network_rx_per_second
+                        .map_or_else(|| "—".to_string(), |v| format!("↓ {}", rate(v))),
+                    detail: usage
+                        .network_tx_per_second
+                        .map_or_else(String::new, |v| format!("↑ {}", rate(v))),
+                    accent: pal.primary,
+                    level: None,
+                    history: Some((usage.network_history, 32)),
+                },
+                "battery" => {
+                    let battery = ui.state.battery?;
+                    let level = f32::from(battery.percent) / 100.0;
+                    Meter {
+                        glyph: icons::POWER,
+                        title: word("perf_battery"),
+                        value: format!("{}%", battery.percent),
+                        detail: word(if battery.charging {
+                            "plug_charging"
+                        } else {
+                            "plug_unplugged"
+                        })
+                        .to_string(),
+                        accent: warn(Some(1.0 - level), 0.8, pal.tertiary),
+                        level: Some(level),
+                        history: None,
+                    }
+                }
+                _ => return None,
+            })
+        })
+        .collect()
+}
 
-    // Three compact horizontal meters use the available card width instead
-    // of spending it on circular gauges. Each row keeps its label, value and
-    // optional capacity detail aligned above a slim progress track.
-    let area = rect.inset(t.padding.medium);
+fn rate(bytes: u64) -> String {
+    let kb = bytes as f64 / 1024.0;
+    if kb >= 1024.0 {
+        format!("{:.1} MB/s", kb / 1024.0)
+    } else {
+        format!("{kb:.0} KB/s")
+    }
+}
+
+/// Cards in one row or two, graphs first and largest: as many as are turned
+/// on, shaped to the room there is.
+fn resources_caelestia(ui: &mut Ui, rect: Rect, dash: &DashState) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let meters = meters(ui, dash);
+    if meters.is_empty() {
+        card(ui, rect, t.rounding.extra_large);
+        ui.p.text(
+            word("perf_none"),
+            rect,
+            TextStyle::new(t.font.normal).center().wrap(),
+            pal.on_surface_variant,
+        );
+        return;
+    }
     let gap = t.spacing.medium;
-    let row_h = ((area.h - gap * 2.0) / 3.0).max(1.0);
-    for index in 0..3 {
-        let row = Rect::new(area.x, area.y + index as f32 * (row_h + gap), area.w, row_h);
-        ui.p.rect(
-            row,
-            t.rounding.large,
-            pal.surface_container_high.with_alpha(theme::TILE_ALPHA),
-        );
+    // Up to three across; five make two over three.
+    let narrow = rect.w < t.font.normal * 34.0;
+    let rows: &[usize] = match (meters.len(), narrow) {
+        (1, _) => &[1],
+        (2, _) => &[2],
+        (3, false) => &[3],
+        (3, true) => &[2, 1],
+        (4, _) => &[2, 2],
+        _ => &[2, 3],
+    };
+    // A lower row is a little shorter than the graphs above it.
+    let weights: f32 = (0..rows.len())
+        .map(|i| if i == 0 { 1.25 } else { 1.0 })
+        .sum();
+    let unit = (rect.h - gap * (rows.len() - 1) as f32) / weights;
+    let mut meters = meters.into_iter();
+    let mut y = rect.y;
+    for (i, &across) in rows.iter().enumerate() {
+        let h = (unit * if i == 0 { 1.25 } else { 1.0 }).max(1.0);
+        let w = ((rect.w - gap * (across - 1) as f32) / across as f32).max(1.0);
+        for (column, meter) in meters.by_ref().take(across).enumerate() {
+            let cell = Rect::new(rect.x + column as f32 * (w + gap), y, w, h);
+            meter_card(ui, cell, &meter);
+        }
+        y += h + gap;
+    }
+}
 
-        let horizontal_padding = t.padding.medium;
-        let label_y = row.y + t.padding.small;
-        let label_h = t.font.normal * 1.35;
-        let value_text =
-            values[index].map_or_else(|| "—".to_string(), |v| format!("{:.0}%", v * 100.0));
-        let value_w = (row.w * 0.22).clamp(t.font.normal * 3.0, t.font.normal * 5.0);
-        let detail_w = (row.w * 0.36).max(0.0);
-        ui.p.text(
-            labels[index],
-            Rect::new(
-                row.x + horizontal_padding,
-                label_y,
-                (row.w - value_w - detail_w - horizontal_padding * 3.0).max(1.0),
-                label_h,
-            ),
-            TextStyle::new(t.font.normal).weight(600.0),
-            pal.on_surface,
+fn meter_card(ui: &mut Ui, rect: Rect, meter: &Meter) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    card(ui, rect, t.rounding.extra_large);
+    let area = rect.inset(t.padding.large);
+    let badge = (t.font.normal * 2.3).min(area.h * 0.35);
+    ui.p.circle(
+        area.x + badge / 2.0,
+        area.y + badge / 2.0,
+        badge / 2.0,
+        meter.accent.with_alpha(0.18),
+    );
+    ui.p.icon(
+        meter.glyph,
+        area.x + badge / 2.0,
+        area.y + badge / 2.0,
+        badge * 0.55,
+        1.0,
+        meter.accent,
+    );
+    let big = TextStyle::new(t.font.large * 1.1).weight(700.0);
+    let (value_w, _) = ui.p.measure(&meter.value, big);
+    let value_w = (value_w + 1.0).min(area.w * 0.6);
+    ui.p.text(
+        &meter.value,
+        Rect::new(area.right() - value_w, area.y, value_w, badge),
+        big,
+        meter.accent,
+    );
+    let x = area.x + badge + t.spacing.medium;
+    let w = (area.right() - value_w - t.spacing.medium - x).max(1.0);
+    ui.p.text(
+        meter.title,
+        Rect::new(x, area.y, w, badge * 0.55),
+        TextStyle::new(t.font.normal).weight(650.0),
+        pal.on_surface,
+    );
+    ui.p.text(
+        &meter.detail,
+        Rect::new(x, area.y + badge * 0.55, w, badge * 0.45),
+        TextStyle::new(t.font.smaller * 0.92),
+        pal.on_surface_variant,
+    );
+
+    let top = area.y + badge + t.spacing.medium;
+    let room = area.bottom() - top;
+    if let Some((history, samples)) = meter.history {
+        graph(
+            ui,
+            Rect::new(area.x, top, area.w, room),
+            &history,
+            samples,
+            meter.accent,
         );
-        ui.p.text(
-            &value_text,
-            Rect::new(
-                row.right() - horizontal_padding - value_w,
-                label_y,
-                value_w,
-                label_h,
-            ),
-            TextStyle::new(t.font.normal).weight(650.0).center(),
-            colors[index],
-        );
-        if !details[index].is_empty() {
-            ui.p.text(
-                &details[index],
-                Rect::new(
-                    row.right() - horizontal_padding - value_w - detail_w,
-                    label_y,
-                    detail_w,
-                    label_h,
-                ),
-                TextStyle::new(t.font.smaller).center(),
-                pal.on_surface_variant,
+    } else if let Some(level) = meter.level {
+        let h = t.dash_progress.max(6.0).min(room);
+        let bar = Rect::new(area.x, area.bottom() - h, area.w, h);
+        ui.p.rect(bar, h / 2.0, pal.on_surface.with_alpha(0.12));
+        let filled = bar.w * level.clamp(0.0, 1.0);
+        if filled > 0.0 {
+            ui.p.rect(
+                Rect::new(bar.x, bar.y, filled.max(h), h),
+                h / 2.0,
+                meter.accent,
             );
         }
+    }
+}
 
-        let bar_h = t.dash_progress.max(3.0).min(row_h * 0.22);
-        let bar = Rect::new(
-            row.x + horizontal_padding,
-            row.bottom() - t.padding.small - bar_h,
-            (row.w - horizontal_padding * 2.0).max(1.0),
-            bar_h,
+/// One thin column a sample, newest at the right; places with no sample yet
+/// stay as faint stubs.
+fn graph(
+    ui: &mut Ui,
+    rect: Rect,
+    history: &[f32; 32],
+    samples: usize,
+    accent: norbanner_theme::Color,
+) {
+    if rect.h < 6.0 {
+        return;
+    }
+    let step = rect.w / history.len() as f32;
+    let w = (step * 0.62).max(1.0);
+    let first = history.len().saturating_sub(samples);
+    for (i, value) in history.iter().enumerate() {
+        let real = i >= first;
+        let h = if real {
+            (rect.h * value.clamp(0.0, 1.0)).max(w)
+        } else {
+            w
+        };
+        let fill = if !real {
+            accent.with_alpha(0.14)
+        } else if i + 1 == history.len() {
+            accent
+        } else {
+            accent.with_alpha(0.62)
+        };
+        ui.p.rect(
+            Rect::new(rect.x + i as f32 * step, rect.bottom() - h, w, h),
+            w / 2.0,
+            fill,
         );
-        ui.p.rect(bar, bar_h / 2.0, pal.on_surface.with_alpha(0.14));
-        if let Some(value) = values[index] {
-            let progress_w = (bar.w * value.clamp(0.0, 1.0)).clamp(0.0, bar.w);
-            if progress_w > 0.0 {
-                ui.p.rect(
-                    Rect::new(bar.x, bar.y, progress_w, bar.h),
-                    bar.h / 2.0,
-                    colors[index],
-                );
-            }
-        }
     }
 }
 
@@ -3028,10 +3199,10 @@ mod tests {
         let width = weather_summary_width(120.0, 180.0);
         assert!(width.is_finite());
         assert!(width >= 1.0);
-        assert!(width <= 42.0);
+        assert!(width <= 120.0 * 0.42);
 
         let normal = weather_summary_width(600.0, 120.0);
-        assert!((normal - 162.0).abs() < f32::EPSILON);
+        assert!((normal - 600.0 * 0.36).abs() < 0.001);
     }
 
     #[test]

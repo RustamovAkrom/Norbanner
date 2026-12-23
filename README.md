@@ -181,7 +181,7 @@ cd apps\settings; pnpm test; pnpm build
 | `crates/norbanner-config` | `shell.json` schema and persistence |
 | `crates/norbanner-shell` | Windows services |
 | `assets/fonts` | Rubik, a Material Symbols Rounded subset (`scripts/subset-icons.py`) and Faith Collapsing |
-| `assets/models` | U²-Net's light version, which finds the wallpaper's subject for the depth clock |
+| `assets/models` | U²-Net's light version, which finds the wallpaper's subject for the widgets in depth |
 | `norbanner` | Website |
 
 ## Privacy
@@ -218,7 +218,7 @@ Faith Collapsing by nihilschiz (free, not for sale; its terms are in
 Colour science: [material-colors](https://crates.io/crates/material-colors)
 (MIT/Apache 2.0).
 
-Depth clock: [U²-Net](https://github.com/xuebinqin/U-2-Net) (Apache 2.0),
+Depth: [U²-Net](https://github.com/xuebinqin/U-2-Net) (Apache 2.0),
 run on the computer itself.
 
 ## License

@@ -6,6 +6,11 @@
 //! sends the system shortcut (Ctrl+Win+Left/Right), which every Windows 10
 //! and 11 build understands; creating sends Ctrl+Win+D.
 
+use std::{
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
 use windows::{
     Win32::{
         Foundation::HWND,
@@ -15,7 +20,10 @@ use windows::{
             RemoteDesktop::ProcessIdToSessionId,
         },
         UI::{
-            Input::KeyboardAndMouse::{VK_CONTROL, VK_D, VK_LEFT, VK_LWIN, VK_RIGHT},
+            Input::KeyboardAndMouse::{
+                GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_D, VK_LEFT, VK_LWIN, VK_RIGHT,
+                VK_RWIN,
+            },
             Shell::{IVirtualDesktopManager, VirtualDesktopManager},
         },
     },
@@ -221,9 +229,88 @@ pub fn go_to(index: usize) {
     step(index as i32 - current as i32);
 }
 
+/// How long Windows may take to say it is on the desktop it was sent to.
+const SETTLES: Duration = Duration::from_millis(700);
+
+/// Where the last [`hop`] went, and when.
+static HOPPED: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
+
+/// Switches to desktop `index` at once, with the Windows key still held, as
+/// Linux desktops do: 1, 2, 3 can follow one another without letting go. It
+/// adds that desktop if it is the next one, never several.
+pub fn hop(index: usize) {
+    let desktops = read();
+    let now = Instant::now();
+    let mut hopped = HOPPED.lock().unwrap_or_else(PoisonError::into_inner);
+    // Windows still says the one before while it goes to the last one.
+    let going = hopped
+        .filter(|(_, at)| now.duration_since(*at) < SETTLES)
+        .map(|(to, _)| to);
+    match hop_from(desktops.current, desktops.list.len(), going, index) {
+        Hop::Steps(0) | Hop::Nowhere => return,
+        Hop::Steps(steps) => {
+            let arrow = if steps > 0 { VK_RIGHT } else { VK_LEFT };
+            for _ in 0..steps.unsigned_abs() {
+                with_win(arrow);
+            }
+        }
+        // Creating a desktop also switches to it.
+        Hop::New => with_win(VK_D),
+    }
+    *hopped = Some((index, now));
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Hop {
+    Steps(i32),
+    New,
+    Nowhere,
+}
+
+/// How to reach desktop `to` from `current`, of `count`; `going` is where
+/// the last hop, still under way, ends.
+fn hop_from(current: usize, count: usize, going: Option<usize>, to: usize) -> Hop {
+    let current = going.unwrap_or(current);
+    let count = count.max(current + 1);
+    if to < count {
+        Hop::Steps(to as i32 - current as i32)
+    } else if to == count {
+        Hop::New
+    } else {
+        Hop::Nowhere
+    }
+}
+
+/// Presses Ctrl+Win+`key`. A Windows key already held is left as it is:
+/// released here, the next number would be typed in the app in front.
+fn with_win(key: VIRTUAL_KEY) {
+    // SAFETY: Reads key states.
+    let held = [VK_LWIN, VK_RWIN]
+        .into_iter()
+        .any(|win| unsafe { GetAsyncKeyState(i32::from(win.0)) } < 0);
+    if held {
+        crate::launcher::tap(&[VK_CONTROL, key]);
+    } else {
+        crate::launcher::tap(&[VK_CONTROL, VK_LWIN, key]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hops_follow_one_another() {
+        // On the first of three.
+        assert_eq!(hop_from(0, 3, None, 2), Hop::Steps(2));
+        assert_eq!(hop_from(0, 3, None, 0), Hop::Steps(0));
+        // Windows has not caught up with the last hop, to the third.
+        assert_eq!(hop_from(0, 3, Some(2), 1), Hop::Steps(-1));
+        // Only the next desktop is added, also after one just added.
+        assert_eq!(hop_from(0, 3, None, 3), Hop::New);
+        assert_eq!(hop_from(0, 3, None, 4), Hop::Nowhere);
+        assert_eq!(hop_from(0, 3, Some(3), 4), Hop::New);
+    }
 
     #[test]
     fn reads_little_endian_guids() {

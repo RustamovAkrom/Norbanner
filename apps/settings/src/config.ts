@@ -31,6 +31,8 @@ export interface DeskTheme {
 }
 export interface Scale { scale: number }
 
+export type LogoFit = "cover" | "contain";
+
 /** Mirrors `norbanner_config::Config` (`shell.json`). */
 export interface Config {
   version: number;
@@ -84,6 +86,10 @@ export interface Config {
     scale?: number;
     /** Image file for the logo; empty uses Norbanner's. */
     logo: string;
+    /** `cover` fills its square, cropping the rest; `contain` shows it whole. */
+    logoFit?: LogoFit;
+    /** 0 (square) to 100 (circle). */
+    logoRounding?: number;
     showOnHover: boolean;
     dragThreshold: number;
     entries: Entry[];
@@ -105,6 +111,10 @@ export interface Config {
     mediaStyle?: "front" | "classic";
     /** Arrangement of the Performance page gauges. */
     performanceStyle?: "rings" | "tiles" | "caelestia";
+    /** Cards of the Performance page's Caelestia layout. */
+    performanceCards?: string[];
+    /** Parts of the Weather page beside the current weather. */
+    weatherSections?: string[];
     /** Arrangement of the main Dashboard page. */
     layoutStyle?: "classic" | "showcase" | "compact";
     /** Widgets shown on the main Dashboard page. */
@@ -134,6 +144,8 @@ export interface Config {
     galleryAnimation: boolean;
     /** Keys that run a command (`wallpaper` → `ctrl+shift+w`). */
     shortcuts?: Record<string, string>;
+    /** What Win+1 … Win+9 do; Ctrl+Win+number does the other. */
+    winNumbers?: "apps" | "desktops";
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
   };
@@ -145,6 +157,19 @@ export interface Config {
     position?: "top" | "center" | "bottom";
   };
   session: { enabled: boolean; dragThreshold: number; hotkey: string };
+  controlCenter: {
+    enabled: boolean;
+    corner: "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
+    style: "glassDark" | "glassLight" | "white" | "neon" | "theme";
+    offsetX: number;
+    offsetY: number;
+    openDelay: number;
+    hideDelay: number;
+  };
+  quickActions?: {
+    /** The Notification Center in the corner opposite the Control Center. */
+    notificationsEnabled?: boolean;
+  };
   services: {
     useTwelveHourClock: boolean; maxVolume: number; audioIncrement: number;
     brightnessIncrement: number; weatherLocation: string; useFahrenheit: boolean;
@@ -228,7 +253,7 @@ export const clearWallpaper = async () => {
 /** The font families installed on the computer. */
 export const listFonts = () => invoke<string[]>("list_fonts");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */
-export const logoPreview = (path: string) => invoke<string | null>("logo_preview", { path });
+export const logoPreview = (path: string, cover: boolean) => invoke<string | null>("logo_preview", { path, cover });
 export const getAutostart = () => invoke<boolean>("get_autostart");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
 

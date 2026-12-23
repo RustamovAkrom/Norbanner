@@ -139,6 +139,13 @@ fn preview() -> Result<()> {
             "own-icons-50",
             "own-icons-75",
             "own-icons-100",
+            // The user's logo: square, rounded, a circle, and shown whole.
+            "own-logo-0",
+            "own-logo-30",
+            "own-logo-100",
+            "own-logo-whole",
+            // The background apps, which arrive once the bubble is open.
+            "own-tray",
             "own-numbers",
             "own-centre",
             // Two monitors, with more apps than fit.
@@ -179,6 +186,20 @@ fn preview() -> Result<()> {
             if let Some(step) = view.strip_prefix("own-icons-") {
                 config.bar.icon_size = "custom".into();
                 config.bar.custom_icon_size = step.parse()?;
+            }
+            if let Some(shape) = view.strip_prefix("own-logo-") {
+                config.bar.logo_rounding = shape.parse().unwrap_or(30);
+                let cover = shape != "whole";
+                let path = std::path::Path::new(&config.bar.logo);
+                state.logo = norbanner_shell::imagery::logo(path, cover).map(|image| {
+                    let logo = crate::state::Logo {
+                        frames: vec![image],
+                        delays: Vec::new(),
+                        start: Instant::now(),
+                        own: false,
+                    };
+                    (u32::from(cover), Arc::new(logo))
+                });
             }
             launcher.clear();
             launcher.query = match view {
@@ -266,13 +287,25 @@ fn preview() -> Result<()> {
                 "launcher" | "commands" | "gallery" | "beside" => {
                     screen.launcher.set(true, 0.0, now)
                 }
+                "tray" => screen.tray.set(true, 0.0, now),
                 "session" | "centre" => screen.session.set(true, 0.0, now),
                 _ => {}
             }
             let tokens = Tokens::for_scale(&config, 1.0);
             let session = SessionState::default();
             // Both buffers, and time for the icons to arrive.
-            for _ in 0..if dark && view != "session" { 25 } else { 6 } {
+            let frames = if dark && view != "session" { 25 } else { 6 };
+            for frame in 0..frames {
+                if view == "own-tray" && frame == frames / 2 {
+                    state.tray = norbanner_shell::tray_apps::running()
+                        .into_iter()
+                        .map(|app| crate::state::TrayEntry {
+                            key: crate::state::image_key(&app.path),
+                            path: app.path,
+                            icon: app.icon.map(Arc::new),
+                        })
+                        .collect();
+                }
                 screen.behind = gpu.picture(&back, back.width, back.height);
                 state.icons.receive();
                 screen.draw(
@@ -323,7 +356,7 @@ fn depth_clock() -> Result<()> {
     };
     let (w, h) = (wall.width as i32, wall.height as i32);
     let began = Instant::now();
-    let subject = norbanner_shell::subject::Subject::find(&wall);
+    let subject = norbanner_shell::subject::Subject::of(&wall, &Default::default());
     println!("subject: {} in {:?}", subject.is_some(), began.elapsed());
     let state = SystemState {
         clock: Clock::now(),
@@ -432,6 +465,178 @@ fn depth_clock() -> Result<()> {
             folder.join(format!("{name}.bgra")),
             &screen.surface.pixels(&gpu)?.bgra,
         )?;
+    }
+    Ok(())
+}
+
+/// Every kind of widget in depth and the brush, over each picture
+/// `depth-*.jpg` of the folder: written as `<name>-{found,widgets,brush}.bgra`,
+/// 1920×1080.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn depth_everywhere() -> Result<()> {
+    use norbanner_shell::subject::{Choice, Stroke, Subject};
+
+    use crate::modules::{depth::Brush, widgets};
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let mut config = norbanner_config::Config::default();
+    config.desktop.wallpaper = true;
+    let theme = |dark| Theme::from_source(0x00e0_4060, dark, Variant::Fidelity).palette;
+    let kinds = [
+        ("clock", "outline", 0.0),
+        ("music", "", 14.0),
+        ("calendar", "", 0.0),
+        ("system", "", 0.0),
+        ("notes", "", -14.0),
+    ];
+    config.desktop.widgets = kinds
+        .iter()
+        .enumerate()
+        .map(|(n, (kind, style, tilt))| {
+            let (width, height) = norbanner_config::widget_size(kind, style);
+            norbanner_config::Widget {
+                kind: (*kind).into(),
+                style: (*style).into(),
+                depth: true,
+                tilt: *tilt,
+                x: 0.04 + 0.19 * n as f32,
+                y: if n % 2 == 0 { 0.25 } else { 0.5 },
+                width: width.min(380.0),
+                height: height.min(330.0),
+                ..Default::default()
+            }
+        })
+        .collect();
+    let mut number = 0;
+    for entry in std::fs::read_dir(&folder)? {
+        let path = entry?.path();
+        let name = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        if !name.starts_with("depth-") || path.extension().is_none_or(|x| x != "jpg") {
+            continue;
+        }
+        let Some(wall) = wallpaper::full(&path, 1920) else {
+            continue;
+        };
+        number += 1;
+        let choice = Choice {
+            custom: true,
+            from_found: false,
+            strokes: vec![Stroke {
+                front: true,
+                fit: true,
+                size: 0.03,
+                points: vec![[0.45, 0.6], [0.5, 0.65], [0.55, 0.6]],
+            }],
+        };
+        let look = |choice: &Choice| {
+            let began = Instant::now();
+            let subject = Subject::of(&wall, choice);
+            println!("{name}: {} in {:?}", subject.is_some(), began.elapsed());
+            subject.map(Arc::new)
+        };
+        let found = look(&Choice::default());
+        look(&Choice::default());
+        let painted = look(&choice);
+        let wall = Arc::new(wall);
+        let brush = Brush {
+            stroke: Some(Stroke {
+                front: false,
+                fit: true,
+                size: 0.025,
+                points: vec![[0.2, 0.3], [0.25, 0.4], [0.3, 0.38]],
+            }),
+            ..Brush::default()
+        };
+        for (n, (view, subject, brush)) in [
+            ("found", found.clone(), Some(Brush::default())),
+            ("widgets", found, None),
+            ("brush", painted, Some(brush)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // The brush, in the light theme and at 150 %.
+            let light = view == "brush";
+            let palette = theme(!light);
+            let scale = if light { 1.5 } else { 1.0 };
+            // Found: the tools compact, at the right, one of them pointed at.
+            config.desktop.tools_compact = !light;
+            config.desktop.tools_x = if light { -1.0 } else { 0.98 };
+            config.desktop.tools_y = 0.3;
+            let pointer = if light {
+                (900.0, 500.0)
+            } else {
+                (1875.0, 590.0)
+            };
+            let id = number * 10 + n as u32;
+            let state = SystemState {
+                clock: Clock::now(),
+                wallpaper: Some((id, Arc::clone(&wall))),
+                subject: Some((id, subject)),
+                brush,
+                ..Default::default()
+            };
+            let rect = RECT {
+                left: -20_000,
+                top: 0,
+                right: -20_000 + 1920,
+                bottom: 1080,
+            };
+            let mut screen = Screen::new(&gpu, 1, rect, scale)?;
+            let tokens = Tokens::for_scale(&config, scale);
+            let mut hits = Vec::new();
+            gpu.frame_clear(&mut screen.surface, 96.0 * scale, |p| {
+                let mut ui = Ui {
+                    p,
+                    pal: &palette,
+                    t: &tokens,
+                    config: &config,
+                    state: &state,
+                    hits: &mut hits,
+                    pointer: Some(pointer),
+                    pressed: false,
+                    now: Instant::now(),
+                    layer: palette.surface_container,
+                };
+                let extras = widgets::DeskExtras {
+                    icons: &[],
+                    fences: &[],
+                    band: None,
+                    dragged: None,
+                    hover: None,
+                    hover_left: None,
+                    slots: &[],
+                    targets: &[],
+                    drop_fence: None,
+                    drop_fade: 0.0,
+                    palettes: (palette, palette, true),
+                };
+                let bounds = Rect::new(0.0, 0.0, 1920.0 / scale, 1080.0 / scale);
+                let view = widgets::DeskView::default();
+                widgets::draw(&mut ui, bounds, &config.desktop.widgets, view, extras);
+            })?;
+            gpu.frame_parts(&mut screen.surface, 96.0 * scale, &[], |_| {})?;
+            std::fs::write(
+                folder.join(format!("{name}-{view}.bgra")),
+                &screen.surface.pixels(&gpu)?.bgra,
+            )?;
+        }
     }
     Ok(())
 }
@@ -894,7 +1099,12 @@ fn control_centre() -> Result<()> {
         config.bar.side = side;
         state.timer = timer.then_some(counting);
         state.timer_done = (!timer).then_some((Instant::now(), 15));
-        let mut palette = Theme::from_source(0x0030_60d0, dark, Variant::Fidelity).palette;
+        let (seed, variant) = if name == "white-theme" {
+            (0x00ff_ffff, Variant::Monochrome)
+        } else {
+            (0x0030_60d0, Variant::Fidelity)
+        };
+        let mut palette = Theme::from_source(seed, dark, variant).palette;
         if glass {
             palette = palette.liquid(dark);
         }
@@ -1157,6 +1367,439 @@ fn star_play() -> Result<()> {
             folder.join(format!("{name}.bgra")),
             &screen.surface.pixels(&gpu)?.bgra,
         )?;
+    }
+    Ok(())
+}
+
+/// The Control Center and the Notification Center, in every appearance and
+/// their main states, written as `panels-*.bgra`.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn corner_panels() -> Result<()> {
+    use crate::{
+        notifications::{NotificationAccess, NotificationItem},
+        screen_recorder::{RecorderStatus, Recording},
+    };
+    use norbanner_shell::quick_toggles::{ToggleKind, ToggleValue};
+
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let (Some(wall), Some(back)) = (
+        wallpaper::full(&folder.join("wall.png"), 4096),
+        wallpaper::full(&folder.join("back.png"), 4096),
+    ) else {
+        anyhow::bail!("wall.png and back.png are needed");
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let notice = |id, application: &str, title: &str, body: &str, ago| NotificationItem {
+        id,
+        application: application.into(),
+        title: title.into(),
+        body: body.into(),
+        created_unix_seconds: now - ago,
+    };
+    let wall = Arc::new(wall);
+    let filled = || {
+        let mut full = SystemState {
+            clock: Clock::now(),
+            wallpaper: Some((1, wall.clone())),
+            ..Default::default()
+        };
+        full.keep_awake.prevent_sleep = true;
+        for (kind, value) in [
+            (ToggleKind::Wifi, ToggleValue::State { on: true }),
+            (ToggleKind::Bluetooth, ToggleValue::State { on: false }),
+            (ToggleKind::Microphone, ToggleValue::Unavailable),
+            (ToggleKind::Focus, ToggleValue::SettingsShortcut),
+            (ToggleKind::WindowsSettings, ToggleValue::SettingsShortcut),
+        ] {
+            full.quick_toggles.refresh(kind, value);
+        }
+        full.recordings = Some(Ok((0..3)
+            .map(|i| Recording {
+                path: format!("C:/Videos/{i}.mp4").into(),
+                name: format!("Norbanner-17{i}5012345678-a-rather-long-recording-name.mp4"),
+                bytes: 48 << (20 + i),
+                modified: now - 3600 * i64::from(i + 1),
+            })
+            .collect()));
+        full.notifications.access = NotificationAccess::Allowed;
+        full.notifications.items = vec![
+            notice(
+                1,
+                "Google Chrome",
+                "Anna Petrova — Quarterly report",
+                "Hi! I attached the latest numbers, could you look before Friday? 🎉\nmail.google.com",
+                20,
+            ),
+            notice(
+                2,
+                "Unigram",
+                "Команда Norbanner",
+                "Новая сборка готова: проверьте панель управления и уведомления на разных экранах.",
+                300,
+            ),
+            notice(
+                3,
+                "Snipping Tool",
+                "Screenshot copied to clipboard",
+                "Automatically saved to screenshots folder.",
+                4000,
+            ),
+            notice(
+                4,
+                "Windows Security",
+                "A very long notification title that cannot possibly fit on one line of the panel",
+                "",
+                90_000,
+            ),
+            notice(
+                5,
+                "Microsoft Edge",
+                "Download finished",
+                "installer.exe",
+                100_000,
+            ),
+            notice(6, "System", "Updates are available", "", 200_000),
+            notice(7, "Unigram", "Anna", "See you tomorrow", 400),
+            notice(8, "Unigram", "Ivan", "The file is ready", 500),
+        ];
+        full
+    };
+    let full = filled();
+    let mut recording = filled();
+    recording.notifications.expanded = vec!["Unigram".into()];
+    recording.recorder.status = RecorderStatus::Recording;
+    recording.recorder.elapsed = Duration::from_secs(83);
+    let mut bare = filled();
+    bare.recordings = Some(Ok(Vec::new()));
+    bare.notifications.items.clear();
+    let mut denied = filled();
+    denied.recorder.status = RecorderStatus::Failed;
+    denied.recorder.error = Some("the capture source went away unexpectedly".into());
+    denied.recordings = None;
+    denied.notifications.access = NotificationAccess::Denied;
+    denied.quick_toggles.begin(ToggleKind::Wifi);
+
+    // Name, appearance, corner, dark, glass, state, screen size.
+    type Case<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        bool,
+        bool,
+        &'a SystemState,
+        (i32, i32),
+    );
+    let cases: [Case<'_>; 12] = [
+        (
+            "liquid-light",
+            "theme",
+            "bottomRight",
+            true,
+            true,
+            &full,
+            (1536, 864),
+        ),
+        (
+            "glassDark",
+            "glassDark",
+            "bottomLeft",
+            true,
+            false,
+            &recording,
+            (1536, 864),
+        ),
+        (
+            "glassLight",
+            "glassLight",
+            "topRight",
+            false,
+            true,
+            &full,
+            (1536, 864),
+        ),
+        ("white", "white", "topLeft", true, false, &full, (1536, 864)),
+        (
+            "neon",
+            "neon",
+            "bottomRight",
+            true,
+            false,
+            &recording,
+            (1536, 864),
+        ),
+        (
+            "theme-dark",
+            "theme",
+            "bottomRight",
+            true,
+            false,
+            &full,
+            (1536, 864),
+        ),
+        (
+            "theme-light",
+            "theme",
+            "bottomRight",
+            false,
+            true,
+            &bare,
+            (1536, 864),
+        ),
+        // A custom white theme with dark monochrome ink.
+        (
+            "white-theme",
+            "theme",
+            "bottomRight",
+            false,
+            false,
+            &full,
+            (1536, 864),
+        ),
+        (
+            "states",
+            "theme",
+            "bottomRight",
+            true,
+            false,
+            &denied,
+            (1536, 864),
+        ),
+        (
+            "720p",
+            "theme",
+            "bottomRight",
+            true,
+            false,
+            &full,
+            (1280, 720),
+        ),
+        (
+            "small",
+            "glassDark",
+            "bottomRight",
+            true,
+            false,
+            &full,
+            (1024, 500),
+        ),
+        (
+            "1440p",
+            "theme",
+            "bottomRight",
+            true,
+            true,
+            &recording,
+            (2560, 1440),
+        ),
+    ];
+    let each = cases
+        .into_iter()
+        .flat_map(|case| [(case, false), (case, true)]);
+    for ((name, style, corner, dark, glass, state, (w, h)), notices) in each {
+        let mut config = norbanner_config::Config::default();
+        config.appearance.neon_frame = false;
+        config.control_center.style = style.into();
+        config.control_center.corner = corner.into();
+        config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
+        config.theme.liquid_glass = glass;
+        let mut palette = Theme::from_source(0x0030_60d0, dark, Variant::Fidelity).palette;
+        if glass {
+            palette = palette.liquid(dark);
+        }
+        let rect = RECT {
+            left: -20_000,
+            top: 0,
+            right: -20_000 + w,
+            bottom: h,
+        };
+        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+        (screen.rect.left, screen.rect.right) = (0, w);
+        let drawer = if notices {
+            &mut screen.notifications
+        } else {
+            &mut screen.quick_actions
+        };
+        drawer.set(true, 0.0, Instant::now());
+        let tokens = Tokens::for_scale(&config, 1.0);
+        for _ in 0..3 {
+            screen.behind = gpu.picture(&back, back.width, back.height);
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                Instant::now() + Duration::from_secs(5),
+            )?;
+        }
+        let image = screen.surface.pixels(&gpu)?;
+        std::fs::write(
+            folder.join(format!(
+                "panels-{name}-{}-{w}x{h}.bgra",
+                if notices { "notices" } else { "control" }
+            )),
+            &image.bgra,
+        )?;
+    }
+    Ok(())
+}
+
+/// Every dashboard page on a dark and a custom white theme, written as
+/// `dash-*.bgra`.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn dashboard_pages() -> Result<()> {
+    use crate::{
+        modules::dashboard::Page,
+        weather::{Day, Hour, Report},
+    };
+
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let (Some(wall), Some(back)) = (
+        wallpaper::full(&folder.join("wall.png"), 4096),
+        wallpaper::full(&folder.join("back.png"), 4096),
+    ) else {
+        anyhow::bail!("wall.png and back.png are needed");
+    };
+    let mut state = SystemState {
+        clock: Clock::now(),
+        wallpaper: Some((1, Arc::new(wall))),
+        user_name: "Akrom".into(),
+        ..Default::default()
+    };
+    let mut song = crate::media::Track::default();
+    song.title = "Rain Over Me".into();
+    song.artist = "Pitbull, Marc Anthony".into();
+    song.playing = true;
+    state.media = Some(song);
+    let mut sampler = norbanner_shell::sysinfo::Sampler::default();
+    let _ = sampler.sample();
+    std::thread::sleep(Duration::from_millis(300));
+    // A graph's worth of samples.
+    for _ in 0..24 {
+        std::thread::sleep(Duration::from_millis(80));
+        state.usage = sampler.sample();
+    }
+    state.battery = Some(norbanner_shell::system::Battery {
+        percent: 79,
+        charging: true,
+        saver: false,
+    });
+    state.weather.report = Some(Report {
+        location: "Tashkent".into(),
+        temperature: 7.0,
+        code: 2,
+        is_day: true,
+        feels_like: 4.0,
+        humidity: 62,
+        wind_kmh: 11.0,
+        rain_chance: 20,
+        sunrise: "07:45".into(),
+        sunset: "17:02".into(),
+        hourly: (0..8)
+            .map(|i| Hour {
+                hour: 10 + i * 2,
+                code: 2,
+                temperature: 5.0 + i as f32,
+            })
+            .collect(),
+        forecast: (0..7)
+            .map(|i| Day {
+                year: 2026,
+                month: 12,
+                day: 23 + i,
+                code: [0, 2, 61, 3, 71, 1, 45][i as usize],
+                high: 9.0 - i as f32,
+                low: -1.0 - i as f32,
+                rain_chance: 10 * i,
+                wind_kmh: 8.0 + i as f32,
+                sunrise: "07:45".into(),
+                sunset: "17:02".into(),
+                hourly: (0..24)
+                    .map(|hour| Hour {
+                        hour,
+                        code: 2,
+                        temperature: 2.0 + (hour % 12) as f32,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    });
+    for dark in [true, false] {
+        for page in Page::ALL {
+            let mut config = norbanner_config::Config::default();
+            config.appearance.neon_frame = false;
+            config.dashboard.sections = Page::ALL
+                .iter()
+                .map(|p| format!("{p:?}").to_lowercase())
+                .collect();
+            config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
+            let (seed, variant) = if dark {
+                (0x0030_60d0, Variant::Fidelity)
+            } else {
+                (0x00ff_ffff, Variant::Monochrome)
+            };
+            let palette = Theme::from_source(seed, dark, variant).palette;
+            let rect = RECT {
+                left: -20_000,
+                top: 0,
+                right: -20_000 + 1536,
+                bottom: 864,
+            };
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            (screen.rect.left, screen.rect.right) = (0, 1536);
+            screen.dashboard.set(true, 0.0, Instant::now());
+            screen.dash_state.page = page;
+            let tokens = Tokens::for_scale(&config, 1.0);
+            for _ in 0..4 {
+                screen.behind = gpu.picture(&back, back.width, back.height);
+                screen.draw(
+                    &gpu,
+                    &config,
+                    &tokens,
+                    &palette,
+                    &state,
+                    &LauncherState::default(),
+                    &SessionState::default(),
+                    Instant::now() + Duration::from_secs(5),
+                )?;
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            let mode = if dark { "dark" } else { "light" };
+            std::fs::write(
+                folder.join(format!("dash-{page:?}-{mode}-1536x864.bgra")),
+                &screen.surface.pixels(&gpu)?.bgra,
+            )?;
+        }
     }
     Ok(())
 }

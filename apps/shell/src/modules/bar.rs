@@ -728,16 +728,22 @@ fn claude_quota(
 }
 
 /// The logo, on its own (no background): the image set in `bar.logo`, or
-/// Norbanner's. It grows a little under the pointer. Click: the launcher.
+/// Norbanner's, with the corners set in `bar.logo_rounding`. It grows a little under the pointer. Click: the launcher.
 fn logo(ui: &mut Ui, rect: Rect) {
     let hovered = ui.hovered(rect);
     ui.click(rect, Action::ToggleLauncher);
     let side = rect.w.min(rect.h) * if hovered { 0.92 } else { 0.82 };
     let image = rect.centered(side, side);
     if let Some((n, logo)) = ui.state.logo.clone() {
+        let rounding = if logo.own {
+            0.0
+        } else {
+            ui.config.bar.logo_rounding as f32 / 100.0
+        };
         let (i, _) = logo.frame(ui.now);
         if let Some(frame) = logo.frames.get(i) {
-            ui.p.image_fit(image_key(&logo_key(n, i)), frame, image);
+            let key = image_key(&logo_key(n, i));
+            ui.p.image(key, frame, image, side / 2.0 * rounding);
         }
     } else {
         let (cx, cy) = rect.center();
