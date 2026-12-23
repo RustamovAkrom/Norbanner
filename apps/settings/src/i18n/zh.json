@@ -399,6 +399,8 @@
     "keyboard": "键盘布局",
     "screenshot": "截图",
     "dashboard": "面板",
+    "control": "控制中心",
+    "notifications": "通知中心",
     "tasks": "任务管理器",
     "settings": "设置",
     "lock": "锁定",

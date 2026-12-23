@@ -448,6 +448,378 @@ pub fn word(key: &str) -> &str {
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
     (
+        "cmd_control",
+        [
+            "Control Center",
+            "Centro de control",
+            "Centre de contrôle",
+            "Central de controle",
+        ],
+    ),
+    (
+        "cmd_control_desc",
+        [
+            "Keep awake, screen recorder and quick toggles",
+            "Grabadora y ajustes rápidos",
+            "Enregistreur et réglages rapides",
+            "Gravador e atalhos rápidos",
+        ],
+    ),
+    (
+        "cmd_notifications_desc",
+        [
+            "Windows notifications by app",
+            "Notificaciones de Windows por aplicación",
+            "Notifications Windows par application",
+            "Notificações do Windows por aplicativo",
+        ],
+    ),
+    (
+        "terminal_windows_hint",
+        [
+            "Tabs, panes and every shell in one window",
+            "Pestañas y paneles en una sola ventana",
+            "Onglets et volets dans une seule fenêtre",
+            "Abas e painéis em uma só janela",
+        ],
+    ),
+    (
+        "terminal_powershell_hint",
+        [
+            "Scripts and Windows administration",
+            "Scripts y administración de Windows",
+            "Scripts et administration de Windows",
+            "Scripts e administração do Windows",
+        ],
+    ),
+    (
+        "terminal_cmd_hint",
+        [
+            "The classic command line",
+            "La línea de comandos clásica",
+            "L’invite de commandes classique",
+            "A linha de comando clássica",
+        ],
+    ),
+    ("lyrics_title", ["Lyrics", "Letra", "Paroles", "Letra"]),
+    (
+        "cc_keep_awake",
+        ["Keep awake", "No suspender", "Rester actif", "Manter ativo"],
+    ),
+    (
+        "cc_keep_display",
+        [
+            "Keep display on",
+            "Pantalla encendida",
+            "Écran allumé",
+            "Manter a tela ligada",
+        ],
+    ),
+    (
+        "cc_sleep_off",
+        [
+            "Preventing sleep mode",
+            "La suspensión está bloqueada",
+            "Mise en veille bloquée",
+            "Suspensão bloqueada",
+        ],
+    ),
+    (
+        "cc_sleep_on",
+        [
+            "Normal power management",
+            "Energía normal",
+            "Gestion d’énergie normale",
+            "Energia normal",
+        ],
+    ),
+    (
+        "cc_display_stays",
+        [
+            "The display stays on",
+            "La pantalla no se apaga",
+            "L’écran reste allumé",
+            "A tela fica ligada",
+        ],
+    ),
+    (
+        "cc_display_off",
+        [
+            "The display may turn off",
+            "La pantalla puede apagarse",
+            "L’écran peut s’éteindre",
+            "A tela pode desligar",
+        ],
+    ),
+    (
+        "cc_refused",
+        [
+            "Windows refused · try again",
+            "Windows lo rechazó · reintenta",
+            "Refusé par Windows · réessayez",
+            "O Windows recusou · tente de novo",
+        ],
+    ),
+    ("cc_screen", ["Screen", "Pantalla", "Écran", "Tela"]),
+    ("cc_window", ["Window", "Ventana", "Fenêtre", "Janela"]),
+    ("cc_region", ["Region", "Región", "Zone", "Região"]),
+    (
+        "cc_recorder",
+        [
+            "Screen recorder",
+            "Grabadora de pantalla",
+            "Enregistreur d’écran",
+            "Gravador de tela",
+        ],
+    ),
+    ("cc_ready", ["Ready", "Lista", "Prêt", "Pronto"]),
+    (
+        "cc_choosing",
+        [
+            "Choosing what to record…",
+            "Eligiendo qué grabar…",
+            "Choix de la source…",
+            "Escolhendo o que gravar…",
+        ],
+    ),
+    (
+        "cc_rec_screen",
+        [
+            "Recording the screen",
+            "Grabando la pantalla",
+            "Enregistrement de l’écran",
+            "Gravando a tela",
+        ],
+    ),
+    (
+        "cc_rec_window",
+        [
+            "Recording the window",
+            "Grabando la ventana",
+            "Enregistrement de la fenêtre",
+            "Gravando a janela",
+        ],
+    ),
+    (
+        "cc_rec_region",
+        [
+            "Recording the region",
+            "Grabando la región",
+            "Enregistrement de la zone",
+            "Gravando a região",
+        ],
+    ),
+    ("cc_paused", ["Paused", "En pausa", "En pause", "Pausado"]),
+    (
+        "cc_saving",
+        ["Saving…", "Guardando…", "Enregistrement…", "Salvando…"],
+    ),
+    (
+        "cc_saved",
+        [
+            "Recording saved",
+            "Grabación guardada",
+            "Vidéo enregistrée",
+            "Gravação salva",
+        ],
+    ),
+    (
+        "cc_failed",
+        [
+            "Recording failed",
+            "La grabación falló",
+            "Échec de l’enregistrement",
+            "A gravação falhou",
+        ],
+    ),
+    ("cc_paused_chip", ["PAUSED", "PAUSA", "PAUSE", "PAUSA"]),
+    ("cc_cancel", ["Cancel", "Cancelar", "Annuler", "Cancelar"]),
+    (
+        "cc_writing",
+        [
+            "Writing the video file…",
+            "Escribiendo el vídeo…",
+            "Écriture de la vidéo…",
+            "Gravando o arquivo…",
+        ],
+    ),
+    (
+        "cc_recordings",
+        ["Recordings", "Grabaciones", "Enregistrements", "Gravações"],
+    ),
+    (
+        "cc_loading",
+        ["Loading…", "Cargando…", "Chargement…", "Carregando…"],
+    ),
+    (
+        "cc_no_recordings",
+        [
+            "No recordings yet",
+            "Aún no hay grabaciones",
+            "Aucun enregistrement",
+            "Ainda não há gravações",
+        ],
+    ),
+    (
+        "cc_just_recorded",
+        [
+            "Just recorded",
+            "Recién grabado",
+            "À l’instant",
+            "Agora mesmo",
+        ],
+    ),
+    (
+        "cc_toggles",
+        [
+            "Quick toggles",
+            "Ajustes rápidos",
+            "Réglages rapides",
+            "Atalhos rápidos",
+        ],
+    ),
+    ("cc_mic", ["Mic", "Micro", "Micro", "Micro"]),
+    ("cc_focus", ["Focus", "Enfoque", "Focus", "Foco"]),
+    (
+        "cc_settings",
+        ["Settings", "Ajustes", "Réglages", "Ajustes"],
+    ),
+    ("cc_toggle_failed", ["Failed", "Error", "Échec", "Falhou"]),
+    ("age_now", ["now", "ahora", "maintenant", "agora"]),
+    (
+        "age_minutes",
+        ["{}m ago", "hace {} min", "il y a {} min", "há {} min"],
+    ),
+    (
+        "age_hours",
+        ["{}h ago", "hace {} h", "il y a {} h", "há {} h"],
+    ),
+    (
+        "age_days",
+        ["{}d ago", "hace {} d", "il y a {} j", "há {} d"],
+    ),
+    (
+        "nc_title",
+        [
+            "Notifications",
+            "Notificaciones",
+            "Notifications",
+            "Notificações",
+        ],
+    ),
+    (
+        "nc_one",
+        [
+            "1 notification",
+            "1 notificación",
+            "1 notification",
+            "1 notificação",
+        ],
+    ),
+    (
+        "nc_many",
+        [
+            "{} notifications",
+            "{} notificaciones",
+            "{} notifications",
+            "{} notificações",
+        ],
+    ),
+    (
+        "nc_ask",
+        [
+            "Allow Norbanner to read Windows notifications to see them here.",
+            "Permite que Norbanner lea las notificaciones de Windows para verlas aquí.",
+            "Autorisez Norbanner à lire les notifications de Windows.",
+            "Permita que o Norbanner leia as notificações do Windows.",
+        ],
+    ),
+    (
+        "nc_allow",
+        [
+            "Allow access",
+            "Permitir acceso",
+            "Autoriser",
+            "Permitir acesso",
+        ],
+    ),
+    (
+        "nc_waiting",
+        [
+            "Waiting for your answer in Windows…",
+            "Esperando tu respuesta en Windows…",
+            "En attente de votre réponse…",
+            "Aguardando sua resposta no Windows…",
+        ],
+    ),
+    (
+        "nc_denied",
+        [
+            "Notification access is turned off in Windows privacy settings.",
+            "El acceso está desactivado en la privacidad de Windows.",
+            "L’accès est désactivé dans la confidentialité de Windows.",
+            "O acesso está desativado na privacidade do Windows.",
+        ],
+    ),
+    (
+        "nc_open_settings",
+        [
+            "Open Windows settings",
+            "Abrir configuración",
+            "Ouvrir les paramètres",
+            "Abrir configurações",
+        ],
+    ),
+    (
+        "nc_check",
+        [
+            "Check again",
+            "Comprobar de nuevo",
+            "Vérifier à nouveau",
+            "Verificar de novo",
+        ],
+    ),
+    (
+        "nc_unavailable",
+        [
+            "Windows notification access is unavailable.",
+            "Las notificaciones de Windows no están disponibles.",
+            "Les notifications de Windows sont indisponibles.",
+            "As notificações do Windows não estão disponíveis.",
+        ],
+    ),
+    (
+        "nc_retry",
+        ["Try again", "Reintentar", "Réessayer", "Tentar de novo"],
+    ),
+    (
+        "nc_loading",
+        [
+            "Loading notifications…",
+            "Cargando notificaciones…",
+            "Chargement…",
+            "Carregando notificações…",
+        ],
+    ),
+    (
+        "nc_unread",
+        [
+            "Notifications could not be read.",
+            "No se pudieron leer las notificaciones.",
+            "Impossible de lire les notifications.",
+            "Não foi possível ler as notificações.",
+        ],
+    ),
+    (
+        "nc_none",
+        [
+            "All up to date!",
+            "¡Todo al día!",
+            "Tout est à jour !",
+            "Tudo em dia!",
+        ],
+    ),
+    (
         "workspaces_empty",
         [
             "No windows are open on any desktop",

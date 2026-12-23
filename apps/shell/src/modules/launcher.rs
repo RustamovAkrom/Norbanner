@@ -825,6 +825,22 @@ fn catalogue(config: &Config) -> Vec<Item> {
     );
     add(
         TOOLS,
+        "control",
+        word("cmd_control"),
+        word("cmd_control_desc"),
+        icons::SETTINGS,
+        Kind::Run(Action::ToggleControlCenter),
+    );
+    add(
+        TOOLS,
+        "notifications",
+        word("nc_title"),
+        word("cmd_notifications_desc"),
+        icons::CHAT,
+        Kind::Run(Action::ToggleNotificationCenter),
+    );
+    add(
+        TOOLS,
         "tasks",
         s.task_manager,
         word("cmd_tasks_desc"),

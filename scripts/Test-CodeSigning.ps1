@@ -97,7 +97,7 @@ try {
     if ($workflow -notmatch "- name: Sign the final production installer for the updater\r?\n        if: steps\.signing-lane\.outputs\.mode == 'Production' && steps\.signing-lane\.outputs\.is_fork_release != 'true'") {
         throw 'Only upstream production releases may generate an updater signature.'
     }
-    if ($workflow -notmatch '[$]isForkRelease\s*=\s*[$]env:GITHUB_REPOSITORY\s*-cne\s+''NobodyNot543/Norbanner''') {
+    if ($workflow -notmatch '[$]isForkRelease\s*=\s*[$]env:GITHUB_REPOSITORY\s*-cne\s+''RustamovAkrom/Norbanner''') {
         throw 'Release workflow must identify fork releases explicitly.'
     }
     if ($workflow -notmatch "Fork release: skipping latest\.json and updater signature") {

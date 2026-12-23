@@ -131,7 +131,7 @@ front of the wallpaper. Turn it on in Settings → *Desktop*.
 
 ## Install
 
-**[Download Norbanner-Setup.exe](https://github.com/NobodyNot543/Norbanner/releases/latest/download/Norbanner-Setup.exe)**
+**[Download Norbanner-Setup.exe](https://github.com/RustamovAkrom/Norbanner/releases/latest/download/Norbanner-Setup.exe)**
 (Windows 10 version 1903 or later, or Windows 11; 64-bit). It installs for
 your user only, without administrator rights. SmartScreen may not recognise
 it yet: choose **More info → Run anyway**.
