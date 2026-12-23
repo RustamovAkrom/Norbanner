@@ -307,7 +307,7 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, brush: &Brush) {
     ui.p.glow(bar, round, Color::rgba(0.0, 0.0, 0.0, 0.4), 16.0);
     super::widgets::liquid_glass(ui, bar, round, bounds);
     // Nearly solid: the shade around it would show through.
-    ui.p.rect(bar, round, p.surface_container.with_alpha(0.94));
+    ui.p.rect(bar, round, p.solid(p.surface_container).with_alpha(0.94));
     // A press between the tools paints nothing: it moves them.
     ui.click(bar, Action::Desk(Desk::Pick(Pick::Hold)));
     let (cx, top) = (bar.center().0, bar.y + PAD);
@@ -416,7 +416,7 @@ fn tip(ui: &mut Ui, bounds: Rect, bar: Rect, r: Rect, name: &str) {
         bar.right() + 8.0
     };
     let at = Rect::new(x, r.center().1 - 15.0, w, 30.0);
-    ui.p.rect(at, 15.0, p.surface_container.with_alpha(0.96));
+    ui.p.rect(at, 15.0, p.solid(p.surface_container).with_alpha(0.96));
     ui.p.text(name, at, style.center(), p.on_surface);
 }
 

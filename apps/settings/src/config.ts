@@ -148,6 +148,9 @@ export interface Config {
     winNumbers?: "apps" | "desktops";
     /** Settings has been opened once (its launcher button stops glowing). */
     settingsSeen?: boolean;
+    /** Apps that lead the start menu, and apps it leaves out. */
+    favouriteApps?: string[];
+    hiddenApps?: string[];
   };
   osd: {
     enabled: boolean; hideDelay: number; enableBrightness: boolean; enableMicrophone: boolean;
@@ -155,10 +158,20 @@ export interface Config {
     enableMixer?: boolean;
     /** Notices for low battery, sound output and lock keys. */
     notices?: boolean;
+    /** Say which song starts. */
+    nowPlaying?: boolean;
     /** Where along the edge the sliders come out. */
     position?: "top" | "center" | "bottom";
   };
   session: { enabled: boolean; dragThreshold: number; hotkey: string };
+  /** Minutes without input before each step; 0 for never. */
+  idle?: {
+    lockAfter?: number;
+    screenOffAfter?: number;
+    sleepAfter?: number;
+    notWhilePlaying?: boolean;
+    notWhileCharging?: boolean;
+  };
   controlCenter: {
     enabled: boolean;
     corner: "topLeft" | "topRight" | "bottomLeft" | "bottomRight";
@@ -173,6 +186,8 @@ export interface Config {
     notificationsEnabled?: boolean;
     /** A popup of Norbanner's own for a new notification. */
     notificationPopups?: boolean;
+    mutedApps?: string[];
+    hideWindowsBanners?: boolean;
   };
   services: {
     useTwelveHourClock: boolean; maxVolume: number; audioIncrement: number;

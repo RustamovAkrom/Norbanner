@@ -50,6 +50,7 @@ impl App {
                 body: body.into(),
                 at: Instant::now(),
                 action: None,
+                from: None,
             });
         }
         self.mark_all_dirty();

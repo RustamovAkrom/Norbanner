@@ -19,6 +19,10 @@ pub enum Action {
     ScreenRecorderStart(crate::screen_recorder::RecorderSource),
     /// Opens the app a notification came from, and takes it off the list.
     OpenNotification(u32),
+    /// Puts the short notice away.
+    CloseNotice,
+    /// No more popups for this app's notifications.
+    MuteNotifications(String),
     /// Turns the shell's effects off for a game, or back on.
     ToggleGameMode,
     /// Opens or closes the Control Center, from the keyboard or a command.

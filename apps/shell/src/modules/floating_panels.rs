@@ -45,7 +45,7 @@ pub fn notice_corner(control_corner: &str) -> &'static str {
 
 /// A `w`×`h` rectangle in `corner` of `inner`, `offset` from its edges and
 /// never outside it.
-fn in_corner(inner: Rect, corner: &str, (w, h): (f32, f32), offset: (f32, f32)) -> Rect {
+pub fn in_corner(inner: Rect, corner: &str, (w, h): (f32, f32), offset: (f32, f32)) -> Rect {
     let (w, h) = (w.min(inner.w), h.min(inner.h));
     let dx = offset.0.clamp(0.0, inner.w - w);
     let dy = offset.1.clamp(0.0, inner.h - h);

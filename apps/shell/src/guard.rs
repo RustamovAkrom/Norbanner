@@ -384,6 +384,7 @@ fn restore_desktop() {
     taskbar::give_back_on_exit();
     // Windows' volume and brightness indicator, visible again.
     crate::flyouts::give_back();
+    norbanner_shell::toast_banners::restore();
     // Windows' desktop icons, if Norbanner's desktop hid them.
     crate::desktop::hide_windows_icons(false);
 }

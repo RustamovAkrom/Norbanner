@@ -33,6 +33,7 @@ mod flyouts;
 mod guard;
 mod hotkeys;
 mod icons;
+mod idle;
 mod layout;
 mod live_wallpaper;
 mod lyrics;

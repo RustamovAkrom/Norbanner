@@ -470,7 +470,8 @@ fn depth_clock() -> Result<()> {
 }
 
 /// Every kind of widget in depth and the brush, over each picture
-/// `depth-*.jpg` of the folder: written as `<name>-{found,widgets,brush}.bgra`,
+/// `depth-*.jpg` of the folder: written as
+/// `<name>-{found,widgets,brush,glass-dark,glass-light,glass-small}.bgra`,
 /// 1920×1080.
 #[test]
 #[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
@@ -554,7 +555,7 @@ fn depth_everywhere() -> Result<()> {
         look(&Choice::default());
         let painted = look(&choice);
         let wall = Arc::new(wall);
-        let brush = Brush {
+        let brush = || Brush {
             stroke: Some(Stroke {
                 front: false,
                 fit: true,
@@ -566,18 +567,30 @@ fn depth_everywhere() -> Result<()> {
         for (n, (view, subject, brush)) in [
             ("found", found.clone(), Some(Brush::default())),
             ("widgets", found, None),
-            ("brush", painted, Some(brush)),
+            ("brush", painted.clone(), Some(brush())),
+            ("glass-dark", painted.clone(), Some(brush())),
+            ("glass-light", painted.clone(), Some(brush())),
+            ("glass-small", painted, Some(brush())),
         ]
         .into_iter()
         .enumerate()
         {
             // The brush, in the light theme and at 150 %.
-            let light = view == "brush";
-            let palette = theme(!light);
+            let light = matches!(view, "brush" | "glass-light");
+            // Liquid glass, whose containers are see-through.
+            config.theme.liquid_glass = view.starts_with("glass");
+            let palette = if config.theme.liquid_glass {
+                Theme::from_source(0x001e_88e5, !light, Variant::Monochrome)
+                    .palette
+                    .liquid(!light)
+            } else {
+                theme(!light)
+            };
             let scale = if light { 1.5 } else { 1.0 };
             // Found: the tools compact, at the right, one of them pointed at.
-            config.desktop.tools_compact = !light;
-            config.desktop.tools_x = if light { -1.0 } else { 0.98 };
+            let compact = matches!(view, "found" | "glass-small");
+            config.desktop.tools_compact = compact;
+            config.desktop.tools_x = if compact { 0.98 } else { -1.0 };
             config.desktop.tools_y = 0.3;
             let pointer = if light {
                 (900.0, 500.0)
@@ -602,6 +615,7 @@ fn depth_everywhere() -> Result<()> {
             let tokens = Tokens::for_scale(&config, scale);
             let mut hits = Vec::new();
             gpu.frame_clear(&mut screen.surface, 96.0 * scale, |p| {
+                p.glass = crate::ui::glass(&config, &palette);
                 let mut ui = Ui {
                     p,
                     pal: &palette,
@@ -1185,13 +1199,6 @@ fn desktop() -> Result<()> {
         live: live
             .as_ref()
             .is_some_and(crate::live_wallpaper::Live::shown),
-        notice: Some(crate::modules::notice::Notice {
-            action: None,
-            kind: crate::modules::notice::Kind::Failed,
-            title: crate::strings::word("wall_live_failed").into(),
-            body: crate::strings::word("wall_live_failed_body").into(),
-            at: Instant::now(),
-        }),
         ..Default::default()
     };
     let palette = Theme::from_source(source, true, Variant::Fidelity).palette;
@@ -1255,8 +1262,6 @@ fn desktop() -> Result<()> {
             widgets::DeskView::default(),
             extras,
         );
-        let soon = Instant::now() + Duration::from_secs(1);
-        crate::modules::notice::draw(&mut ui, bounds, 0.0, soon);
     })?;
     gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;
     std::fs::write(
@@ -1658,6 +1663,55 @@ fn corner_panels() -> Result<()> {
                 if notices { "notices" } else { "control" }
             )),
             &image.bgra,
+        )?;
+    }
+    // A new notification, out of each corner the center can use.
+    for corner in ["bottomRight", "topRight", "bottomLeft", "topLeft"] {
+        let mut config = norbanner_config::Config::default();
+        config.appearance.neon_frame = false;
+        config.control_center.corner = corner.into();
+        let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+        let (w, h) = (1536, 864);
+        let rect = RECT {
+            left: -20_000,
+            top: 0,
+            right: -20_000 + w,
+            bottom: h,
+        };
+        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+        (screen.rect.left, screen.rect.right) = (0, w);
+        let mut state = filled();
+        state.notice = Some(crate::modules::notice::Notice {
+            action: None,
+            kind: crate::modules::notice::Kind::Message,
+            title: "Python | Тесты".into(),
+            body: "Unigram\n🤔 Что особенного в генераторе? Ставь 👍 если знал ответ, \
+                   🔥 если нет"
+                .into(),
+            at: Instant::now(),
+            from: Some(crate::modules::notice::Source {
+                app: "Unigram".into(),
+                icon: String::new(),
+                more: 2,
+            }),
+        });
+        let tokens = Tokens::for_scale(&config, 1.0);
+        for _ in 0..3 {
+            screen.behind = gpu.picture(&back, back.width, back.height);
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                Instant::now() + Duration::from_secs(2),
+            )?;
+        }
+        std::fs::write(
+            folder.join(format!("panels-toast-{corner}-{w}x{h}.bgra")),
+            &screen.surface.pixels(&gpu)?.bgra,
         )?;
     }
     Ok(())

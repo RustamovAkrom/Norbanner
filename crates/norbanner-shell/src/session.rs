@@ -104,6 +104,14 @@ fn sleep(window: HWND) -> windows::core::Result<()> {
     suspend(false)
 }
 
+/// Turns the screens off until the next touch of the keyboard or mouse.
+pub fn turn_off_screens(window: HWND) -> windows::core::Result<()> {
+    post_monitor_power_off(window, |window, message, wparam, lparam| {
+        // SAFETY: Posts one system command to Norbanner's own window.
+        unsafe { PostMessageW(Some(window), message, wparam, lparam) }
+    })
+}
+
 fn post_monitor_power_off(
     window: HWND,
     post: impl FnOnce(HWND, u32, WPARAM, LPARAM) -> windows::core::Result<()>,
