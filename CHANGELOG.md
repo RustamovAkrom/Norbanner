@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.40]
+
+### English
+
+- **Keep awake for a while**: choose 30 minutes, 1, 2 or 4 hours in the Control Center; the time left is shown, and when it is up the computer can sleep again.
+
+### Español
+
+- **No suspender durante un rato**: elige 30 minutos, 1, 2 o 4 horas en el Centro de control; se ve el tiempo que queda y, al acabar, el equipo puede volver a suspenderse.
+
 ## [0.2.39]
 
 ### English
