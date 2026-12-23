@@ -1665,12 +1665,25 @@ fn corner_panels() -> Result<()> {
             &image.bgra,
         )?;
     }
-    // A new notification, out of each corner the center can use.
-    for corner in ["bottomRight", "topRight", "bottomLeft", "topLeft"] {
+    // A new notification, out of each corner the center can use, and over
+    // liquid glass in the dark and the light.
+    for (corner, glass, dark) in [
+        ("bottomRight", false, true),
+        ("topRight", false, true),
+        ("bottomLeft", false, true),
+        ("topLeft", false, true),
+        ("bottomRight", true, true),
+        ("topRight", true, false),
+    ] {
         let mut config = norbanner_config::Config::default();
         config.appearance.neon_frame = false;
         config.control_center.corner = corner.into();
-        let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+        config.theme.mode = if dark { Mode::Dark } else { Mode::Light };
+        config.theme.liquid_glass = glass;
+        let mut palette = Theme::from_source(0x0030_60d0, dark, Variant::Fidelity).palette;
+        if glass {
+            palette = palette.liquid(dark);
+        }
         let (w, h) = (1536, 864);
         let rect = RECT {
             left: -20_000,
@@ -1710,7 +1723,14 @@ fn corner_panels() -> Result<()> {
             )?;
         }
         std::fs::write(
-            folder.join(format!("panels-toast-{corner}-{w}x{h}.bgra")),
+            folder.join(format!(
+                "panels-toast-{corner}{}-{w}x{h}.bgra",
+                match (glass, dark) {
+                    (false, _) => "",
+                    (true, true) => "-glassdark",
+                    (true, false) => "-glasslight",
+                }
+            )),
             &screen.surface.pixels(&gpu)?.bgra,
         )?;
     }
