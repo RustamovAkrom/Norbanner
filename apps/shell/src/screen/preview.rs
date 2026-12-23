@@ -1185,13 +1185,6 @@ fn desktop() -> Result<()> {
         live: live
             .as_ref()
             .is_some_and(crate::live_wallpaper::Live::shown),
-        notice: Some(crate::modules::notice::Notice {
-            action: None,
-            kind: crate::modules::notice::Kind::Failed,
-            title: crate::strings::word("wall_live_failed").into(),
-            body: crate::strings::word("wall_live_failed_body").into(),
-            at: Instant::now(),
-        }),
         ..Default::default()
     };
     let palette = Theme::from_source(source, true, Variant::Fidelity).palette;
@@ -1255,8 +1248,6 @@ fn desktop() -> Result<()> {
             widgets::DeskView::default(),
             extras,
         );
-        let soon = Instant::now() + Duration::from_secs(1);
-        crate::modules::notice::draw(&mut ui, bounds, 0.0, soon);
     })?;
     gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;
     std::fs::write(
@@ -1658,6 +1649,50 @@ fn corner_panels() -> Result<()> {
                 if notices { "notices" } else { "control" }
             )),
             &image.bgra,
+        )?;
+    }
+    // A new notification, out of each corner the center can use.
+    for corner in ["bottomRight", "topRight", "bottomLeft", "topLeft"] {
+        let mut config = norbanner_config::Config::default();
+        config.appearance.neon_frame = false;
+        config.control_center.corner = corner.into();
+        let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+        let (w, h) = (1536, 864);
+        let rect = RECT {
+            left: -20_000,
+            top: 0,
+            right: -20_000 + w,
+            bottom: h,
+        };
+        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+        (screen.rect.left, screen.rect.right) = (0, w);
+        let mut state = filled();
+        state.notice = Some(crate::modules::notice::Notice {
+            action: None,
+            kind: crate::modules::notice::Kind::Message,
+            title: "Python | Тесты".into(),
+            body: "Unigram\n🤔 Что особенного в генераторе? Ставь 👍 если знал ответ, \
+                   🔥 если нет"
+                .into(),
+            at: Instant::now(),
+        });
+        let tokens = Tokens::for_scale(&config, 1.0);
+        for _ in 0..3 {
+            screen.behind = gpu.picture(&back, back.width, back.height);
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &LauncherState::default(),
+                &SessionState::default(),
+                Instant::now() + Duration::from_secs(2),
+            )?;
+        }
+        std::fs::write(
+            folder.join(format!("panels-toast-{corner}-{w}x{h}.bgra")),
+            &screen.surface.pixels(&gpu)?.bgra,
         )?;
     }
     Ok(())

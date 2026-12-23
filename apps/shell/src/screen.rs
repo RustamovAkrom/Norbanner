@@ -448,6 +448,8 @@ pub struct Placements {
     /// Floating panels use the same liquid-glass backdrop and SDF surface path as drawers.
     pub quick_actions: Placement,
     pub notifications: Placement,
+    /// The short notice, out of the Notification Center's corner.
+    pub toast: Placement,
     /// Where each drawer would be fully open (for hover triggers).
     pub dashboard_open: Rect,
     pub osd_open: Rect,
@@ -1070,7 +1072,41 @@ impl Screen {
             &ctx.state.notifications,
         );
         let floating_radius = ctx.t.rounding.large_increased;
+        // The notice grows where the Notification Center does, over the
+        // charger's and the timer's notices when those are in that corner.
+        let primary = self.rect.left == 0 && self.rect.top == 0;
+        let toast = match &ctx.state.notice {
+            Some(notice) if primary => {
+                use crate::modules::floating_panels::{in_corner, notice_corner};
+                let corner = notice_corner(&config.control_center.corner);
+                let lift = if corner != "bottomRight" {
+                    0.0
+                } else if ctx.state.timer_done.is_some() {
+                    ctx.t.font.normal * 3.2 * 2.1 + 30.0
+                } else if ctx
+                    .state
+                    .plug
+                    .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN)
+                {
+                    ctx.t.font.normal * 2.9 + 30.0
+                } else {
+                    0.0
+                };
+                let rect = in_corner(inner, corner, notice.size(ctx.t), (0.0, lift));
+                melt_into_frame(
+                    floating_placement_from_corner(
+                        rect,
+                        notice.progress(now),
+                        floating_radius,
+                        corner,
+                    ),
+                    inner,
+                )
+            }
+            _ => Placement::default(),
+        };
         self.placements = Placements {
+            toast,
             dashboard: {
                 let edge = Edge::from(config.dashboard.side);
                 let along = match edge {
@@ -1324,6 +1360,7 @@ impl Screen {
             self.placements.folder,
             self.placements.quick_actions,
             self.placements.notifications,
+            self.placements.toast,
         ]
         .iter()
         .filter_map(|p| p.blob)
@@ -1664,19 +1701,8 @@ impl Screen {
             if primary {
                 battery::plug_notice(&mut ui, scene_inner, now);
                 session::timer_notice(&mut ui, scene_inner);
-                // A notice goes over them while they show.
-                let plugged = state
-                    .plug
-                    .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN);
-                let lift = if state.timer_done.is_some() {
-                    tokens.font.normal * 3.2 * 2.1 + 12.0
-                } else if plugged {
-                    tokens.font.normal * 2.9 + 12.0
-                } else {
-                    0.0
-                };
-                crate::modules::notice::draw(&mut ui, scene_inner, lift, now);
             }
+            drawer(&mut ui, &placements.toast, crate::modules::notice::draw);
             // The app dragged out of the launcher follows the pointer.
             if let Some((app_id, (x, y))) = &ghost
                 && let Some(image) = ui.state.icons.get(app_id)
