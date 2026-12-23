@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.32]
+
+### English
+
+- **Notification popups**: a new notification pops up in Norbanner's style. Clicking it, or one in the list, opens its app. To hide Windows' own banners, turn on Do Not Disturb in Windows.
+- **Bluetooth and Wi-Fi switches**: turning them off no longer says "Failed", and they turn back on.
+- **Neon frame**: it keeps moving with the music after you change headphones or speakers.
+
+### Español
+
+- **Avisos emergentes**: una notificación nueva aparece con el estilo de Norbanner. Al pulsarla, o una de la lista, se abre su aplicación. Para ocultar los avisos de Windows, activa No molestar en Windows.
+- **Interruptores de Bluetooth y Wi-Fi**: al apagarlos ya no dicen "Error" y vuelven a encenderse.
+- **Marco de neón**: sigue moviéndose con la música después de cambiar de auriculares o altavoces.
+
 ## [0.2.31]
 
 ### English
