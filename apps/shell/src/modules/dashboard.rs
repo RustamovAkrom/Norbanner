@@ -812,92 +812,68 @@ fn weather_tab(ui: &mut Ui, area: Rect) {
 fn terminal_page(ui: &mut Ui, area: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
-
-    // Keep the launcher focused instead of stretching nested cards across the
-    // entire drawer. The panel scales down naturally on narrow windows.
-    let panel_w = area.w.min(820.0);
-    let panel_h = (t.font.normal * 18.0 + t.padding.large * 4.0).min(area.h * 0.78);
-    let panel = Rect::new(
-        area.center().0 - panel_w * 0.5,
-        area.center().1 - panel_h * 0.5,
-        panel_w,
-        panel_h.max(t.font.normal * 10.0),
-    );
-    card(ui, panel, t.rounding.extra_large);
-
-    let icon = t.icon.large * 1.65;
-    let title_h = t.font.large * 1.8;
-    let hint_h = t.font.normal * 2.4;
-    let content_top = panel.y + t.padding.large * 1.5;
-    ui.p.icon(
-        icons::TERMINAL,
-        panel.center().0,
-        content_top + icon * 0.5,
-        icon,
-        0.0,
-        pal.primary,
-    );
-    let title_y = content_top + icon + t.spacing.medium;
-    ui.p.text(
-        word("tab_terminal"),
-        Rect::new(
-            panel.x + t.padding.large,
-            title_y,
-            panel.w - t.padding.large * 2.0,
-            title_h,
+    let shells = [
+        ("terminal_windows", "terminal_windows_hint", "wt.exe"),
+        (
+            "terminal_powershell",
+            "terminal_powershell_hint",
+            "powershell.exe",
         ),
-        TextStyle::new(t.font.large).weight(700.0).center(),
-        pal.on_surface,
-    );
+        ("terminal_cmd", "terminal_cmd_hint", "cmd.exe"),
+    ];
+    let title_h = t.font.large * 1.6;
     ui.p.text(
         word("terminal_hint"),
-        Rect::new(
-            panel.x + t.padding.large * 2.0,
-            title_y + title_h,
-            panel.w - t.padding.large * 4.0,
-            hint_h,
-        ),
-        TextStyle::new(t.font.normal).center().wrap(),
+        Rect::new(area.x + t.padding.small, area.y, area.w, title_h),
+        TextStyle::new(t.font.normal).weight(650.0),
         pal.on_surface_variant,
     );
-
-    let commands = [
-        ("terminal_windows", "wt.exe"),
-        ("terminal_powershell", "powershell.exe"),
-        ("terminal_cmd", "cmd.exe"),
-    ];
     let gap = t.spacing.medium;
-    let button_h = (t.font.normal * 3.0).max(t.font.normal * 2.5);
-    let button_w = ((panel.w - t.padding.large * 4.0 - gap * 2.0) / 3.0).max(1.0);
-    let total_w = button_w * 3.0 + gap * 2.0;
-    let start_x = panel.center().0 - total_w * 0.5;
-    let y = panel.bottom() - button_h - t.padding.large * 1.5;
-    for (index, (label, command)) in commands.into_iter().enumerate() {
-        let button = Rect::new(
-            start_x + index as f32 * (button_w + gap),
-            y,
-            button_w,
-            button_h,
+    let top = area.y + title_h + gap;
+    let tile_w = ((area.w - gap * 2.0) / 3.0).max(1.0);
+    let tile_h = (area.bottom() - top).max(1.0);
+    for (i, (name, hint, command)) in shells.into_iter().enumerate() {
+        let tile = Rect::new(area.x + i as f32 * (tile_w + gap), top, tile_w, tile_h);
+        card(ui, tile, t.rounding.extra_large);
+        ui.button(
+            tile,
+            t.rounding.extra_large,
+            pal.on_surface,
+            Action::Launch(command.into()),
         );
-        let colour = if index == 0 {
-            pal.primary
+        let inner = tile.inset(t.padding.large);
+        let badge = (t.font.normal * 3.4).min(inner.h * 0.4);
+        let (cx, cy) = (inner.x + badge / 2.0, inner.y + badge / 2.0);
+        let (fill, ink) = if i == 0 {
+            (pal.primary, pal.on_primary)
         } else {
-            pal.surface_container_high
+            (pal.surface_container_highest, pal.on_surface)
         };
-        let ink = if index == 0 {
-            pal.on_primary
-        } else {
-            pal.on_surface
-        };
-        ui.p.rect(button, button.h / 2.0, colour);
-        ui.button(button, button.h / 2.0, ink, Action::Launch(command.into()));
+        ui.p.circle(cx, cy, badge / 2.0, fill);
+        ui.p.icon(icons::TERMINAL, cx, cy, badge * 0.5, 0.0, ink);
+        ui.p.icon(
+            icons::OPEN_IN_NEW,
+            inner.right() - t.icon.small / 2.0,
+            cy,
+            t.icon.small,
+            0.0,
+            pal.on_surface_variant,
+        );
+        // The name and what it is, standing on the tile's foot.
+        let hint_h = t.font.smaller * 3.0;
+        let name_h = t.font.normal * 1.7;
+        let hint_y = inner.bottom() - hint_h;
         ui.p.text(
-            word(label),
-            button.inset(t.padding.small),
-            TextStyle::new(t.font.smaller.max(t.font.small))
-                .weight(650.0)
-                .center(),
-            ink,
+            word(name),
+            Rect::new(inner.x, hint_y - name_h, inner.w, name_h),
+            TextStyle::new(t.font.normal * 1.12).weight(700.0),
+            pal.on_surface,
+        );
+        ui.p.text(
+            word(hint),
+            Rect::new(inner.x, hint_y, inner.w, hint_h),
+            TextStyle::new(t.font.smaller).wrap(),
+            pal.on_surface_variant,
         );
     }
 }
@@ -1257,16 +1233,23 @@ fn dashboard_transport(ui: &mut Ui, row: Rect, accent: norbanner_theme::Color) {
 fn media_page(ui: &mut Ui, area: Rect) {
     let t = *ui.t;
     let pal = *ui.pal;
-    card(ui, area, t.rounding.extra_large * 1.35);
+    let gap = t.spacing.medium;
+    let lyrics_w = area.w * 0.28;
+    let player = Rect::new(area.x, area.y, (area.w - lyrics_w - gap).max(1.0), area.h);
+    let lyrics_card = Rect::new(player.right() + gap, area.y, lyrics_w, area.h);
+    card(ui, player, t.rounding.extra_large);
+    card(ui, lyrics_card, t.rounding.extra_large);
 
-    let inner = area.inset(t.padding.large);
-    let gap = t.spacing.extra_large;
-    let cover_w = inner.w * 0.34;
-    let lyrics_w = inner.w * 0.25;
-    let details_w = (inner.w - cover_w - lyrics_w - gap * 2.0).max(1.0);
-    let cover_area = Rect::new(inner.x, inner.y, cover_w, inner.h);
-    let details = Rect::new(cover_area.right() + gap, inner.y, details_w, inner.h);
-    let lyrics = Rect::new(details.right() + gap, inner.y, lyrics_w, inner.h);
+    let inner = player.inset(t.padding.large);
+    let lyrics = lyrics_card.inset(t.padding.large);
+    let column_gap = t.spacing.extra_large;
+    let cover_area = Rect::new(inner.x, inner.y, inner.w * 0.44, inner.h);
+    let details = Rect::new(
+        cover_area.right() + column_gap,
+        inner.y,
+        (inner.w - cover_area.w - column_gap).max(1.0),
+        inner.h,
+    );
     let track = ui.state.media.as_ref();
     let accent = ui.state.cover_color.unwrap_or(pal.primary);
 
@@ -1315,8 +1298,7 @@ fn media_page(ui: &mut Ui, area: Rect) {
         );
     }
 
-    // Track information and seek line use one clear column, without a
-    // nested card competing with the album art.
+    // Name, seek line and transport are one group, centred on the cover.
     let content = details;
     let title = track.map_or(text().nothing_playing, |track| track.title.as_str());
     let artist = track.map_or("", |track| {
@@ -1327,7 +1309,9 @@ fn media_page(ui: &mut Ui, area: Rect) {
         }
     });
     let title_size = t.font.large * 1.18;
-    let title_y = content.y + content.h * 0.17;
+    let controls_h = (t.icon.large * 1.5 + t.padding.medium).min(content.h * 0.2);
+    let group_h = title_size * 1.75 + t.font.normal * 1.55 * 2.0 + t.font.normal * 3.0 + controls_h;
+    let title_y = content.y + ((content.h - group_h) / 2.0).max(0.0);
     let mut media_title_style = TextStyle::new(title_size).weight(700.0).center();
     let measured_title = ui.p.measure(title, media_title_style).0;
     if measured_title > content.w {
@@ -1347,13 +1331,8 @@ fn media_page(ui: &mut Ui, area: Rect) {
         pal.on_surface,
     );
     if let Some(track) = track {
-        let album = if track.album.is_empty() {
-            "Unknown album"
-        } else {
-            track.album.as_str()
-        };
         ui.p.text(
-            album,
+            &track.album,
             Rect::new(
                 content.x,
                 metadata_y + t.font.normal * 1.55,
@@ -1382,7 +1361,7 @@ fn media_page(ui: &mut Ui, area: Rect) {
         duration.max(0.0) as u64 / 60,
         duration.max(0.0) as u64 % 60
     );
-    let time_y = content.y + content.h * 0.60;
+    let time_y = metadata_y + t.font.normal * 3.6;
     ui.p.text(
         &elapsed,
         Rect::new(
@@ -1439,12 +1418,9 @@ fn media_page(ui: &mut Ui, area: Rect) {
         );
     }
 
-    // Keep the transport as one centered control group, with enough
-    // room around the primary action for comfortable pointer targets.
-    let controls_h = (t.icon.large * 1.5 + t.padding.medium).min(content.h * 0.18);
     let controls = Rect::new(
         content.center().0 - content.w * 0.44,
-        content.bottom() - controls_h - content.h * 0.025,
+        (seek.bottom() + t.spacing.large).min(content.bottom() - controls_h),
         content.w * 0.88,
         controls_h,
     );
@@ -1456,7 +1432,7 @@ fn media_page(ui: &mut Ui, area: Rect) {
     let heading_icon = Rect::new(lyrics.x, heading_y, t.icon.small, t.icon.small);
     draw_lyrics_icon(ui, heading_icon, pal.on_surface);
     ui.p.text(
-        "Lyrics",
+        word("lyrics_title"),
         Rect::new(
             heading_icon.right() + t.spacing.small,
             heading_y - t.font.smaller * 0.12,

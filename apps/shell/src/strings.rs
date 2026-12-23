@@ -448,6 +448,34 @@ pub fn word(key: &str) -> &str {
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
     (
+        "terminal_windows_hint",
+        [
+            "Tabs, panes and every shell in one window",
+            "Pestañas y paneles en una sola ventana",
+            "Onglets et volets dans une seule fenêtre",
+            "Abas e painéis em uma só janela",
+        ],
+    ),
+    (
+        "terminal_powershell_hint",
+        [
+            "Scripts and Windows administration",
+            "Scripts y administración de Windows",
+            "Scripts et administration de Windows",
+            "Scripts e administração do Windows",
+        ],
+    ),
+    (
+        "terminal_cmd_hint",
+        [
+            "The classic command line",
+            "La línea de comandos clásica",
+            "L’invite de commandes classique",
+            "A linha de comando clássica",
+        ],
+    ),
+    ("lyrics_title", ["Lyrics", "Letra", "Paroles", "Letra"]),
+    (
         "cc_keep_awake",
         ["Keep awake", "No suspender", "Rester actif", "Manter ativo"],
     ),
