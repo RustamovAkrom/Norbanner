@@ -5112,6 +5112,19 @@ impl App {
                 }
             }
             Action::ToggleDashboard => self.toggle_dashboard(),
+            Action::ToggleControlCenter => self.toggle_corner_panel(true),
+            Action::ToggleNotificationCenter => self.toggle_corner_panel(false),
+            Action::DeleteRecording(path) => {
+                if let Some(tx) = self.quick_toggle_tx.clone() {
+                    // Windows may ask first: off the shell's thread.
+                    let _ = thread::Builder::new()
+                        .name("norbanner-recycle".into())
+                        .spawn(move || {
+                            norbanner_shell::desktop_items::recycle(&[path]);
+                            let _ = tx.send(QuickToggleJob::Recordings);
+                        });
+                }
+            }
             Action::DashboardPage(page) => {
                 let Some(i) = self.pointer_screen() else {
                     return;
@@ -6137,6 +6150,8 @@ impl App {
                     "wifi" => self.screens.iter().any(|s| s.wifi.wanted),
                     "bluetooth" => self.screens.iter().any(|s| s.bluetooth.wanted),
                     "battery" => self.screens.iter().any(|s| s.battery.wanted),
+                    "control" => self.screens.iter().any(|s| s.quick_actions.wanted),
+                    "notifications" => self.screens.iter().any(|s| s.notifications.wanted),
                     _ => false,
                 };
                 let want = match *verb {
@@ -6152,6 +6167,8 @@ impl App {
                         "wifi" => self.toggle_wifi(),
                         "bluetooth" => self.toggle_bluetooth(),
                         "battery" => self.toggle_battery(),
+                        "control" => self.toggle_corner_panel(true),
+                        "notifications" => self.toggle_corner_panel(false),
                         _ => {}
                     }
                 }
@@ -7071,6 +7088,38 @@ impl App {
             self.state.recorder.elapsed = elapsed;
             self.mark_all_dirty();
         }
+    }
+
+    /// Opens one corner panel on the pointer's screen, in the other's
+    /// place, or closes it.
+    fn toggle_corner_panel(&mut self, control: bool) {
+        let enabled = if control {
+            self.config.control_center.enabled
+        } else {
+            self.config.quick_actions.notifications_enabled
+        };
+        let Some(screen) = self.pointer_screen().and_then(|i| self.screens.get_mut(i)) else {
+            return;
+        };
+        let (this, other) = if control {
+            (
+                &mut screen.quick_activation,
+                &mut screen.notification_activation,
+            )
+        } else {
+            (
+                &mut screen.notification_activation,
+                &mut screen.quick_activation,
+            )
+        };
+        if this.visible() {
+            this.close();
+        } else if enabled {
+            other.close();
+            this.open_pinned();
+        }
+        self.hover(Instant::now());
+        self.mark_all_dirty();
     }
 
     fn close_corner_panels(&mut self) {

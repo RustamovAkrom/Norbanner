@@ -448,6 +448,33 @@ pub fn word(key: &str) -> &str {
 /// English, Spanish, French, Portuguese.
 const WORDS: &[(&str, [&str; 4])] = &[
     (
+        "cmd_control",
+        [
+            "Control Center",
+            "Centro de control",
+            "Centre de contrôle",
+            "Central de controle",
+        ],
+    ),
+    (
+        "cmd_control_desc",
+        [
+            "Keep awake, screen recorder and quick toggles",
+            "Grabadora y ajustes rápidos",
+            "Enregistreur et réglages rapides",
+            "Gravador e atalhos rápidos",
+        ],
+    ),
+    (
+        "cmd_notifications_desc",
+        [
+            "Windows notifications by app",
+            "Notificaciones de Windows por aplicación",
+            "Notifications Windows par application",
+            "Notificações do Windows por aplicativo",
+        ],
+    ),
+    (
         "terminal_windows_hint",
         [
             "Tabs, panes and every shell in one window",

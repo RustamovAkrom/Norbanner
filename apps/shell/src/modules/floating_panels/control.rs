@@ -381,7 +381,7 @@ fn recording_row(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, item: &Recording,
     } else {
         age(item.modified, now)
     };
-    let words = (rect.w - 12.0 - 68.0).max(1.0);
+    let words = (rect.w - 12.0 - 98.0).max(1.0);
     let style = TextStyle::new(font * 0.85).weight(600.0);
     let (w, _) = ui.p.measure(&when, style);
     ui.p.text(
@@ -413,6 +413,15 @@ fn recording_row(ui: &mut Ui<'_, '_>, look: &Look, rect: Rect, item: &Recording,
     ] {
         ui.icon_button(at, glyph, 16.0, 0.0, None, look.text, action);
     }
+    ui.icon_button(
+        Rect::new(play.x - 30.0, play.y, 28.0, 28.0),
+        icons::DELETE,
+        16.0,
+        0.0,
+        None,
+        look.error,
+        Action::DeleteRecording(item.path.clone()),
+    );
 }
 
 fn quick(ui: &mut Ui<'_, '_>, look: &Look, area: Rect, state: &SystemState) {

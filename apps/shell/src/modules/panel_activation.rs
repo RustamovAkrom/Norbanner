@@ -48,6 +48,9 @@ pub struct PanelActivation {
     hide_at: Option<Instant>,
     hover_since: Option<Instant>,
     hover_point: Option<(f32, f32)>,
+    /// Opened from the keyboard: the pointer being elsewhere does not
+    /// dismiss it until it has been on the panel.
+    pinned: bool,
 }
 
 impl PanelActivation {
@@ -81,6 +84,7 @@ impl PanelActivation {
         let panel = panel.into();
 
         if self.visible && panel.contains(pointer) {
+            self.pinned = false;
             self.hover_since = None;
             self.hover_point = None;
             self.hide_at = None;
@@ -113,7 +117,7 @@ impl PanelActivation {
 
         self.hover_since = None;
         self.hover_point = None;
-        if !self.visible {
+        if !self.visible || self.pinned {
             self.hide_at = None;
             return false;
         }
@@ -142,7 +146,15 @@ impl PanelActivation {
         self.hover_point = None;
     }
 
+    /// Opens it on request, wherever the pointer is.
+    pub fn open_pinned(&mut self) {
+        self.close();
+        self.pinned = true;
+        self.set_visible(true);
+    }
+
     pub fn close(&mut self) -> bool {
+        self.pinned = false;
         self.hide_at = None;
         self.hover_since = None;
         self.hover_point = None;
@@ -368,6 +380,22 @@ mod tests {
         state.open();
         state.update((100.0, 100.0), trigger, panel, now, open, hide);
         assert_eq!(state.deadline(open), Some(now + hide));
+    }
+
+    #[test]
+    fn a_panel_opened_on_request_waits_for_the_pointer() {
+        let now = Instant::now();
+        let (trigger, panel) = regions();
+        let (open, hide) = (Duration::from_millis(240), Duration::from_millis(680));
+        let mut state = PanelActivation::default();
+        state.open_pinned();
+        state.update((100.0, 100.0), trigger, panel, now, open, hide);
+        assert!(state.visible());
+        assert_eq!(state.deadline(open), None);
+        // Once visited, it is dismissed like any other.
+        state.update((800.0, 450.0), trigger, panel, now, open, hide);
+        state.update((100.0, 100.0), trigger, panel, now, open, hide);
+        assert!(state.update((100.0, 100.0), trigger, panel, now + hide, open, hide));
     }
 
     #[test]
