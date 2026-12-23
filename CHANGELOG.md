@@ -6,6 +6,26 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.30]
+
+### English
+
+- **Its own updates**: this version of Norbanner now updates from RustamovAkrom/Norbanner. Install it once by hand; later versions arrive in the app.
+- **Recordings with sound**: what the speakers play and, if you turn it on, the microphone. Two switches on the recorder's card. The video also keeps real time while the screen stands still.
+- **Media and Terminal pages**: redrawn as cards.
+- **Corner panels by shortcut**: give the Control Center and the Notification Center a shortcut in Settings.
+- **Delete a recording** from its row; it goes to the Recycle Bin.
+- **Translations**: the Control Center and the Notification Center speak Spanish, French and Portuguese too.
+
+### Español
+
+- **Actualizaciones propias**: esta versión de Norbanner se actualiza desde RustamovAkrom/Norbanner. Instálala una vez a mano; las siguientes llegan en la aplicación.
+- **Grabaciones con sonido**: lo que suena en los altavoces y, si lo activas, el micrófono. Dos interruptores en la tarjeta de la grabadora. El vídeo además respeta el tiempo real con la pantalla quieta.
+- **Páginas Multimedia y Terminal**: rediseñadas en tarjetas.
+- **Paneles de esquina con atajo**: asigna un atajo al centro de control y al de notificaciones en Ajustes.
+- **Borra una grabación** desde su fila; va a la papelera.
+- **Traducciones**: el centro de control y el de notificaciones también hablan español, francés y portugués.
+
 ## [0.2.29]
 
 ### English
