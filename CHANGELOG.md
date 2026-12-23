@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.34]
+
+### English
+
+- **No changes in the app**: the release tooling was updated from the original project (preparing and publishing versions from Discord).
+
+### Español
+
+- **Sin cambios en la app**: se actualizaron las herramientas de publicación del proyecto original (preparar y publicar versiones desde Discord).
+
 ## [0.2.33]
 
 ### English

@@ -3,8 +3,9 @@ name: Claude fix
 # Started by discord-reactions.yml when an admin approves a report or an issue
 # with ✅ on Discord (or by hand from the Actions tab). Claude reads the issue,
 # makes the fix on the branch claude/issue-<number> and opens a pull request
-# that says "Fixes #<number>". It never merges: the pull request reaches the
-# admins' Discord channel, where ✅ merges it.
+# that says "Fixes #<number>", labelled "claude". It never merges: the pull
+# request goes into the next version that the admins prepare with `!version`
+# on Discord and approve with ✅ (version-prepare.yml, version-publish.yml).
 #
 # Claude only gets the tools listed in claude_args: reading and editing files,
 # git on its own branch and the gh commands to read the issue and open the pull
@@ -80,6 +81,8 @@ jobs:
 
           Opened automatically from the claude/issue-$ISSUE branch made by Claude."
           fi
+          # The label puts it in the next `!version` from Discord.
+          gh pr edit "$branch" --add-label claude
 
       # Tells the admins' Discord channel how it went. A pull request opened
       # with the Claude app already reaches it through discord-github.yml; one
