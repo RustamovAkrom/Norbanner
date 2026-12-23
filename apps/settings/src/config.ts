@@ -24,6 +24,7 @@ export interface DeskWidget {
   kind: string; style: string; color: string; background: string; screen: number;
   x: number; y: number; width: number; height: number;
   text: string; parts: string[]; font: string; tilt: number; tiltY?: number; depth?: boolean; dateFree?: boolean; dateX?: number; dateY?: number; dateSize?: number; drip?: string; note?: number;
+  bars?: number; flow?: string; grow?: string; sense?: string; tone?: string; look?: string; blend?: string;
 }
 /** An arrangement of the desktop saved as a theme. */
 export interface DeskTheme {
@@ -217,6 +218,13 @@ export interface Config {
     icons?: boolean;
     /** The GIF or video that plays as the wallpaper; empty for none. */
     liveWallpaper?: string;
+    /** The word being sung over a gradient, in place of the wallpaper. */
+    musicWallpaper?: boolean;
+    /** Its colours: `song`, `theme` or `own`. */
+    musicColor?: string;
+    /** The user's own, at each side of the gradient (`#rrggbb`). */
+    musicLeft?: string;
+    musicRight?: string;
     arrange?: "free" | "categories";
     widgets?: DeskWidget[];
     themes?: DeskTheme[];

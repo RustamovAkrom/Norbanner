@@ -715,6 +715,10 @@ impl App {
         if !self.desk_keys.as_ref().is_some_and(DeskKeys::in_front) {
             return false;
         }
+        if self.state.wall_panel.is_some() && vk == VK_ESCAPE.0 {
+            self.choose_wall(crate::modules::music_wall::Choose::Done);
+            return true;
+        }
         if self.state.brush.is_some() {
             let pick = match vk {
                 _ if vk == VK_ESCAPE.0 => Pick::Done,

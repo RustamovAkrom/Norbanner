@@ -4,7 +4,7 @@
 
 use std::f32::consts::TAU;
 
-use norbanner_config::{WIDGET_PARTS, WIDGET_STYLES, Widget};
+use norbanner_config::{Visual, WIDGET_STYLES, Widget, widget_parts};
 use norbanner_core::geom::Rect;
 use norbanner_shell::icons::IconImage;
 use norbanner_theme::Color;
@@ -12,23 +12,26 @@ use norbanner_theme::Color;
 use crate::{
     actions::{Action, Desk, DeskList},
     icons,
-    modules::widgets::{DeskView, liquid_glass},
+    modules::{
+        visualizer,
+        widgets::{DeskView, liquid_glass},
+    },
     render::paint::TextStyle,
     state,
     strings::{text, word},
     ui::{Hit, HitKind, Ui},
 };
 
-const WIDTH: f32 = 304.0;
-const PAD: f32 = 14.0;
-const INNER: f32 = WIDTH - PAD * 2.0;
+pub(super) const WIDTH: f32 = 304.0;
+pub(super) const PAD: f32 = 14.0;
+pub(super) const INNER: f32 = WIDTH - PAD * 2.0;
 /// The column of names, left of each control.
 const NAMES: f32 = 84.0;
 /// A row's control, and from one row to the next.
 const ROW: f32 = 28.0;
 const STEP: f32 = ROW + 7.0;
 /// The colour wheel, across.
-const WHEEL: f32 = 124.0;
+pub(super) const WHEEL: f32 = 124.0;
 /// A row of an open list.
 const ITEM: f32 = 28.0;
 /// The darkest the slider goes: in full black the hue would be lost.
@@ -72,6 +75,18 @@ fn choices(list: DeskList, index: usize, widget: &Widget) -> Vec<Choice> {
                     word(b).to_string(),
                     widget.background == *b,
                     Action::Desk(Desk::SetBackground(index, (*b).to_string())),
+                    String::new(),
+                )
+            })
+            .collect(),
+        DeskList::Visual(visual) => visual
+            .choices()
+            .iter()
+            .map(|choice| {
+                (
+                    visualizer::choice_name(visual, choice).to_string(),
+                    visual.chosen(widget, choice),
+                    Action::Desk(Desk::SetVisual(index, visual, choice)),
                     String::new(),
                 )
             })
@@ -256,6 +271,11 @@ fn rows(
     }
     select_row(ui, y, word("menu_background"), DeskList::Background);
     y += STEP;
+    for &visual in Visual::of(&widget.kind, &widget.style) {
+        let name = visualizer::name(visual);
+        select_row(ui, y, name, DeskList::Visual(visual));
+        y += STEP;
+    }
     let action = Action::Desk(Desk::ToggleDepth(index));
     switch(ui, x, y, word("depth"), widget.depth, action);
     y += STEP;
@@ -310,10 +330,7 @@ fn rows(
         segments(ui, track, items);
         y += STEP;
     }
-    let parts: &[(&str, bool)] = WIDGET_PARTS
-        .iter()
-        .find(|(k, _)| *k == widget.kind)
-        .map_or(&[], |(_, parts)| parts);
+    let parts = widget_parts(&widget.kind, &widget.style);
     if !parts.is_empty() {
         label(ui, x, y, word("menu_show"));
         let left = x + NAMES;
@@ -449,7 +466,7 @@ fn segments(ui: &mut Ui, r: Rect, items: [(String, bool, Action); 5]) {
     }
 }
 
-fn chip(ui: &mut Ui, r: Rect, name: &str, chosen: bool, action: Action) {
+pub(super) fn chip(ui: &mut Ui, r: Rect, name: &str, chosen: bool, action: Action) {
     let p = *ui.pal;
     let rounding = ui.config.appearance.rounding.scale;
     let (bg, fg) = if chosen {
@@ -505,6 +522,32 @@ fn colour(ui: &mut Ui, x: f32, y: f32, index: usize, widget: &Widget) -> f32 {
         },
         Color::from_u32,
     );
+    let (left, w) = picker(ui, x, y, index, now);
+    let small = TextStyle::new(11.5).weight(600.0);
+    ui.p.text(
+        word("color_theme"),
+        Rect::new(left, y, w, 16.0),
+        small,
+        p.on_surface_variant,
+    );
+    for (n, (key, c)) in roles.into_iter().enumerate() {
+        let r = Rect::new(left + 2.0 + n as f32 * 35.0, y + 21.0, 26.0, 26.0);
+        let (dx, dy) = r.center();
+        if widget.color == key {
+            ui.p.circle(dx, dy, 15.5, p.on_surface);
+        }
+        ui.p.circle(dx, dy, 13.0, c);
+        ui.p.outline(r, 13.0, 1.0, p.on_surface.with_alpha(0.25));
+        ui.click(r, Action::Desk(Desk::SetColor(index, key.into())));
+    }
+    y + WHEEL
+}
+
+/// The wheel with `now` on it and, at its right, its brightness and its
+/// name, leaving free the room over them: its left and its width. What is
+/// picked on them is for `index`.
+pub(super) fn picker(ui: &mut Ui, x: f32, y: f32, index: usize, now: Color) -> (f32, f32) {
+    let p = *ui.pal;
     let (hue, sat, value) = to_hsv(now);
 
     let wheel = Rect::new(x, y, WHEEL, WHEEL);
@@ -527,22 +570,6 @@ fn colour(ui: &mut Ui, x: f32, y: f32, index: usize, widget: &Widget) -> f32 {
     let left = wheel.right() + 16.0;
     let w = x + INNER - left;
     let small = TextStyle::new(11.5).weight(600.0);
-    ui.p.text(
-        word("color_theme"),
-        Rect::new(left, y, w, 16.0),
-        small,
-        p.on_surface_variant,
-    );
-    for (n, (key, c)) in roles.into_iter().enumerate() {
-        let r = Rect::new(left + 2.0 + n as f32 * 35.0, y + 21.0, 26.0, 26.0);
-        let (dx, dy) = r.center();
-        if widget.color == key {
-            ui.p.circle(dx, dy, 15.5, p.on_surface);
-        }
-        ui.p.circle(dx, dy, 13.0, c);
-        ui.p.outline(r, 13.0, 1.0, p.on_surface.with_alpha(0.25));
-        ui.click(r, Action::Desk(Desk::SetColor(index, key.into())));
-    }
     ui.p.text(
         word("color_light"),
         Rect::new(left, y + 58.0, w, 16.0),
@@ -571,11 +598,11 @@ fn colour(ui: &mut Ui, x: f32, y: f32, index: usize, widget: &Widget) -> f32 {
         TextStyle::new(12.0).weight(600.0),
         p.on_surface,
     );
-    y + WHEEL
+    (left, w)
 }
 
 /// The point on the wheel or the slider, in its colour.
-fn knob(ui: &mut Ui, x: f32, y: f32, c: Color) {
+pub(super) fn knob(ui: &mut Ui, x: f32, y: f32, c: Color) {
     ui.p.circle(x, y, 9.0, Color::rgba(0.0, 0.0, 0.0, 0.35));
     ui.p.circle(x, y, 8.0, Color::rgba(1.0, 1.0, 1.0, 1.0));
     ui.p.circle(x, y, 5.5, c.with_alpha(1.0));
@@ -597,7 +624,7 @@ pub fn shade_colour(r: Rect, x: f32, hue: f32, sat: f32) -> String {
     hex(from_hsv(hue, sat, DARKEST + along * (1.0 - DARKEST)))
 }
 
-fn hex((r, g, b): (f32, f32, f32)) -> String {
+pub(super) fn hex((r, g, b): (f32, f32, f32)) -> String {
     let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
 }

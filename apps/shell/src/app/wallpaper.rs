@@ -119,12 +119,72 @@ impl App {
             && !self.config.desktop.wallpaper
             && self.wall_setting.is_none()
             && self.live_path().is_empty()
+            && !self.music_wall()
+    }
+
+    /// Whether the musical wallpaper shows.
+    pub(super) fn music_wall(&self) -> bool {
+        crate::ui::music_wall(&self.config, &self.state)
+    }
+
+    /// Puts the musical wallpaper on, over any other one, or takes it off:
+    /// the one there was comes back. Never over Wallpaper Engine's.
+    pub(super) fn set_music_wall(&mut self, on: bool) {
+        if on && !self.config.desktop.enabled {
+            return self.tell(
+                Kind::Failed,
+                word("music_wall_failed"),
+                word("music_wall_needs_desktop"),
+            );
+        }
+        if on && wallpaper::engine_showing().is_some() {
+            return self.tell(
+                Kind::Failed,
+                word("music_wall_failed"),
+                word("music_wall_engine_body"),
+            );
+        }
+        if self.config.desktop.music_wallpaper == on {
+            return;
+        }
+        self.save_music_wall(on);
+        self.music_wall_changed();
+        if on {
+            self.tell(
+                Kind::Done,
+                word("music_wall_on"),
+                word("music_wall_on_body"),
+            );
+        } else {
+            self.tell(Kind::Done, word("music_wall_off"), "");
+        }
+    }
+
+    pub(super) fn save_music_wall(&mut self, on: bool) {
+        if self.config.desktop.music_wallpaper != on {
+            self.config.desktop.music_wallpaper = on;
+            self.save_config(|c| c.desktop.music_wallpaper = on);
+        }
+    }
+
+    /// The musical wallpaper came or went: what it needs, and what it
+    /// takes the place of.
+    pub(super) fn music_wall_changed(&mut self) {
+        self.state.beats = crate::modules::music_wall::Beats::default();
+        self.state.wall_panel = None;
+        // The front comes from Windows' picture, not from the video's.
+        self.read_wallpaper();
+        self.sync_live();
+        self.keep_subject();
+        self.sync_lyrics();
+        self.mark_all_dirty();
+        self.mark_desks_dirty();
     }
 
     /// The animated wallpaper, if one can show: it needs Norbanner's
     /// desktop.
     fn live_path(&self) -> &str {
-        if self.config.desktop.enabled {
+        if self.config.desktop.enabled && !self.music_wall() {
             &self.config.desktop.live_wallpaper
         } else {
             ""
@@ -192,6 +252,7 @@ impl App {
         if live {
             self.save_live(String::new());
         }
+        self.save_music_wall(false);
         self.tell(
             Kind::Done,
             word("wall_applied"),
@@ -205,6 +266,7 @@ impl App {
         self.wall_setting = None;
         let first = self.config.desktop.live_wallpaper.is_empty();
         self.save_live(path.to_string_lossy().into_owned());
+        self.save_music_wall(false);
         if let Some(gallery) = &mut self.launcher.gallery {
             gallery.applied(path);
         }

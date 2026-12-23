@@ -153,6 +153,8 @@ const TIMER_RECORDER: usize = 48;
 const TIMER_RECORDED: usize = 49;
 /// The Windows key held for a moment: the bar's apps show their numbers.
 const TIMER_NUMBERS: usize = 44;
+/// The visualizer's eye is about to blink.
+pub(crate) const TIMER_BLINK: usize = 45;
 /// Start reaches the front a little before Windows says it is open.
 const START_CHECKS: u8 = 8;
 /// How long the launcher holds on to the keyboard after taking Start's
@@ -1286,6 +1288,12 @@ pub struct App {
     captured_at: Instant,
     /// The sound's analysis, while a song plays and something shows it.
     spectrum: Option<norbanner_shell::spectrum::Spectrum>,
+    /// The pointer, and where the visualizer's eye looks on its way to it, in
+    /// pixels of the whole desktop.
+    eye_target: (f32, f32),
+    eye_look: (f32, f32),
+    /// The musical wallpaper moved in the last frame.
+    wall_moved: bool,
     /// When the open dashboard was last redrawn for what moves in it.
     dashboard_tick: Instant,
     /// When the mouse last moved, when the pointer was last looked at, and
@@ -1534,6 +1542,9 @@ impl App {
             engine_checked: Instant::now(),
             captured_at: Instant::now(),
             spectrum: None,
+            eye_target: (0.0, 0.0),
+            eye_look: (0.0, 0.0),
+            wall_moved: false,
             dashboard_tick: Instant::now(),
             pointer_seen: Instant::now(),
             pointer_polled: None,
@@ -2693,8 +2704,10 @@ impl App {
                 d.wallpaper,
                 d.sample_screen,
                 d.live_wallpaper.clone(),
+                d.music_wallpaper,
             )
         };
+        let musical = !self.config.desktop.music_wallpaper && config.desktop.music_wallpaper;
         let wallpaper_changed = wallpaper(&config) != wallpaper(&self.config);
         self.config = config;
         self.state.record_audio = crate::screen_recorder::AudioSources::configured(&self.config);
@@ -2707,9 +2720,17 @@ impl App {
             self.desk_note = None;
             self.sync_desks();
         }
+        if musical && self.state.engine {
+            // Turned on from the settings, over Wallpaper Engine's.
+            self.save_music_wall(false);
+            self.tell(
+                crate::modules::notice::Kind::Failed,
+                strings::word("music_wall_failed"),
+                strings::word("music_wall_engine_body"),
+            );
+        }
         if wallpaper_changed {
-            self.read_wallpaper();
-            self.sync_live();
+            self.music_wall_changed();
         }
         self.config_stamp = std::fs::metadata(&self.config_path)
             .and_then(|m| m.modified())
@@ -2870,6 +2891,19 @@ impl App {
                 .desktop
                 .live_wallpaper
                 .clone_from(&config.desktop.live_wallpaper);
+            saved.desktop.music_wallpaper = config.desktop.music_wallpaper;
+            saved
+                .desktop
+                .music_color
+                .clone_from(&config.desktop.music_color);
+            saved
+                .desktop
+                .music_left
+                .clone_from(&config.desktop.music_left);
+            saved
+                .desktop
+                .music_right
+                .clone_from(&config.desktop.music_right);
             // Each arrangement of screens keeps its widgets; this one's are
             // always the current ones.
             saved.desktop.layouts.clone_from(&config.desktop.layouts);
@@ -2899,6 +2933,10 @@ impl App {
                 self.config.desktop.arrange = saved.desktop.arrange;
                 self.config.desktop.fences = saved.desktop.fences;
                 self.config.desktop.live_wallpaper = saved.desktop.live_wallpaper;
+                self.config.desktop.music_wallpaper = saved.desktop.music_wallpaper;
+                self.config.desktop.music_color = saved.desktop.music_color;
+                self.config.desktop.music_left = saved.desktop.music_left;
+                self.config.desktop.music_right = saved.desktop.music_right;
                 self.config.desktop.layouts = saved.desktop.layouts;
                 self.config.desktop.layout_key = saved.desktop.layout_key;
                 self.config.desktop.icon_categories = saved.desktop.icon_categories;
@@ -2941,6 +2979,10 @@ impl App {
                 self.config.desktop.widgets = config.desktop.widgets;
                 self.config.desktop.icons = config.desktop.icons;
                 self.config.desktop.live_wallpaper = config.desktop.live_wallpaper;
+                self.config.desktop.music_wallpaper = config.desktop.music_wallpaper;
+                self.config.desktop.music_color = config.desktop.music_color;
+                self.config.desktop.music_left = config.desktop.music_left;
+                self.config.desktop.music_right = config.desktop.music_right;
                 self.config.desktop.icon_cells = config.desktop.icon_cells;
                 self.config.desktop.layouts = config.desktop.layouts;
                 self.config.desktop.layout_key = config.desktop.layout_key;
@@ -3936,8 +3978,11 @@ impl App {
         let current =
             position.and_then(|position| norbanner_core::lyrics::index_at(&lines, position));
         // Whole-line animations need no word steps (and no wake-ups for them).
-        let by_word =
+        let island_by_word =
             crate::modules::lyrics::Mode::from(&self.config.dashboard.lyrics_animation).by_word();
+        // The musical wallpaper goes word by word, where it is seen.
+        let by_word = island_by_word
+            || (self.music_wall() && self.desks.iter().any(|d| !d.covered || d.raised()));
         let words = current
             .zip(position)
             .filter(|_| by_word)
@@ -3945,6 +3990,7 @@ impl App {
                 norbanner_core::lyrics::words_at(&lines[i], position)
             });
         let mut dirty = loading_changed;
+        let mut word_only = false;
         match &mut self.state.lyrics {
             Some(view) if Arc::ptr_eq(&view.lines, &lines) => {
                 if view.current != current {
@@ -3959,7 +4005,7 @@ impl App {
                     view.previous_words = view.words;
                     view.words = words;
                     view.word_changed = now;
-                    dirty = true;
+                    word_only = true;
                 }
                 if view.offset_ms != offset_ms {
                     view.offset_ms = offset_ms;
@@ -3982,8 +4028,10 @@ impl App {
                 dirty = true;
             }
         }
-        if dirty {
+        if dirty || (word_only && island_by_word) {
             self.mark_all_dirty();
+        } else if word_only {
+            self.mark_desks_dirty();
         }
         let next = timeline
             .filter(|timeline| timeline.advancing(now))
@@ -5305,6 +5353,7 @@ impl App {
                             | Action::NextWallpaper
                             | Action::RandomWallpaper
                             | Action::StopLiveWallpaper
+                            | Action::ToggleMusicWall
                             | Action::SetWallpaper(_)
                     );
                     if !stays && !matches!(action, Action::CopyText(_) | Action::Launch(_)) {
@@ -6012,6 +6061,9 @@ impl App {
                 self.pick_live_wallpaper(self.control);
             }
             Action::StopLiveWallpaper => self.stop_live_wallpaper(),
+            Action::ToggleMusicWall => {
+                self.set_music_wall(!self.config.desktop.music_wallpaper);
+            }
             Action::ChooseWallpaperFolder => {
                 self.close_keyboard_drawers();
                 self.choose_wallpaper_folder(self.control);
@@ -6715,7 +6767,7 @@ impl App {
                 // The sound, for the visualizers and the neon frame (the
                 // desktop's widgets redraw on their own while music plays).
                 if let Some(spectrum) = &self.spectrum {
-                    self.state.spectrum = spectrum.frame();
+                    self.state.spectrum = spectrum.frame(now);
                     // Not behind a full-screen app, where it doesn't show.
                     let dashboard_music = self.screens.iter().any(|screen| {
                         screen.dashboard.wanted
@@ -6832,6 +6884,12 @@ impl App {
                                 strings::word("wall_engine_took_over"),
                                 strings::word("wall_engine_took_over_body"),
                             );
+                        } else if folder.is_some() && self.music_wall() {
+                            self.tell(
+                                crate::modules::notice::Kind::Info,
+                                strings::word("wall_engine_took_over"),
+                                strings::word("music_wall_waits_body"),
+                            );
                         }
                         self.engine_changed(folder);
                         self.sync_live();
@@ -6856,9 +6914,7 @@ impl App {
                 self.refresh_desktops();
                 self.see_maximized();
                 self.keep_desks_low();
-                for desk in &mut self.desks {
-                    desk.check_covered();
-                }
+                self.look_for_cover();
             }
             Event::Timer(TIMER_WALLPAPER) => {
                 // SAFETY: One-shot: stop it.
@@ -6870,6 +6926,12 @@ impl App {
             }
             Event::Timer(TIMER_LYRICS) => self.sync_lyrics(),
             Event::Timer(TIMER_DESK_ANIM) => self.desk_anim_tick(),
+            Event::Timer(TIMER_BLINK) => {
+                // SAFETY: One-shot: stop it.
+                unsafe {
+                    let _ = KillTimer(Some(self.control), TIMER_BLINK);
+                }
+            }
             Event::Timer(TIMER_LOGO) => {
                 if self.logo_running
                     && let Some((_, logo)) = &self.state.logo
@@ -6969,9 +7031,7 @@ impl App {
                 self.refresh_keyboard();
                 self.refresh_active();
                 self.keep_desks_low();
-                for desk in &mut self.desks {
-                    desk.check_covered();
-                }
+                self.look_for_cover();
             }
             Event::WindowsChanged => {
                 // Bursts of window events: refresh once they settle.
@@ -7911,12 +7971,10 @@ impl App {
             || self.screens.iter().any(|s| s.session.wanted)
             // Not under windows that cover the desktop.
             || (self.desks.iter().any(|d| !d.covered || d.raised())
-                && self
-                    .config
-                    .desktop
-                    .widgets
-                    .iter()
-                    .any(|w| w.kind == "visualizer"));
+                && (self.music_wall()
+                    || self.config.desktop.widgets.iter().any(|w| {
+                        w.kind == "visualizer" || (w.kind == "music" && w.style == "spectrum")
+                    })));
         let wanted = playing && shown;
         if wanted == self.spectrum.is_some() {
             return;

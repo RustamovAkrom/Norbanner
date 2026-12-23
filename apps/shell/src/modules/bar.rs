@@ -447,7 +447,7 @@ pub fn equalizer(ui: &mut Ui, eq: Rect, main: Color, playing: bool) {
         let v = if !playing {
             0.2
         } else if sound.level > 0.01 {
-            sound.bands[[3, 14, 30][k]].clamp(0.15, 1.0)
+            sound.bands[[6, 28, 60][k]].clamp(0.15, 1.0)
         } else {
             0.35 + 0.3 * (clock * (5.0 + k as f32 * 1.7) + k as f32).sin().abs()
         };

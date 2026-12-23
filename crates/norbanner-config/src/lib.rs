@@ -659,6 +659,24 @@ section!(
         /// How fast a `drip` music widget drips:
         /// `slow`, `normal` or `fast`.
         drip: String = "normal".into(),
+        /// How it shows the sound, for the ones that do (see [`Visual`]):
+        /// how many bars; 0 is as many as fit.
+        bars: u32 = 0,
+        /// Where the low end is, from which it spreads: `right` (left to
+        /// right), `left`, `center` (outwards) or `edges` (inwards); empty
+        /// is the style's own.
+        flow: String = String::new(),
+        /// What the bars grow from: `bottom`, `middle` or `top`.
+        grow: String = "bottom".into(),
+        /// How much it moves: `low`, `normal` or `high`.
+        sense: String = "normal".into(),
+        /// What it brings out: `even`, `bass`, `voice` or `treble`.
+        tone: String = "even".into(),
+        /// A mouth in full `color`, only its `line`, or that line in `neon`.
+        look: String = "color".into(),
+        /// How much of the wallpaper's light and shade a mouth takes: `none`,
+        /// `soft` or `strong`.
+        blend: String = "none".into(),
         /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
         /// A clock's date apart from it, to be moved on its own.
@@ -782,7 +800,9 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
     ("system", &["rings", "bars"]),
     (
         "visualizer",
-        &["bars", "wave", "circle", "fluid", "minimal", "pulse"],
+        &[
+            "bars", "wave", "circle", "fluid", "minimal", "pulse", "mouth",
+        ],
     ),
 ];
 
@@ -802,13 +822,120 @@ pub const WIDGET_PARTS: &[(&str, &[(&str, bool)])] = &[
         ],
     ),
     ("lyrics", &[("title", true)]),
+    ("visualizer", &[("peaks", false), ("eye", true)]),
 ];
+
+/// The pieces a widget of this kind and style can show.
+#[must_use]
+pub fn widget_parts(kind: &str, style: &str) -> &'static [(&'static str, bool)] {
+    if kind == "visualizer" {
+        return match style {
+            "bars" | "circle" => &[("peaks", false)],
+            "mouth" => &[("eye", true)],
+            _ => &[],
+        };
+    }
+    WIDGET_PARTS
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map_or(&[], |(_, parts)| parts)
+}
+
+/// A choice about how a widget shows the sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visual {
+    Bars,
+    Flow,
+    Grow,
+    Sense,
+    Tone,
+    Look,
+    Blend,
+}
+
+impl Visual {
+    /// The ones a widget of this kind and style has.
+    #[must_use]
+    pub fn of(kind: &str, style: &str) -> &'static [Self] {
+        use Visual::{Bars, Blend, Flow, Grow, Look, Sense, Tone};
+        match (kind, style) {
+            ("visualizer", "wave") => &[Flow, Sense, Tone],
+            ("visualizer", "circle" | "minimal") => &[Bars, Flow, Sense, Tone],
+            ("visualizer", "fluid") => &[Flow, Grow, Sense, Tone],
+            ("visualizer", "pulse") => &[Sense, Tone],
+            ("visualizer", "mouth") => &[Look, Blend, Sense],
+            ("visualizer", _) => &[Bars, Flow, Grow, Sense, Tone],
+            ("music", "spectrum") => &[Bars, Flow, Sense, Tone],
+            _ => &[],
+        }
+    }
+
+    /// What can be chosen, as it is kept.
+    #[must_use]
+    pub fn choices(self) -> &'static [&'static str] {
+        match self {
+            Self::Bars => &["0", "16", "24", "32", "48", "64", "96", "128"],
+            Self::Flow => &["right", "left", "center", "edges"],
+            Self::Grow => &["bottom", "middle", "top"],
+            Self::Sense => &["low", "normal", "high"],
+            Self::Tone => &["even", "bass", "voice", "treble"],
+            Self::Look => &["color", "line", "neon"],
+            Self::Blend => &["none", "soft", "strong"],
+        }
+    }
+
+    /// Whether `widget` has this choice made.
+    #[must_use]
+    pub fn chosen(self, widget: &Widget, choice: &str) -> bool {
+        match self {
+            Self::Bars => choice == widget.bars.to_string(),
+            Self::Flow => choice == widget.flow(),
+            Self::Grow => choice == widget.grow,
+            Self::Sense => choice == widget.sense,
+            Self::Tone => choice == widget.tone,
+            Self::Look => choice == widget.look,
+            Self::Blend => choice == widget.blend,
+        }
+    }
+
+    pub fn choose(self, widget: &mut Widget, choice: &str) {
+        if !self.choices().contains(&choice) {
+            return;
+        }
+        match self {
+            Self::Bars => widget.bars = choice.parse().unwrap_or(0),
+            Self::Flow => widget.flow = choice.into(),
+            Self::Grow => widget.grow = choice.into(),
+            Self::Sense => widget.sense = choice.into(),
+            Self::Tone => widget.tone = choice.into(),
+            Self::Blend => widget.blend = choice.into(),
+            Self::Look => {
+                widget.look = choice.into();
+                // Only the line: no card behind it either.
+                if choice != "color" {
+                    widget.background = "none".into();
+                }
+            }
+        }
+    }
+}
 
 impl Widget {
     /// Whether it goes behind the wallpaper's subject.
     #[must_use]
     pub fn in_depth(&self) -> bool {
         self.depth
+    }
+
+    /// Which way the sound spreads over it: the user's choice, or the
+    /// style's own.
+    #[must_use]
+    pub fn flow(&self) -> &str {
+        match (self.flow.as_str(), self.style.as_str()) {
+            ("", "circle" | "wave" | "pulse") => "center",
+            ("", _) => "right",
+            (flow, _) => flow,
+        }
     }
 
     /// Whether its date goes on its own.
@@ -892,6 +1019,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("claude", "chart") => (270.0, 220.0),
         ("claude", _) => (270.0, 170.0),
         ("visualizer", "circle" | "pulse") => (150.0, 150.0),
+        ("visualizer", "mouth") => (180.0, 120.0),
         ("visualizer", _) => (160.0, 70.0),
         _ => (120.0, 80.0),
     }
@@ -939,6 +1067,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("claude", _) => (330.0, 180.0),
         ("visualizer", "circle" | "pulse") => (240.0, 240.0),
         ("visualizer", "minimal") => (220.0, 100.0),
+        ("visualizer", "mouth") => (400.0, 340.0),
         ("visualizer", _) => (380.0, 160.0),
         _ => (240.0, 160.0),
     }
@@ -1031,6 +1160,14 @@ section!(
         /// while it runs, always comes first.
         #[serde(skip_serializing_if = "String::is_empty")]
         live_wallpaper: String = String::new(),
+        /// The musical wallpaper: the word being sung over a gradient, in
+        /// place of any other wallpaper but Wallpaper Engine's.
+        music_wallpaper: bool = false,
+        /// Its colours: `song` (the cover's), `theme`, or the user's `own`.
+        music_color: String = "song".into(),
+        /// The user's own, at the left and at the right (`#rrggbb`).
+        music_left: String = String::new(),
+        music_right: String = String::new(),
         /// Arrangements the user saved as themes.
         themes: Vec<DesktopTheme> = Vec::new(),
         /// The widgets of each arrangement of screens (keyed by their sizes,
@@ -1394,6 +1531,21 @@ impl Config {
             if !matches!(w.background.as_str(), "glass" | "liquid" | "solid" | "none") {
                 w.background = "glass".into();
             }
+            w.bars = w.bars.min(256);
+            if !Visual::Flow.choices().contains(&w.flow.as_str()) {
+                w.flow.clear();
+            }
+            for (value, choices, own) in [
+                (&mut w.grow, Visual::Grow.choices(), "bottom"),
+                (&mut w.sense, Visual::Sense.choices(), "normal"),
+                (&mut w.tone, Visual::Tone.choices(), "even"),
+                (&mut w.look, Visual::Look.choices(), "color"),
+                (&mut w.blend, Visual::Blend.choices(), "none"),
+            ] {
+                if !choices.contains(&value.as_str()) {
+                    *value = own.into();
+                }
+            }
             let (min_w, min_h) = widget_min_size(&w.kind, &w.style);
             w.width = w.width.clamp(min_w, 2000.0);
             w.height = w.height.clamp(min_h, 2000.0);
@@ -1693,6 +1845,31 @@ mod tests {
                 let (w, h) = widget_size(kind, style);
                 let (min_w, min_h) = widget_min_size(kind, style);
                 assert!(w >= min_w && h >= min_h, "{kind}/{style}");
+            }
+        }
+    }
+
+    #[test]
+    fn visual_choices_are_kept() {
+        for (kind, styles) in WIDGET_STYLES {
+            for style in *styles {
+                for visual in Visual::of(kind, style) {
+                    let mut w = Widget {
+                        kind: (*kind).into(),
+                        style: (*style).into(),
+                        ..Widget::default()
+                    };
+                    let made = |w: &Widget| {
+                        let all = visual.choices().iter();
+                        all.filter(|c| visual.chosen(w, c)).count()
+                    };
+                    assert_eq!(made(&w), 1, "{kind}/{style}: {visual:?}");
+                    for choice in visual.choices() {
+                        visual.choose(&mut w, choice);
+                        assert!(visual.chosen(&w, choice));
+                        assert_eq!(made(&w), 1);
+                    }
+                }
             }
         }
     }

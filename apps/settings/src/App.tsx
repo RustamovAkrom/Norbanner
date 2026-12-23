@@ -11,7 +11,7 @@ import { Card, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Togg
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
-import { AnimatedWallpaper, WallpaperFolderCard } from "./WallpaperSettings";
+import { AnimatedWallpaper, MusicalWallpaper, WallpaperFolderCard } from "./WallpaperSettings";
 import { CommandShortcuts } from "./CommandShortcuts";
 import { showShortcut } from "./shortcuts";
 import { ColourEditor } from "./ColourEditor";
@@ -480,6 +480,7 @@ export function App() {
     { section: "sound", label: t.brightnessStep, target: "audio", keywords: "brightness step paso brillo" },
     { section: "wallpaper", label: t.wallpaperDir, hint: t.wallpaperDirHint, target: "wallpaper-dir", keywords: "wallpaper folder carpeta fondos" },
     { section: "wallpaper", label: t.wallpaperAnimated, hint: t.wallpaperAnimatedHint, target: "wallpaper-animated", keywords: "live animated video gif mp4 animado vivo fondo" },
+    { section: "wallpaper", label: t.wallpaperMusic, hint: t.wallpaperMusicHint, target: "wallpaper-music", keywords: "music lyrics words song beat musica musical letra palabra cancion golpes fondo" },
     { section: "shortcuts", label: t.launcher, target: "shortcut-main", keywords: "hotkey shortcut atajo tecla windows super launcher lanzador" },
     { section: "shortcuts", label: t.session, target: "shortcut-main", keywords: "hotkey shortcut atajo sesion session" },
     { section: "shortcuts", label: t.winNumbers, target: "shortcut-main", keywords: "linux win windows number numero 1 2 3 4 desktop escritorio workspace app ventana atajo shortcut" },
@@ -537,11 +538,12 @@ export function App() {
           onApplied={(preview) => {
             setWallpaper(preview);
             // One wallpaper at a time: a picture takes the animated one off.
-            if (liveWallpaper) change({ desktop: { liveWallpaper: "" } });
+            if (liveWallpaper || config.desktop.musicWallpaper) change({ desktop: { liveWallpaper: "", musicWallpaper: false } });
           }}
-          onAnimated={(path) => change({ desktop: { liveWallpaper: path } })} />
+          onAnimated={(path) => change({ desktop: { liveWallpaper: path, musicWallpaper: false } })} />
       </div>
       <AnimatedWallpaper t={t} config={config} change={change} />
+      <MusicalWallpaper t={t} config={config} change={change} />
       <WallpaperFolderCard t={t} config={config} change={change} />
       <Card id="wallpaper-gallery" title={t.galleryStyle}>
         <Row label={t.galleryStyle}>

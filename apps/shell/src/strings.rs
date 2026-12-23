@@ -1606,6 +1606,150 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     (
+        "music_wall",
+        [
+            "Musical wallpaper",
+            "Fondo musical",
+            "Fond musical",
+            "Fundo musical",
+        ],
+    ),
+    (
+        "music_wall_switch",
+        ["Show it", "Activado", "Activé", "Ativado"],
+    ),
+    (
+        "music_wall_song",
+        [
+            "The song's colour",
+            "Color de la canción",
+            "Couleur de la chanson",
+            "Cor da música",
+        ],
+    ),
+    (
+        "music_wall_theme",
+        [
+            "The theme's colour",
+            "Color del tema",
+            "Couleur du thème",
+            "Cor do tema",
+        ],
+    ),
+    (
+        "music_wall_own",
+        [
+            "Choose the colours…",
+            "Elegir los colores…",
+            "Choisir les couleurs…",
+            "Escolher as cores…",
+        ],
+    ),
+    (
+        "music_wall_desc",
+        [
+            "The word being sung, huge, moving with the beats",
+            "La palabra que se canta, enorme y al ritmo de los golpes",
+            "Le mot chanté, en grand, au rythme des temps",
+            "A palavra cantada, enorme, no ritmo das batidas",
+        ],
+    ),
+    (
+        "music_wall_take_off",
+        [
+            "Remove the musical wallpaper",
+            "Quitar el fondo musical",
+            "Retirer le fond musical",
+            "Remover o fundo musical",
+        ],
+    ),
+    (
+        "music_wall_on",
+        [
+            "Musical wallpaper on",
+            "Fondo musical activado",
+            "Fond musical activé",
+            "Fundo musical ativado",
+        ],
+    ),
+    (
+        "music_wall_on_body",
+        [
+            "Your wallpaper, the widgets in depth and the lyrics widget come back when you turn it off.",
+            "Tu fondo, los widgets en profundidad y el de letras vuelven al quitarlo.",
+            "Votre fond, les widgets en profondeur et celui des paroles reviennent quand vous le retirez.",
+            "Seu fundo, os widgets em profundidade e o de letras voltam quando você o remover.",
+        ],
+    ),
+    (
+        "music_wall_off",
+        [
+            "Musical wallpaper removed",
+            "Fondo musical quitado",
+            "Fond musical retiré",
+            "Fundo musical removido",
+        ],
+    ),
+    (
+        "music_wall_failed",
+        [
+            "The musical wallpaper can't be turned on",
+            "No se puede activar el fondo musical",
+            "Impossible d'activer le fond musical",
+            "Não é possível ativar o fundo musical",
+        ],
+    ),
+    (
+        "music_wall_engine_body",
+        [
+            "Wallpaper Engine is running. Take its wallpaper off, or close it, and try again.",
+            "Wallpaper Engine está activo. Quita su fondo o ciérralo y vuelve a intentarlo.",
+            "Wallpaper Engine est actif. Retirez son fond ou fermez-le, puis réessayez.",
+            "O Wallpaper Engine está ativo. Remova o fundo dele ou feche-o e tente de novo.",
+        ],
+    ),
+    (
+        "music_wall_waits_body",
+        [
+            "Your musical wallpaper waits, and comes back when it closes.",
+            "Tu fondo musical queda en pausa y vuelve al cerrarlo.",
+            "Votre fond musical attend et revient à sa fermeture.",
+            "Seu fundo musical espera e volta quando ele fechar.",
+        ],
+    ),
+    (
+        "music_wall_needs_desktop",
+        [
+            "Turn on Norbanner's desktop in Settings first.",
+            "Activa antes el escritorio de Norbanner en Configuración.",
+            "Activez d'abord le bureau de Norbanner dans les réglages.",
+            "Ative antes a área de trabalho do Norbanner nas configurações.",
+        ],
+    ),
+    (
+        "wall_colours",
+        [
+            "Musical wallpaper colours",
+            "Colores del fondo musical",
+            "Couleurs du fond musical",
+            "Cores do fundo musical",
+        ],
+    ),
+    ("wall_song", ["Song", "Canción", "Chanson", "Música"]),
+    ("wall_theme", ["Theme", "Tema", "Thème", "Tema"]),
+    ("wall_own", ["Own", "Propios", "Perso", "Próprias"]),
+    ("wall_left", ["Left", "Izquierda", "Gauche", "Esquerda"]),
+    ("wall_right", ["Right", "Derecha", "Droite", "Direita"]),
+    (
+        "wall_letters",
+        [
+            "The letters take the colour that reads best.",
+            "Las letras toman el color que mejor se lee.",
+            "Les lettres prennent la couleur la plus lisible.",
+            "As letras usam a cor mais legível.",
+        ],
+    ),
+    (
         "live_wallpaper_off",
         [
             "Remove the animated wallpaper",
@@ -2837,6 +2981,98 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     ("cmd_done", ["Done", "Listo", "Terminé", "Pronto"]),
+    ("eye", ["Eye", "Ojo", "Œil", "Olho"]),
+    ("mouth", ["Mouth", "Boca", "Bouche", "Boca"]),
+    ("peaks", ["Peaks", "Picos", "Crêtes", "Picos"]),
+    ("vis_bars", ["Bars", "Barras", "Barres", "Barras"]),
+    (
+        "vis_flow",
+        ["Direction", "Dirección", "Direction", "Direção"],
+    ),
+    (
+        "vis_grow",
+        ["Grows from", "Crece desde", "Part de", "Cresce de"],
+    ),
+    (
+        "vis_sense",
+        ["Movement", "Movimiento", "Mouvement", "Movimento"],
+    ),
+    (
+        "vis_tone",
+        ["Equaliser", "Ecualizador", "Égaliseur", "Equalizador"],
+    ),
+    (
+        "vis_0",
+        ["Automatic", "Automático", "Automatique", "Automático"],
+    ),
+    (
+        "vis_right",
+        [
+            "Left to right",
+            "De izquierda a derecha",
+            "De gauche à droite",
+            "Da esquerda à direita",
+        ],
+    ),
+    (
+        "vis_left",
+        [
+            "Right to left",
+            "De derecha a izquierda",
+            "De droite à gauche",
+            "Da direita à esquerda",
+        ],
+    ),
+    (
+        "vis_center",
+        [
+            "From the centre",
+            "Del centro a los lados",
+            "Du centre aux côtés",
+            "Do centro aos lados",
+        ],
+    ),
+    (
+        "vis_edges",
+        [
+            "Towards the centre",
+            "De los lados al centro",
+            "Des côtés au centre",
+            "Dos lados ao centro",
+        ],
+    ),
+    ("vis_look", ["Look", "Aspecto", "Aspect", "Aspecto"]),
+    (
+        "vis_color",
+        ["In colour", "A color", "En couleur", "Em cores"],
+    ),
+    (
+        "vis_blend",
+        [
+            "Blend with wallpaper",
+            "Mezclar con el fondo",
+            "Fondre dans l'image",
+            "Misturar com o fundo",
+        ],
+    ),
+    ("vis_none", ["No", "No", "Non", "Não"]),
+    ("vis_soft", ["Soft", "Suave", "Léger", "Suave"]),
+    ("vis_strong", ["Strong", "Fuerte", "Fort", "Forte"]),
+    ("vis_neon", ["Neon", "Neón", "Néon", "Neon"]),
+    ("vis_line", ["Line art", "Trazo", "Au trait", "Traço"]),
+    ("vis_bottom", ["Bottom", "Abajo", "Bas", "Baixo"]),
+    ("vis_middle", ["Middle", "El medio", "Milieu", "Meio"]),
+    ("vis_top", ["Top", "Arriba", "Haut", "Topo"]),
+    ("vis_low", ["Soft", "Suave", "Doux", "Suave"]),
+    ("vis_normal", ["Normal", "Normal", "Normal", "Normal"]),
+    ("vis_high", ["Strong", "Intenso", "Fort", "Intenso"]),
+    (
+        "vis_even",
+        ["Balanced", "Equilibrado", "Équilibré", "Equilibrado"],
+    ),
+    ("vis_bass", ["Bass", "Graves", "Graves", "Graves"]),
+    ("vis_voice", ["Voice", "Voz", "Voix", "Voz"]),
+    ("vis_treble", ["Treble", "Agudos", "Aigus", "Agudos"]),
     ("fluid", ["Fluid", "Fluido", "Fluide", "Fluido"]),
     ("pulse", ["Pulse", "Pulso", "Pulsation", "Pulso"]),
     (
