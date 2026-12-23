@@ -44,6 +44,8 @@ pub enum NotificationAccess {
 pub struct NotificationItem {
     pub id: u32,
     pub application: String,
+    /// The sending app's AppUserModelID; empty when Windows does not say.
+    pub app_id: String,
     pub title: String,
     pub body: String,
     /// Unix seconds in UTC, derived from Windows FILETIME-based DateTime.
@@ -131,7 +133,7 @@ impl NotificationService {
                 };
                 worker.publish(NotificationEvent::Access(NotificationAccess::Unspecified));
                 loop {
-                    let interval = Duration::from_secs(if worker.visible { 2 } else { 8 });
+                    let interval = Duration::from_secs(2);
                     match job_rx.recv_timeout(interval) {
                         Ok(Job::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                         // Asked for by the user: answer even if nothing changed.
@@ -470,11 +472,18 @@ fn read_snapshot(listener: &UserNotificationListener) -> Result<Vec<Notification
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Windows app".to_string());
 
+        let app_id = notification
+            .AppInfo()
+            .and_then(|app| app.AppUserModelId())
+            .map(|id| id.to_string())
+            .unwrap_or_default();
+
         let (title, body) = compose_text(notification_text(&notification).unwrap_or_default());
 
         items.push(NotificationItem {
             id,
             application: bounded(application, 72),
+            app_id,
             title: bounded(title, 180),
             body: bounded(body, 420),
             created_unix_seconds,

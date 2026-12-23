@@ -171,6 +171,8 @@ export interface Config {
   quickActions?: {
     /** The Notification Center in the corner opposite the Control Center. */
     notificationsEnabled?: boolean;
+    /** A popup of Norbanner's own for a new notification. */
+    notificationPopups?: boolean;
   };
   services: {
     useTwelveHourClock: boolean; maxVolume: number; audioIncrement: number;

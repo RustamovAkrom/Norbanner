@@ -6,13 +6,15 @@ use std::time::{Duration, Instant};
 
 use norbanner_core::geom::Rect;
 
-use crate::{icons, render::paint::TextStyle, ui::Ui};
+use crate::{actions::Action, icons, render::paint::TextStyle, ui::Ui};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Done,
     /// Nothing is wrong, but the user should know.
     Info,
+    /// Another app's notification.
+    Message,
     Failed,
 }
 
@@ -38,6 +40,8 @@ pub struct Notice {
     /// One or two lines under the title; empty for none.
     pub body: String,
     pub at: Instant,
+    /// What a click on it does.
+    pub action: Option<Action>,
 }
 
 impl Notice {
@@ -45,6 +49,7 @@ impl Notice {
     pub fn shown(&self) -> Duration {
         match (self.kind, self.body.is_empty()) {
             (Kind::Failed, _) => Duration::from_millis(7000),
+            (Kind::Message, _) => Duration::from_millis(7000),
             (_, false) => Duration::from_millis(5000),
             _ => Duration::from_millis(2800),
         }
@@ -73,6 +78,7 @@ pub fn draw(ui: &mut Ui, area: Rect, lift: f32, now: Instant) {
     let (glyph, ink) = match notice.kind {
         Kind::Done => (icons::CHECK, pal.primary),
         Kind::Info => (icons::WALLPAPER, pal.tertiary),
+        Kind::Message => (icons::CHAT, pal.primary),
         Kind::Failed => (icons::ERROR, pal.error),
     };
     let title_style = TextStyle::new(t.font.normal).weight(650.0);
@@ -103,6 +109,9 @@ pub fn draw(ui: &mut Ui, area: Rect, lift: f32, now: Instant) {
         h,
     );
     let radius = t.rounding.large.min(h / 2.0);
+    if let Some(action) = notice.action.clone() {
+        ui.click(card, action);
+    }
     ui.p.faded(shown, |p| {
         p.glow(card, radius, pal.shadow.with_alpha(0.35), 14.0);
         p.rect(card, radius, pal.surface_container_high.fade(0.96));
@@ -150,6 +159,7 @@ mod tests {
             title: "t".into(),
             body: body.into(),
             at: Instant::now(),
+            action: None,
         };
         let done = notice(Kind::Done, "");
         let failed = notice(Kind::Failed, "why");

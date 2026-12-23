@@ -162,6 +162,8 @@
   "osdCenter": "মাঝে",
   "osdBottom": "নিচে",
   "hideDelay": "এর পরে লুকান",
+  "notificationPopups": "বিজ্ঞপ্তি পপআপ",
+  "notificationPopupsHint": "Windows-এর ব্যানার লুকাতে Windows-এ Do Not Disturb চালু করুন",
   "systemNotices": "সিস্টেম নোটিস",
   "systemNoticesHint": "কম ব্যাটারি, নতুন সাউন্ড আউটপুট, Caps Lock ও Num Lock",
   "brightness": "উজ্জ্বলতা (বাহ্যিক মনিটর, DDC/CI)",

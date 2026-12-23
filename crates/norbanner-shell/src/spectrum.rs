@@ -11,13 +11,13 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use windows::Win32::{
     Media::Audio::{
         AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient, IAudioClient,
-        eConsole, eRender,
+        IMMDeviceEnumerator, eConsole, eRender,
     },
     System::Com::{CLSCTX_ALL, CoTaskMemFree},
 };
@@ -70,7 +70,15 @@ impl Spectrum {
             let _ = thread::Builder::new()
                 .name("norbanner-spectrum".into())
                 .spawn(move || {
-                    let _ = listen(&frame, &stop);
+                    // The speakers change (headphones, Bluetooth) and a
+                    // device can be lost: listen to whatever is default now.
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = listen(&frame, &stop);
+                        if let Ok(mut shared) = frame.lock() {
+                            *shared = Frame::default();
+                        }
+                        thread::sleep(Duration::from_millis(500));
+                    }
                 });
         }
         Self { frame, stop }
@@ -231,9 +239,24 @@ impl Analysis {
     }
 }
 
-/// Listens to the default output until `stop`, keeping the latest frame.
+/// The id of the default output, to notice it changing.
+fn default_output(enumerator: &IMMDeviceEnumerator) -> Option<String> {
+    // SAFETY: A query on a live enumerator; the string is freed once copied.
+    unsafe {
+        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        let raw = device.GetId().ok()?;
+        let id = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0.cast_const().cast()));
+        id
+    }
+}
+
+/// Listens to the default output until `stop`, or until it is another one or
+/// is lost, keeping the latest frame.
 fn listen(frame: &Mutex<Frame>, stop: &AtomicBool) -> Option<()> {
     let enumerator = crate::audio_devices::device_enumerator()?;
+    let heard_on = default_output(&enumerator);
+    let mut looked = Instant::now();
     // SAFETY: Shared-mode loopback capture on objects created here; each
     // packet is read within its GetBuffer/ReleaseBuffer pair and its length
     // comes from Windows; the mix format is freed once read.
@@ -260,9 +283,16 @@ fn listen(frame: &Mutex<Frame>, stop: &AtomicBool) -> Option<()> {
         let mut mono = Vec::new();
         while !stop.load(Ordering::Relaxed) {
             thread::sleep(Duration::from_millis(30));
+            if looked.elapsed() >= Duration::from_secs(1) {
+                looked = Instant::now();
+                if default_output(&enumerator) != heard_on {
+                    break;
+                }
+            }
             let mut heard = false;
             loop {
-                let packet = capture.GetNextPacketSize().unwrap_or(0);
+                // An error: the device is gone.
+                let packet = capture.GetNextPacketSize().ok()?;
                 if packet == 0 {
                     break;
                 }

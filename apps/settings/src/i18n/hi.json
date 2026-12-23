@@ -162,6 +162,8 @@
   "osdCenter": "बीच में",
   "osdBottom": "नीचे",
   "hideDelay": "इसके बाद छिपाएँ",
+  "notificationPopups": "सूचना पॉपअप",
+  "notificationPopupsHint": "Windows के बैनर छिपाने के लिए Windows में Do Not Disturb चालू करें",
   "systemNotices": "सिस्टम सूचनाएँ",
   "systemNoticesHint": "कम बैटरी, नया ध्वनि आउटपुट, Caps Lock और Num Lock",
   "brightness": "चमक (बाहरी मॉनिटर, DDC/CI)",

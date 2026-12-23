@@ -126,11 +126,14 @@ pub fn set_radio_checked(on: bool) -> Result<bool, String> {
             status.0
         ));
     }
-    let actual = radio.State().map_err(|e| e.to_string())? == target;
-    if actual != on {
-        return Err("Wi-Fi radio state did not change".to_string());
+    // Windows accepts the change before the radio has made it.
+    for _ in 0..30 {
+        if radio.State().map_err(|e| e.to_string())? == target {
+            return Ok(on);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    Ok(actual)
+    Err("Wi-Fi radio state did not change".to_string())
 }
 
 fn connected_ssid(adapter: &WiFiAdapter) -> Option<String> {

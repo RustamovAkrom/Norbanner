@@ -162,6 +162,8 @@
   "osdCenter": "Centro",
   "osdBottom": "Baixo",
   "hideDelay": "Ocultar após",
+  "notificationPopups": "Pop-ups de notificação",
+  "notificationPopupsHint": "Para ocultar os do Windows, ative Não incomodar no Windows",
   "systemNotices": "Avisos do sistema",
   "systemNoticesHint": "Bateria fraca, outra saída de som, Caps Lock e Num Lock",
   "brightness": "Brilho (monitores externos, DDC/CI)",

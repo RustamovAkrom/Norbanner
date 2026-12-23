@@ -1249,6 +1249,8 @@ pub struct App {
     recorder: crate::screen_recorder::RecorderController,
     /// Reads and manages Windows Action Center notifications off the UI thread.
     notification_service: crate::notifications::NotificationService,
+    /// The notifications already in the list, to tell a new one.
+    seen_notifications: Option<std::collections::HashSet<u32>>,
     audio: Option<AudioWatch>,
     _network: Option<NetworkWatch>,
     bluetooth: Option<bluetooth::Monitor>,
@@ -1492,6 +1494,7 @@ impl App {
             session: SessionState::default(),
             keep_awake: norbanner_shell::keep_awake::KeepAwake::new(),
             recorder: crate::screen_recorder::RecorderController::new(control.0 as isize),
+            seen_notifications: None,
             notification_service: crate::notifications::NotificationService::start(
                 control.0 as isize,
             )?,
@@ -5068,6 +5071,20 @@ impl App {
                 self.notification_service.refresh();
                 self.mark_all_dirty();
             }
+            Action::OpenNotification(id) => {
+                let item = self.state.notifications.items.iter().find(|i| i.id == id);
+                let source = item.map(|i| i.app_id.clone()).unwrap_or_default();
+                if matches!(
+                    self.state.notice.as_ref().and_then(|n| n.action.as_ref()),
+                    Some(Action::OpenNotification(shown)) if *shown == id
+                ) {
+                    self.state.notice = None;
+                }
+                self.notification_service.dismiss(vec![id]);
+                self.close_corner_panels();
+                self.open_app(source);
+                self.mark_all_dirty();
+            }
             Action::DismissNotification(id) => {
                 self.state.notifications.action_error = None;
                 self.notification_service.dismiss(vec![id]);
@@ -5980,9 +5997,14 @@ impl App {
     /// Brings the app that is playing to the front, on whatever desktop it
     /// is; opens it when it has no window.
     fn open_player(&mut self) {
-        let Some(source) = self.state.media.as_ref().map(|t| t.app.clone()) else {
-            return;
-        };
+        if let Some(source) = self.state.media.as_ref().map(|t| t.app.clone()) {
+            self.open_app(source);
+        }
+    }
+
+    /// Brings to the front the app Windows names `source` (an
+    /// AppUserModelID or a program), or opens it.
+    fn open_app(&mut self, source: String) {
         if source.is_empty() {
             return;
         }
@@ -7189,6 +7211,36 @@ impl App {
             title: title.into(),
             body: body.into(),
             at: Instant::now(),
+            action: None,
+        });
+        self.mark_all_dirty();
+    }
+
+    /// Shows the newest of the notifications that have just arrived.
+    fn pop_new_notification(&mut self, items: &[crate::notifications::NotificationItem]) {
+        let ids = items.iter().map(|i| i.id).collect();
+        // The first list read is what had already arrived.
+        let Some(seen) = self.seen_notifications.replace(ids) else {
+            return;
+        };
+        let panel_open = self.screens.iter().any(|s| s.notifications.wanted);
+        if panel_open || !self.config.quick_actions.notification_popups {
+            return;
+        }
+        let Some(item) = items.iter().find(|i| !seen.contains(&i.id)) else {
+            return;
+        };
+        let body = if item.body.is_empty() {
+            item.application.clone()
+        } else {
+            format!("{}\n{}", item.application, item.body.replace('\n', " "))
+        };
+        self.state.notice = Some(crate::modules::notice::Notice {
+            kind: crate::modules::notice::Kind::Message,
+            title: item.title.clone(),
+            body,
+            at: Instant::now(),
+            action: Some(Action::OpenNotification(item.id)),
         });
         self.mark_all_dirty();
     }
@@ -7282,6 +7334,7 @@ impl App {
                     self.mark_all_dirty();
                 }
                 crate::notifications::NotificationEvent::Items(items) => {
+                    self.pop_new_notification(&items);
                     self.state.notifications.items = items;
                     self.state.notifications.refreshing = false;
                     self.state.notifications.error = None;
