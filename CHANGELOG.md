@@ -6,6 +6,26 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.40]
+
+### English
+
+- **The clock is only the time**: no clock style shows the date any more. The date is the *Date* widget, to add, move, size and colour on its own. A date you had moved apart from its clock becomes that widget, where you left it.
+- **Hours and minutes apart in every style**: analog (a dial for each), stacked, words, rings, orbit and liquid glass can now be split too, like the rest.
+- **Your whole setup in one file**: *Settings → Wallpapers → Your whole setup* saves the wallpaper (animated or not), the widgets, the colours, the bar, the logo, the fonts, what you chose as each wallpaper's front and the layout for each arrangement of screens in a single `.norbanner` file. Load it on this computer or on another: Norbanner finds your folders there, fits the widgets to its screens and installs the fonts it lacks. Before you load one it says what is in it, and *Undo last load* brings back what you had. Apps that are not on that computer are left out of the bar.
+- **Hours and minutes apart**: a clock in a digit style (digital, flip, neon, dots, gradient, LCD, outline or huge) has *Hours and minutes apart* in its menu and in the editor. The minutes then go on their own: drag them anywhere and size them from their corner, like the hours. Its date goes on its own too.
+- **A Date widget**: the date has a widget of its own, with its colour and font, to put wherever you like, apart from any clock.
+- **Choose the lyrics server, and three more servers**: Settings (Music) and the lyrics' right-click menu have *Lyrics server*: every server at once (as before, it keeps the best version) or only the one you pick. Besides LRCLIB, Unison and Better Lyrics, lyrics now also come from NetEase, Kugou and QQ Music, which have many songs the others lack.
+
+### Español
+
+- **El reloj es solo la hora**: ningún diseño de reloj muestra ya la fecha. La fecha es el widget *Fecha*, que se añade, se mueve, se cambia de tamaño y de color por su cuenta. Si habías movido la fecha aparte de su reloj, se convierte en ese widget, donde la dejaste.
+- **Horas y minutos por separado en todos los diseños**: ahora también se dividen el analógico (una esfera para cada uno), el apilado, el de palabras, el de anillos, el de órbita y el de cristal líquido, como los demás.
+- **Toda tu configuración en un archivo**: *Ajustes → Fondos → Toda tu configuración* guarda el fondo (animado o no), los widgets, los colores, la barra, el logo, las fuentes, lo que elegiste como frente de cada fondo y la disposición de cada combinación de pantallas en un solo archivo `.norbanner`. Cárgalo en esta computadora o en otra: Norbanner encuentra allí tus carpetas, ajusta los widgets a sus pantallas e instala las fuentes que falten. Antes de cargarlo te dice qué trae, y *Deshacer la última carga* te devuelve lo que tenías. Las apps que no estén en esa computadora se quitan de la barra.
+- **Horas y minutos por separado**: un reloj de dígitos (digital, flip, neón, puntos, degradado, LCD, contorno o enorme) tiene *Separar horas y minutos* en su menú y en el editor. Entonces los minutos van por su cuenta: los arrastras a donde quieras y les cambias el tamaño desde su esquina, igual que a las horas. Su fecha también va aparte.
+- **Un widget de Fecha**: la fecha tiene su propio widget, con su color y su tipo de letra, para ponerlo donde quieras, sin depender del reloj.
+- **Elige el servidor de las letras, y tres servidores más**: Ajustes (Música) y el menú de clic derecho de la letra tienen *Servidor de letras*: todos a la vez (como antes, se queda con la mejor versión) o solo el que elijas. Además de LRCLIB, Unison y Better Lyrics, ahora las letras también vienen de NetEase, Kugou y QQ Music, que tienen muchas canciones que los otros no.
+
 ## [0.2.39]
 
 ### English

@@ -10,6 +10,7 @@
 
 mod fonts;
 mod plugins;
+mod setups;
 mod wallpapers;
 
 use std::{
@@ -384,6 +385,20 @@ async fn pick(window: tauri::WebviewWindow, filter: Option<(String, String)>) ->
     .flatten()
 }
 
+/// Windows' dialog over `window` for a new file ending in `extension`.
+async fn pick_new(
+    window: tauri::WebviewWindow,
+    filter: String,
+    extension: &'static str,
+    name: String,
+) -> Option<String> {
+    let owner = window.hwnd().ok()?.0 as isize;
+    tauri::async_runtime::spawn_blocking(move || ask_new(owner, &filter, extension, &name))
+        .await
+        .ok()
+        .flatten()
+}
+
 /// Where the launcher's `>wallpaper` looks, with the folder `configured`.
 #[derive(Serialize)]
 struct WallpaperFolder {
@@ -461,6 +476,55 @@ fn pick_path(owner: isize, filter: Option<(&str, &str)>) -> Option<String> {
                     .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
                     .ok()?;
             }
+            dialog.Show(Some(HWND(owner as *mut _))).ok()?;
+            let path = dialog
+                .GetResult()
+                .ok()?
+                .GetDisplayName(SIGDN_FILESYSPATH)
+                .ok()?;
+            let text = path.to_string().ok();
+            CoTaskMemFree(Some(path.0 as *const _));
+            text
+        })();
+        if initialized {
+            CoUninitialize();
+        }
+        picked
+    }
+}
+
+/// See [`pick_new`].
+fn ask_new(owner: isize, filter: &str, extension: &str, name: &str) -> Option<String> {
+    use windows::{
+        Win32::{
+            Foundation::HWND,
+            System::Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+            },
+            UI::Shell::{
+                Common::COMDLG_FILTERSPEC, FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
+            },
+        },
+        core::{HSTRING, PCWSTR},
+    };
+    let filter = HSTRING::from(filter);
+    let pattern = HSTRING::from(format!("*.{extension}"));
+    // SAFETY: COM on this worker thread only, balanced by CoUninitialize; the
+    // strings outlive the dialog, and the returned path is freed once read.
+    unsafe {
+        let initialized =
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
+        let picked = (|| {
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let types = [COMDLG_FILTERSPEC {
+                pszName: PCWSTR(filter.as_ptr()),
+                pszSpec: PCWSTR(pattern.as_ptr()),
+            }];
+            dialog.SetFileTypes(&types).ok()?;
+            dialog.SetDefaultExtension(&HSTRING::from(extension)).ok()?;
+            dialog.SetFileName(&HSTRING::from(name)).ok()?;
             dialog.Show(Some(HWND(owner as *mut _))).ok()?;
             let path = dialog
                 .GetResult()
@@ -748,6 +812,11 @@ fn main() {
             wallpapers::apply_wallpaper_file,
             wallpapers::wallpaper_engine_running,
             wallpapers::clear_wallpaper,
+            setups::save_setup,
+            setups::pick_setup,
+            setups::load_setup,
+            setups::can_undo_setup,
+            setups::undo_setup,
             fonts::list_fonts,
             fonts::search_google_fonts,
             fonts::install_google_font,

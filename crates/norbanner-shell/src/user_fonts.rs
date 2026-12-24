@@ -2,10 +2,15 @@
 //! use them: the user's own (Windows' "Install" on a font file) and, for the
 //! pickers, the machine's as well.
 
+use std::path::PathBuf;
+
 use windows::{
-    Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegEnumValueW,
-        RegOpenKeyExW,
+    Win32::{
+        Foundation::ERROR_NO_MORE_ITEMS,
+        System::Registry::{
+            HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegEnumValueW,
+            RegOpenKeyExW,
+        },
     },
     core::{PWSTR, w},
 };
@@ -27,11 +32,46 @@ pub fn all_installed() -> Vec<String> {
     names
 }
 
+/// A font file installed for this user.
+pub struct FontFile {
+    /// Its name in Windows' list: `Rubik Bold (TrueType)`.
+    pub name: String,
+    pub family: String,
+    pub path: PathBuf,
+}
+
+/// The files of the fonts installed for this user.
+#[must_use]
+pub fn files() -> Vec<FontFile> {
+    entries(HKEY_CURRENT_USER)
+        .into_iter()
+        .map(|(name, path)| FontFile {
+            family: family(&name),
+            name,
+            path: path.into(),
+        })
+        .filter(|font| !font.family.is_empty() && font.path.is_absolute())
+        .collect()
+}
+
 /// Family names under one `Fonts` key.
 fn families(root: HKEY) -> Vec<String> {
     let mut names = Vec::new();
-    // SAFETY: Reads value names of a key this function opens and closes;
-    // the buffer has the length passed.
+    for (entry, _) in entries(root) {
+        let name = family(&entry);
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
+/// Each font's name and file under one `Fonts` key.
+fn entries(root: HKEY) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    // SAFETY: Reads the values of a key this function opens and closes; each
+    // buffer goes with its length.
     unsafe {
         let mut key = HKEY::default();
         if RegOpenKeyExW(
@@ -43,40 +83,45 @@ fn families(root: HKEY) -> Vec<String> {
         )
         .is_err()
         {
-            return names;
+            return found;
         }
         for index in 0..4096 {
             let mut buffer = [0u16; 256];
             let mut len = buffer.len() as u32;
-            if RegEnumValueW(
+            let mut data = [0u16; 1024];
+            let mut size = size_of_val(&data) as u32;
+            let read = RegEnumValueW(
                 key,
                 index,
                 Some(PWSTR(buffer.as_mut_ptr())),
                 &mut len,
                 None,
                 None,
-                None,
-                None,
-            )
-            .is_err()
-            {
+                Some(data.as_mut_ptr().cast()),
+                Some(&mut size),
+            );
+            if read == ERROR_NO_MORE_ITEMS {
                 break;
             }
-            let name = family(&String::from_utf16_lossy(&buffer[..len as usize]));
-            if !name.is_empty() && !names.contains(&name) {
-                names.push(name);
+            if read.is_err() {
+                continue;
             }
+            let end = data.iter().position(|&c| c == 0).unwrap_or(data.len());
+            found.push((
+                String::from_utf16_lossy(&buffer[..len as usize]),
+                String::from_utf16_lossy(&data[..end]),
+            ));
         }
         let _ = RegCloseKey(key);
     }
-    names.sort_by_key(|n| n.to_lowercase());
-    names
+    found
 }
 
 /// The family in a font's registry name: "Faith Collapsing Regular
 /// (TrueType)" is "Faith Collapsing"; "A & B (TrueType)" collections are
 /// left out.
-fn family(entry: &str) -> String {
+#[must_use]
+pub fn family(entry: &str) -> String {
     let name = entry.split(" (").next().unwrap_or_default().trim();
     if name.contains(" & ") {
         return String::new();

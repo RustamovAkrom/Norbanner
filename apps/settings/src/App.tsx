@@ -5,13 +5,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
 } from "./config";
 import { Card, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
-import { AnimatedWallpaper, MusicalWallpaper, WallpaperFolderCard } from "./WallpaperSettings";
+import { AnimatedWallpaper, MusicalWallpaper, SetupCard, WallpaperFolderCard } from "./WallpaperSettings";
 import { CommandShortcuts } from "./CommandShortcuts";
 import { showShortcut } from "./shortcuts";
 import { ColourEditor } from "./ColourEditor";
@@ -172,6 +172,13 @@ function lyricsAnimationLabel(t: Texts, value: LyricsAnimation): string {
   return { beautiful: t.lyricsBeautiful, sweep: t.lyricsSweep, word: t.lyricsWord, line: t.lyricsLine, fade: t.lyricsFade }[value];
 }
 
+function lyricsSourceLabel(t: Texts, value: LyricsSource): string {
+  return {
+    auto: t.lyricsSourceAuto, lrclib: "LRCLIB", unison: "Unison", betterLyrics: "Better Lyrics",
+    netease: "NetEase", kugou: "Kugou", qq: "QQ Music",
+  }[value];
+}
+
 /** The choices, with one written by hand in `shell.json` too. */
 const withCurrent = (options: readonly string[], current: string) =>
   options.includes(current) ? options : [current, ...options];
@@ -192,6 +199,8 @@ export function App() {
   const [installFailed, setInstallFailed] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [version, setVersion] = useState("");
+  /** How many setups came from a file: the gallery looks again after each. */
+  const [setups, setSetups] = useState(0);
   const [customLogo, setCustomLogo] = useState<string | null>(null);
   const [claudeCommand, setClaudeCommand] = useState("");
   const pending = useRef<Patch<Config>>({});
@@ -322,14 +331,12 @@ export function App() {
     return () => window.clearTimeout(handle);
   }, [jump, section]);
 
-  /** Applies a change at once and saves it shortly after (sliders send bursts). */
-  const change = useCallback((patch: Patch<Config>) => {
-    setConfigState((current) => current && merge(current, patch));
-    pending.current = merge(pending.current as Config, patch) as Patch<Config>;
+  /** Saves the changes that wait, and is done once they are on disk. */
+  const settle = useCallback(() => {
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
-      const send = pending.current;
-      pending.current = {};
+    const send = pending.current;
+    pending.current = {};
+    if (Object.keys(send).length > 0) {
       saveQueue.current = saveQueue.current.then(async () => {
         try {
           const saved = await saveConfig(send);
@@ -339,8 +346,25 @@ export function App() {
           setError(t.saveError.replace("{error}", String(e)));
         }
       });
-    }, 140);
+    }
+    return saveQueue.current;
   }, [t]);
+
+  /** Applies a change at once and saves it shortly after (sliders send bursts). */
+  const change = useCallback((patch: Patch<Config>) => {
+    setConfigState((current) => current && merge(current, patch));
+    pending.current = merge(pending.current as Config, patch) as Patch<Config>;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void settle(), 140);
+  }, [settle]);
+
+  /** Another setup came from a file: everything shown here is its own. */
+  const setupLoaded = useCallback((loaded: Config) => {
+    setConfigState(loaded);
+    setSetups((n) => n + 1);
+    forgetWallpaperPreview();
+    loadWallpaperPreview().then(setWallpaper);
+  }, []);
 
   const jumpTo = useCallback((next: Section, target?: string) => {
     setSearchOpen(false);
@@ -423,6 +447,7 @@ export function App() {
     { section: "panels", label: t.bongoCat, target: "dashboard", keywords: "bongo cat gato mascota animacion animation" },
     { section: "panels", label: t.showOnHover, target: "dashboard", keywords: "show on hover mostrar al pasar" },
     { section: "panels", label: t.lyricsAnimation, target: "music", keywords: "lyrics animation animacion letras" },
+    { section: "panels", label: t.lyricsSource, target: "music", keywords: "lyrics server source servidor letras netease kugou qq lrclib" },
     { section: "panels", label: t.mediaStyle, target: "music", keywords: "media style estilo multimedia" },
     { section: "panels", label: t.lyricsIsland, hint: t.lyricsIslandHint, target: "music", keywords: "lyrics letras island isla" },
     { section: "panels", label: t.launcher, hint: t.launcherHint, target: "launcher", keywords: "launcher lanzador apps aplicaciones" },
@@ -479,6 +504,7 @@ export function App() {
     { section: "sound", label: t.audioStep, target: "audio", keywords: "audio step paso volumen" },
     { section: "sound", label: t.brightnessStep, target: "audio", keywords: "brightness step paso brillo" },
     { section: "wallpaper", label: t.wallpaperDir, hint: t.wallpaperDirHint, target: "wallpaper-dir", keywords: "wallpaper folder carpeta fondos" },
+    { section: "wallpaper", label: t.setup, hint: t.setupHint, target: "wallpaper-setup", keywords: "save load export import backup file share computer guardar cargar exportar importar copia archivo compartir computadora configuracion" },
     { section: "wallpaper", label: t.wallpaperAnimated, hint: t.wallpaperAnimatedHint, target: "wallpaper-animated", keywords: "live animated video gif mp4 animado vivo fondo" },
     { section: "wallpaper", label: t.wallpaperMusic, hint: t.wallpaperMusicHint, target: "wallpaper-music", keywords: "music lyrics words song beat musica musical letra palabra cancion golpes fondo" },
     { section: "shortcuts", label: t.launcher, target: "shortcut-main", keywords: "hotkey shortcut atajo tecla windows super launcher lanzador" },
@@ -534,7 +560,7 @@ export function App() {
         </div> : null}
       </div>
       <div id="wallpaper">
-        <WallpaperGallery texts={t} animated={liveWallpaper !== ""}
+        <WallpaperGallery key={setups} texts={t} animated={liveWallpaper !== ""}
           onApplied={(preview) => {
             setWallpaper(preview);
             // One wallpaper at a time: a picture takes the animated one off.
@@ -542,6 +568,7 @@ export function App() {
           }}
           onAnimated={(path) => change({ desktop: { liveWallpaper: path, musicWallpaper: false } })} />
       </div>
+      <SetupCard t={t} settle={settle} onLoaded={setupLoaded} />
       <AnimatedWallpaper t={t} config={config} change={change} />
       <MusicalWallpaper t={t} config={config} change={change} />
       <WallpaperFolderCard t={t} config={config} change={change} />
@@ -1290,6 +1317,11 @@ export function App() {
             options={LYRICS_ANIMATIONS.map((value) => ({ value, label: lyricsAnimationLabel(t, value) }))}
             onChange={(lyricsAnimation) => change({ dashboard: { lyricsAnimation } })} />
         </SubRow>
+        <Row label={t.lyricsSource} hint={t.lyricsSourceHint}>
+          <Select label={t.lyricsSource} value={config.dashboard.lyricsSource ?? "auto"}
+            options={LYRICS_SOURCES.map((value) => ({ value, label: lyricsSourceLabel(t, value) }))}
+            onChange={(lyricsSource) => change({ dashboard: { lyricsSource } })} />
+        </Row>
         <Row label={t.mediaStyle}>
           <Select label={t.mediaStyle} value={config.dashboard.mediaStyle ?? "front"}
             options={[

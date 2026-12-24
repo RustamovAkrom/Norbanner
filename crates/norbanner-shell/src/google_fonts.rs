@@ -3,7 +3,9 @@
 //! Windows' own "Install" does, so Norbanner and every app can use it.
 
 use std::{
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -298,11 +300,7 @@ pub fn install(family: &Family) -> Result<usize, String> {
     if urls.is_empty() {
         return Err(format!("{} has no font files to install", family.name));
     }
-    let folder = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("no LOCALAPPDATA")?)
-        .join("Microsoft")
-        .join("Windows")
-        .join("Fonts");
-    fs::create_dir_all(&folder).map_err(|e| format!("could not make the fonts folder: {e}"))?;
+    let folder = folder()?;
     let stem = file_stem(&family.name);
     let mut installed = 0;
     for (weight, url) in urls {
@@ -318,7 +316,41 @@ pub fn install(family: &Family) -> Result<usize, String> {
         )?;
         installed += 1;
     }
-    // Every app learns the fonts changed.
+    tell_fonts_changed();
+    Ok(installed)
+}
+
+/// This user's fonts folder.
+fn folder() -> Result<PathBuf, String> {
+    let folder = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("no LOCALAPPDATA")?)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Fonts");
+    fs::create_dir_all(&folder).map_err(|e| format!("could not make the fonts folder: {e}"))?;
+    Ok(folder)
+}
+
+/// Installs a font file for this user as `file`, listed as `name`
+/// (`Rubik Bold (TrueType)`). A file of that name already there stays as it
+/// is. [`tell_fonts_changed`] goes after the last one.
+pub fn install_file(name: &str, file: &OsStr, bytes: &[u8]) -> Result<(), String> {
+    let kind = Path::new(file).extension().unwrap_or_default();
+    let known = ["ttf", "otf", "ttc"]
+        .iter()
+        .any(|k| kind.eq_ignore_ascii_case(k));
+    let starts: [&[u8]; 4] = [&[0, 1, 0, 0], b"OTTO", b"ttcf", b"true"];
+    if !known || !starts.iter().any(|start| bytes.starts_with(start)) {
+        return Err("not a font".into());
+    }
+    let path = folder()?.join(file);
+    if !path.exists() {
+        fs::write(&path, bytes).map_err(|e| format!("could not save {}: {e}", path.display()))?;
+    }
+    register(name, &path)
+}
+
+/// Every app learns the fonts changed.
+pub fn tell_fonts_changed() {
     // SAFETY: A broadcast that gives up on windows that do not answer.
     unsafe {
         let _ = SendMessageTimeoutW(
@@ -331,7 +363,6 @@ pub fn install(family: &Family) -> Result<usize, String> {
             None,
         );
     }
-    Ok(installed)
 }
 
 /// Lists the font file under this user's fonts, as Windows' "Install" does,
