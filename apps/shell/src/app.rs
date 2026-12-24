@@ -460,6 +460,8 @@ pub fn is_known_command(command: &str) -> bool {
 /// looking the song up again. Above those of the desktop widgets' menus.
 const LYRICS_MENU: u32 = 900;
 const LYRICS_AGAIN: u32 = 950;
+/// "Every service", then each of [`crate::lyrics::SOURCES`].
+const LYRICS_SERVER: u32 = 960;
 
 /// How long an app started with Win+number may take to show a window
 /// before pressing again starts it once more.
@@ -2852,6 +2854,10 @@ impl App {
                 .dashboard
                 .bongo_avatar
                 .clone_from(&config.dashboard.bongo_avatar);
+            saved
+                .dashboard
+                .lyrics_source
+                .clone_from(&config.dashboard.lyrics_source);
             saved.bar.pins.clone_from(&config.bar.pins);
             saved.bar.folders.clone_from(&config.bar.folders);
             // The bar's menu swaps the app icons and the app's name.
@@ -3815,7 +3821,10 @@ impl App {
         use crate::menu::Entry;
         let word = crate::strings::word;
         let fetcher = self.lyrics.as_ref()?;
-        let (versions, auto) = fetcher.versions(song)?;
+        let Some((versions, auto)) = fetcher.versions(song) else {
+            // Still looking: where to look can be changed already.
+            return Some(vec![self.lyrics_servers()]);
+        };
         // A chosen service that has nothing now leaves the automatic one.
         let chosen = fetcher
             .chosen(song)
@@ -3845,6 +3854,7 @@ impl App {
         if !versions.is_empty() {
             entries.push(Entry::Separator);
         }
+        entries.push(self.lyrics_servers());
         entries.push(Entry::Icon(
             LYRICS_AGAIN,
             word("lyrics_again").into(),
@@ -3853,8 +3863,48 @@ impl App {
         Some(entries)
     }
 
+    /// The submenu of where lyrics are looked up: every service, or one.
+    fn lyrics_servers(&self) -> crate::menu::Entry {
+        use crate::menu::Entry;
+        let word = crate::strings::word;
+        let only = crate::lyrics::source_of(&self.config.dashboard.lyrics_source);
+        let mut servers = vec![
+            Entry::Check(LYRICS_SERVER, word("lyrics_all").into(), only.is_none()),
+            Entry::Separator,
+        ];
+        servers.extend(
+            crate::lyrics::SOURCES
+                .iter()
+                .enumerate()
+                .map(|(i, (name, ..))| {
+                    Entry::Check(
+                        LYRICS_SERVER + 1 + i as u32,
+                        (*name).to_string(),
+                        only == Some(i),
+                    )
+                }),
+        );
+        Entry::SubIcon(
+            word("lyrics_servers").into(),
+            crate::icons::TRAVEL_EXPLORE,
+            servers,
+        )
+    }
+
     /// Does what was picked in the menu of [`Self::lyrics_entries`].
     fn lyrics_chosen(&mut self, song: &crate::lyrics::Song, id: u32) {
+        if id >= LYRICS_SERVER {
+            let key = (id - LYRICS_SERVER)
+                .checked_sub(1)
+                .and_then(|i| crate::lyrics::SOURCES.get(i as usize))
+                .map_or("auto", |(_, key, _)| *key);
+            self.config.dashboard.lyrics_source = key.into();
+            self.save_config(|config| config.dashboard.lyrics_source = key.into());
+            self.lyrics_offsets.remove(song);
+            self.sync_lyrics();
+            self.mark_desks_dirty();
+            return;
+        }
         let Some(fetcher) = &mut self.lyrics else {
             return;
         };
@@ -3940,6 +3990,11 @@ impl App {
         let song = track.and_then(song_of);
         // `None` while not known yet (looking, or the last look failed);
         // `Some(None)` when the song has no synced lyrics.
+        if let Some(fetcher) = &mut self.lyrics {
+            fetcher.use_source(crate::lyrics::source_of(
+                &self.config.dashboard.lyrics_source,
+            ));
+        }
         let looked = match (&mut self.lyrics, track, &song) {
             (Some(fetcher), Some(track), Some(song)) => {
                 fetcher.get(song, track.timeline.map(|timeline| timeline.duration))

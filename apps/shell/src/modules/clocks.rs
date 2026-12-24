@@ -1,6 +1,7 @@
 //! More looks for the desktop clock: flip cards, neon, the time in words,
 //! rings, LED dots, an orbit, a big gradient, a retro LCD and hollow
-//! outlined numbers, or huge ones. Each draws its date in its own look too.
+//! outlined numbers, or huge ones. Each can go in two pieces, its hours and
+//! its minutes. The date is a widget of its own ([`date_widget`]).
 //! Any of them can have the wallpaper's subject over it.
 
 use std::f32::consts::{PI, TAU};
@@ -63,24 +64,27 @@ pub fn black(a: f32) -> Color {
     Color::rgba(0.0, 0.0, 0.0, a)
 }
 
-/// The date under the time, when the widget shows it.
-fn date(ui: &Ui, widget: &Widget, picture: &str) -> Option<String> {
-    widget.shows("date").then(|| {
-        let c = ui.state.clock;
-        let text = format_date(c.year, c.month, c.day, picture);
-        let mut chars = text.chars();
-        chars.next().map_or_else(String::new, |first| {
-            first.to_uppercase().collect::<String>() + chars.as_str()
-        })
-    })
-}
-
 fn twelve(ui: &Ui) -> bool {
     ui.config.services.use_twelve_hour_clock
 }
 
-/// The time as text: `10:15`, or `10:15:42` with the seconds.
+/// The time as text: `10:15`, or `10:15:42` with the seconds; only `10`
+/// or `15` (`15:42`) for a clock whose hours and minutes are apart.
 fn time_text(ui: &Ui, widget: &Widget, c: &Clock) -> String {
+    piece_text(widget, c, twelve(ui)).unwrap_or_else(|| whole_time(ui, widget, c))
+}
+
+/// The hours or the minutes alone, while one is drawn apart.
+pub fn piece_text(widget: &Widget, c: &Clock, twelve: bool) -> Option<String> {
+    match widget.piece {
+        1 => Some(c.hour_text(twelve)),
+        2 if widget.shows("seconds") => Some(format!("{:02}:{:02}", c.minute, c.second)),
+        2 => Some(format!("{:02}", c.minute)),
+        _ => None,
+    }
+}
+
+fn whole_time(ui: &Ui, widget: &Widget, c: &Clock) -> String {
     if widget.shows("seconds") {
         format!(
             "{}:{:02}:{:02}",
@@ -124,6 +128,9 @@ fn flip(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         ..now
     };
     let digits = |c: &Clock| -> Vec<char> {
+        if let Some(piece) = piece_text(widget, c, twelve) {
+            return piece.chars().filter(char::is_ascii_digit).collect();
+        }
         let mut text = format!("{}{:02}", c.hour_text(twelve), c.minute);
         if seconds {
             text.push_str(&format!("{:02}", c.second));
@@ -133,15 +140,13 @@ fn flip(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
     let (new, old) = (digits(&now), digits(&before));
     let turned = ms as f32 / 1000.0 / FLIP;
 
-    let date = date(ui, widget, "dddd, d MMMM");
-    let date_h = if date.is_some() { r.h * 0.17 } else { 0.0 };
     let pairs = new.len() / 2;
     // Cards in pairs, a little apart; the pairs further apart.
     let units = pairs as f32 * 2.08 + (pairs as f32 - 1.0) * 0.3;
-    let cw = ((r.h - date_h) * 0.72 * 0.95).min(r.w / units);
+    let cw = (r.h * 0.72 * 0.95).min(r.w / units);
     let ch = cw / 0.72;
     let width = cw * units;
-    let top = r.y + (r.h - date_h - ch) / 2.0;
+    let top = r.y + (r.h - ch) / 2.0;
     let style = TextStyle::new(ch * 0.74)
         .weight(800.0)
         .center()
@@ -211,27 +216,6 @@ fn flip(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         );
         x += cw + if i % 2 == 1 { cw * 0.3 } else { cw * 0.08 };
     }
-    if let Some(date) = date {
-        // On a strip of the same dark glass as the cards.
-        let style = TextStyle::new(date_h * 0.5).weight(600.0).center();
-        let (w, _) = ui.p.measure(&date, style);
-        let w = (w + date_h * 0.9).min(r.w);
-        let strip = Rect::new(
-            r.x + (r.w - w) / 2.0,
-            top + ch + date_h * 0.2,
-            w,
-            date_h * 0.75,
-        );
-        let radius = strip.h * 0.3;
-        ui.p.rect_vgradient(
-            strip,
-            radius,
-            mix(Color::rgba(0.1, 0.1, 0.13, 0.5), main, 0.12),
-            mix(Color::rgba(0.03, 0.03, 0.05, 0.68), main, 0.06),
-        );
-        ui.p.outline(strip, radius, 1.0, white(0.1));
-        ui.p.text(&date, strip, style, mix(white(0.9), main, 0.12));
-    }
 }
 
 // ---- neon ----------------------------------------------------------------
@@ -239,15 +223,8 @@ fn flip(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
 fn neon(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
     let c = ui.state.clock;
     let time = time_text(ui, widget, &c);
-    let date = date(ui, widget, "dddd d MMM").map(|d| d.to_uppercase());
-    let date_h = if date.is_some() { r.h * 0.16 } else { 0.0 };
     let size = (r.h * 0.5).min(r.w / (time.len() as f32 * 0.56));
-    let at = Rect::new(
-        r.x,
-        r.y + (r.h - date_h - size * 1.2) / 2.0,
-        r.w,
-        size * 1.2,
-    );
+    let at = Rect::new(r.x, r.y + (r.h - size * 1.2) / 2.0, r.w, size * 1.2);
     let style = TextStyle::new(size)
         .weight(500.0)
         .center()
@@ -269,24 +246,6 @@ fn neon(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         }
     }
     ui.p.text(&time, at, style, mix(main, white(1.0), 0.72));
-    if let Some(date) = date {
-        let at = Rect::new(r.x, at.bottom(), r.w, date_h);
-        let size = date_h * 0.6;
-        let style = TextStyle::new(size).weight(600.0).center();
-        let tube = ui.pal.tertiary;
-        for (reach, alpha) in [(size * 0.12, 0.1), (size * 0.05, 0.2)] {
-            for k in 0..8 {
-                let a = k as f32 / 8.0 * TAU;
-                ui.p.text(
-                    &date,
-                    at.offset(a.cos() * reach, a.sin() * reach),
-                    style,
-                    tube.with_alpha(alpha),
-                );
-            }
-        }
-        ui.p.text(&date, at, style, mix(tube, white(1.0), 0.6));
-    }
 }
 
 // ---- words ---------------------------------------------------------------
@@ -405,28 +364,55 @@ fn lit_en(hour: u32, minute: u32) -> Vec<(usize, usize, usize)> {
     lit
 }
 
+/// Whether lit letters tell the minutes (`QUARTER PAST`, `Y CUARTO`), not
+/// the hour.
+fn tells_minutes(spanish: bool, (row, from, _): (usize, usize, usize)) -> bool {
+    if spanish {
+        row > 6 || (row == 6 && from >= 5)
+    } else {
+        matches!(row, 1..=3) || (row == 4 && from == 0)
+    }
+}
+
+/// The rows of the grid a piece of the clock needs: all of them for the
+/// whole time, or those with its hours or its minutes.
+fn rows_of(spanish: bool, piece: u8) -> Vec<usize> {
+    match (piece, spanish) {
+        (1, true) => (0..=6).collect(),
+        (2, true) => (6..=9).collect(),
+        (1, false) => std::iter::once(0).chain(4..=9).collect(),
+        (2, false) => (1..=4).collect(),
+        _ => (0..10).collect(),
+    }
+}
+
 fn words(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
     let c = ui.state.clock;
     let spanish = crate::strings::language() == 1;
-    let (grid, lit) = if spanish {
+    let (grid, mut lit) = if spanish {
         (GRID_ES, lit_es(c.hour, c.minute))
     } else {
         (GRID_EN, lit_en(c.hour, c.minute))
     };
-    let cell = (r.w / 11.0).min(r.h / 10.6);
+    if widget.piece != 0 {
+        lit.retain(|&word| tells_minutes(spanish, word) == (widget.piece == 2));
+    }
+    let rows = rows_of(spanish, widget.piece);
+    let height = rows.len() as f32;
+    let cell = (r.w / 11.0).min(r.h / (height + 0.6));
     let x0 = r.x + (r.w - cell * 11.0) / 2.0;
-    let y0 = r.y + (r.h - cell * 10.0) / 2.0;
+    let y0 = r.y + (r.h - cell * height) / 2.0;
     let style = TextStyle::new(cell * 0.62)
         .weight(650.0)
         .center()
         .face(&widget.font);
     let off = ui.pal.on_surface.with_alpha(0.14);
-    for (row, letters) in grid.iter().enumerate() {
-        for (col, letter) in letters.chars().enumerate() {
+    for (line, row) in rows.into_iter().enumerate() {
+        for (col, letter) in grid[row].chars().enumerate() {
             let on = lit
                 .iter()
                 .any(|&(r, from, to)| r == row && (from..=to).contains(&col));
-            let at = Rect::new(x0 + col as f32 * cell, y0 + row as f32 * cell, cell, cell);
+            let at = Rect::new(x0 + col as f32 * cell, y0 + line as f32 * cell, cell, cell);
             if on {
                 ui.p.text(
                     &letter.to_string(),
@@ -438,14 +424,17 @@ fn words(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
             ui.p.text(&letter.to_string(), at, style, if on { main } else { off });
         }
     }
+    if widget.piece == 1 {
+        return;
+    }
     // The minutes between the fives: a dot each, in the corners.
     let extra = c.minute % 5;
     let d = cell * 0.12;
     let corners = [
         (x0 - cell * 0.2, y0 - cell * 0.2),
         (x0 + cell * 11.2, y0 - cell * 0.2),
-        (x0 + cell * 11.2, y0 + cell * 10.2),
-        (x0 - cell * 0.2, y0 + cell * 10.2),
+        (x0 + cell * 11.2, y0 + cell * (height + 0.2)),
+        (x0 - cell * 0.2, y0 + cell * (height + 0.2)),
     ];
     for (k, (x, y)) in corners.into_iter().enumerate() {
         let on = (k as u32) < extra;
@@ -458,14 +447,20 @@ fn words(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
 fn rings(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
     let c = ui.state.clock;
     let p = *ui.pal;
-    let radius = (r.h / 2.0).min(r.w * 0.27);
-    let (cx, cy) = (r.x + radius, r.y + r.h / 2.0);
+    let alone = widget.piece != 0;
+    let radius = (r.h / 2.0).min(r.w * if alone { 0.5 } else { 0.27 });
+    let cx = if alone { r.center().0 } else { r.x + radius };
+    let cy = r.y + r.h / 2.0;
     let width = radius * 0.15;
     let seconds = c.second as f32;
     let minutes = c.minute as f32 + seconds / 60.0;
     let hours = (c.hour % 12) as f32 + minutes / 60.0;
-    let mut rings = vec![(hours / 12.0, main), (minutes / 60.0, p.tertiary)];
-    if widget.shows("seconds") {
+    let mut rings = match widget.piece {
+        1 => vec![(hours / 12.0, main)],
+        2 => vec![(minutes / 60.0, p.tertiary)],
+        _ => vec![(hours / 12.0, main), (minutes / 60.0, p.tertiary)],
+    };
+    if widget.shows("seconds") && widget.piece != 1 {
         rings.push((seconds / 60.0, p.secondary));
     }
     for (k, (done, colour)) in rings.into_iter().enumerate() {
@@ -473,13 +468,27 @@ fn rings(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         ui.p.arc(cx, cy, at, 0.0, TAU, width, p.on_surface.with_alpha(0.08));
         ui.p.arc(cx, cy, at, 0.0, (done * TAU).max(0.01), width, colour);
     }
+    if alone {
+        // Its number inside its ring.
+        let text = if widget.piece == 1 {
+            c.hour_text(twelve(ui))
+        } else {
+            format!("{:02}", c.minute)
+        };
+        let style = TextStyle::new(radius * 0.8)
+            .weight(700.0)
+            .center()
+            .face(&widget.font);
+        let place = Rect::new(cx - radius, cy - radius * 0.5, radius * 2.0, radius);
+        ui.p.text(&text, place, style, p.on_surface);
+        return;
+    }
     // The time beside the rings.
     let x = cx + radius + radius * 0.3;
     let w = r.right() - x;
     if w > 20.0 {
-        let date = date(ui, widget, "ddd d");
         let size = (r.h * 0.36).min(w * 0.5);
-        let top = r.y + (r.h - size * 2.1 - if date.is_some() { size * 0.45 } else { 0.0 }) / 2.0;
+        let top = r.y + (r.h - size * 2.1) / 2.0;
         let style = TextStyle::new(size).weight(700.0).face(&widget.font);
         ui.p.text(
             &c.hour_text(twelve(ui)),
@@ -493,14 +502,6 @@ fn rings(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
             style,
             main,
         );
-        if let Some(date) = date {
-            ui.p.text(
-                &date,
-                Rect::new(x, top + size * 2.1, w, size * 0.45),
-                TextStyle::new(size * 0.3).weight(700.0),
-                p.tertiary,
-            );
-        }
     }
 }
 
@@ -549,12 +550,10 @@ fn dots(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
     let colons = text.len() / 2 - 1;
     // Columns: 5 a digit, 1 between digits, 3 for each colon.
     let columns = text.len() * 5 + (text.len() - 1) + colons * 2;
-    let date = date(ui, widget, "ddd d MMM").map(|d| d.to_uppercase());
-    let date_h = if date.is_some() { r.h * 0.16 } else { 0.0 };
-    let step = (r.w / columns as f32).min((r.h - date_h) / 7.6);
+    let step = (r.w / columns as f32).min(r.h / 7.6);
     let dot = step * 0.36;
     let width = step * columns as f32;
-    let top = r.y + (r.h - date_h - step * 7.0) / 2.0;
+    let top = r.y + (r.h - step * 7.0) / 2.0;
     let mut x = r.x + (r.w - width) / 2.0 + step / 2.0;
     let off = p.on_surface.with_alpha(0.07);
     for (i, digit) in text.iter().enumerate() {
@@ -577,20 +576,6 @@ fn dots(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
             x += step * 2.0;
         }
     }
-    if let Some(date) = date {
-        // Letters made of dots, like the digits.
-        let at = Rect::new(r.x, top + step * 7.3, r.w, date_h);
-        let style = TextStyle::new(date_h * 0.62).weight(800.0).center();
-        ui.p.text(&date, at, style, p.on_surface.with_alpha(0.06));
-        ui.p.text_outline(
-            &date,
-            at,
-            style,
-            (date_h * 0.06).clamp(1.2, 2.6),
-            p.on_surface,
-            true,
-        );
-    }
 }
 
 // ---- orbit ---------------------------------------------------------------
@@ -611,11 +596,14 @@ fn orbit(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         &[(0.0, main.with_alpha(0.55)), (1.0, main.with_alpha(0.0))],
     );
     ui.p.circle(cx, cy, side * 0.05, mix(main, white(1.0), 0.35));
-    let mut planets = vec![
-        (hours / 12.0, side * 0.22, main, side * 0.045),
-        (minutes / 60.0, side * 0.34, p.tertiary, side * 0.035),
-    ];
-    if widget.shows("seconds") {
+    let mut planets = Vec::new();
+    if widget.piece != 2 {
+        planets.push((hours / 12.0, side * 0.22, main, side * 0.045));
+    }
+    if widget.piece != 1 {
+        planets.push((minutes / 60.0, side * 0.34, p.tertiary, side * 0.035));
+    }
+    if widget.shows("seconds") && widget.piece != 1 {
         planets.push((seconds / 60.0, side * 0.45, p.secondary, side * 0.022));
     }
     for (turn, reach, colour, size) in planets {
@@ -635,20 +623,17 @@ fn orbit(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
     }
     // The time, small, in a corner.
     let size = side * 0.1;
+    let time = match widget.piece {
+        1 => c.hour_text(twelve(ui)),
+        2 => format!("{:02}", c.minute),
+        _ => format!("{}:{:02}", c.hour_text(twelve(ui)), c.minute),
+    };
     ui.p.text(
-        &format!("{}:{:02}", c.hour_text(twelve(ui)), c.minute),
+        &time,
         Rect::new(r.x, r.y, r.w, size * 1.3),
         TextStyle::new(size).weight(650.0).face(&widget.font),
         p.on_surface,
     );
-    if let Some(date) = date(ui, widget, "ddd d") {
-        ui.p.text(
-            &date,
-            Rect::new(r.x, r.y + size * 1.3, r.w, size),
-            TextStyle::new(size * 0.6).weight(600.0),
-            main,
-        );
-    }
 }
 
 // ---- gradient ------------------------------------------------------------
@@ -657,15 +642,8 @@ fn gradient(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
     let c = ui.state.clock;
     let p = *ui.pal;
     let time = time_text(ui, widget, &c);
-    let date = date(ui, widget, "dddd, d MMMM");
-    let date_h = if date.is_some() { r.h * 0.17 } else { 0.0 };
     let size = (r.h * 0.62).min(r.w / (time.len() as f32 * 0.6));
-    let at = Rect::new(
-        r.x,
-        r.y + (r.h - date_h - size * 1.15) / 2.0,
-        r.w,
-        size * 1.15,
-    );
+    let at = Rect::new(r.x, r.y + (r.h - size * 1.15) / 2.0, r.w, size * 1.15);
     ui.p.text_gradient(
         &time,
         at,
@@ -676,15 +654,6 @@ fn gradient(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         main,
         p.tertiary,
     );
-    if let Some(date) = date {
-        ui.p.text_gradient(
-            &date,
-            Rect::new(r.x, at.bottom(), r.w, date_h),
-            TextStyle::new(date_h * 0.6).weight(800.0).center(),
-            main,
-            p.tertiary,
-        );
-    }
 }
 
 // ---- lcd -----------------------------------------------------------------
@@ -712,48 +681,27 @@ fn lcd(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
     ui.p.text(&ghost, at, style, main.with_alpha(0.1));
     ui.p.text(&time, at.offset(0.0, 1.5), style, main.with_alpha(0.3));
     ui.p.text(&time, at, style, mix(main, white(1.0), 0.25));
-    let small = TextStyle::new(panel.h * 0.11).weight(700.0);
-    let label = Rect::new(
-        panel.x + panel.h * 0.12,
-        panel.y + panel.h * 0.06,
-        panel.w,
-        panel.h * 0.16,
-    );
-    if twelve(ui) {
-        ui.p.text(if c.hour < 12 { "AM" } else { "PM" }, label, small, main);
-    }
-    if widget.shows("date") {
-        let day = format_date(c.year, c.month, c.day, "ddd d").to_uppercase();
-        let (w, _) = ui.p.measure(&day, small);
-        ui.p.text(
-            &day,
-            Rect::new(
-                panel.right() - panel.h * 0.12 - w,
-                label.y,
-                w + 2.0,
-                label.h,
-            ),
-            small,
-            main,
+    // With the time apart, it goes with the hours.
+    if twelve(ui) && widget.piece != 2 {
+        let small = TextStyle::new(panel.h * 0.11).weight(700.0);
+        let label = Rect::new(
+            panel.x + panel.h * 0.12,
+            panel.y + panel.h * 0.06,
+            panel.w,
+            panel.h * 0.16,
         );
+        ui.p.text(if c.hour < 12 { "AM" } else { "PM" }, label, small, main);
     }
 }
 
 // ---- outline -------------------------------------------------------------
 
-/// Hollow numbers: only their edges, in white, and the date the same way.
+/// Hollow numbers: only their edges, in white.
 fn outline(ui: &mut Ui, widget: &Widget, r: Rect, _main: Color) {
     let c = ui.state.clock;
     let time = time_text(ui, widget, &c);
-    let date = date(ui, widget, "dddd, d MMMM");
-    let date_h = if date.is_some() { r.h * 0.18 } else { 0.0 };
     let size = (r.h * 0.62).min(r.w / (time.len() as f32 * 0.6));
-    let at = Rect::new(
-        r.x,
-        r.y + (r.h - date_h - size * 1.15) / 2.0,
-        r.w,
-        size * 1.15,
-    );
+    let at = Rect::new(r.x, r.y + (r.h - size * 1.15) / 2.0, r.w, size * 1.15);
     let style = TextStyle::new(size)
         .weight(800.0)
         .center()
@@ -762,13 +710,6 @@ fn outline(ui: &mut Ui, widget: &Widget, r: Rect, _main: Color) {
     // A soft dark edge behind the white one, so it reads on light walls.
     ui.p.text_outline(&time, at, style, width * 2.6, black(0.22), false);
     ui.p.text_outline(&time, at, style, width, white(1.0), false);
-    if let Some(date) = date {
-        let at = Rect::new(r.x, at.bottom(), r.w, date_h);
-        let style = TextStyle::new(date_h * 0.62).weight(800.0).center();
-        let width = (width * 0.5).max(1.0);
-        ui.p.text_outline(&date, at, style, width * 2.6, black(0.22), false);
-        ui.p.text_outline(&date, at, style, width, white(1.0), false);
-    }
 }
 
 // ---- liquid --------------------------------------------------------------
@@ -778,8 +719,6 @@ fn outline(ui: &mut Ui, widget: &Widget, r: Rect, _main: Color) {
 pub fn liquid(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
     let c = ui.state.clock;
     let time = time_text(ui, widget, &c);
-    let date = date(ui, widget, "dddd, d MMMM");
-    let date_h = if date.is_some() { r.h * 0.17 } else { 0.0 };
     let style = |size: f32| {
         TextStyle::new(size)
             .weight(850.0)
@@ -787,9 +726,9 @@ pub fn liquid(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
             .face(&widget.font)
     };
     let (wide, _) = ui.p.measure(&time, style(100.0));
-    let size = ((r.h - date_h) * 0.86).min(r.w * 96.0 / wide.max(1.0));
+    let size = (r.h * 0.86).min(r.w * 96.0 / wide.max(1.0));
     let height = size * 1.15;
-    let at = Rect::new(r.x, r.y + (r.h - date_h - height) / 2.0, r.w, height);
+    let at = Rect::new(r.x, r.y + (r.h - height) / 2.0, r.w, height);
     // Seen through a lens: slightly larger, about the middle.
     let (cx, cy) = at.center();
     let zoom = 1.08;
@@ -807,12 +746,6 @@ pub fn liquid(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
         (key, &**image, seen)
     });
     ui.p.text_glass(&time, at, style(size), size, wall);
-    if let Some(date) = date {
-        let at = Rect::new(r.x, at.bottom(), r.w, date_h);
-        let style = TextStyle::new(date_h * 0.62).weight(700.0).center();
-        ui.p.text(&date, at.offset(0.0, 1.5), style, black(0.4));
-        ui.p.text(&date, at, style, white(0.92));
-    }
 }
 
 // ---- depth ---------------------------------------------------------------
@@ -822,8 +755,6 @@ pub fn liquid(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
 pub fn huge(ui: &mut Ui, widget: &Widget, r: Rect, ink: Color) -> Rect {
     let c = ui.state.clock;
     let time = time_text(ui, widget, &c);
-    let date = date(ui, widget, "dddd, d MMMM");
-    let date_h = if date.is_some() { r.h * 0.14 } else { 0.0 };
     // As large as the place lets it, whatever the font's width.
     let style = |size: f32| {
         TextStyle::new(size)
@@ -832,68 +763,64 @@ pub fn huge(ui: &mut Ui, widget: &Widget, r: Rect, ink: Color) -> Rect {
             .face(&widget.font)
     };
     let (wide, _) = ui.p.measure(&time, style(100.0));
-    let size = ((r.h - date_h) * 0.95).min(r.w * 97.0 / wide.max(1.0));
+    let size = (r.h * 0.95).min(r.w * 97.0 / wide.max(1.0));
     let style = style(size);
     let height = size * 1.1;
-    let top = r.y + (r.h - date_h - height) / 2.0;
-    let digits = Rect::new(r.x, top + date_h, r.w, height);
+    let digits = Rect::new(r.x, r.y + (r.h - height) / 2.0, r.w, height);
     ui.p.text_gradient(&time, digits, style, ink, ink.with_alpha(0.82));
-    // The date stays in front, where it reads.
-    if let Some(date) = date {
-        let at = Rect::new(r.x, top, r.w, date_h);
-        let style = TextStyle::new(date_h * 0.62).weight(700.0).center();
-        let shade = Rect::new(at.x, at.y + 1.5, at.w, at.h);
-        ui.p.text(&date, shade, style, black(0.35));
-        ui.p.text(&date, at, style, ink);
-    }
     digits
 }
 
-/// The date of a clock (which is at `r`) on its own: where it goes within
-/// `safe`, and what it says.
-fn free_date(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect, safe: Rect) -> (Rect, String) {
-    let text = date(ui, widget, "dddd, d MMMM").unwrap_or_default();
-    let size = widget.date_size;
-    let style = TextStyle::new(size).weight(700.0);
-    let w = (ui.p.measure(&text, style).0 + size).min(safe.w);
-    let h = size * 1.5;
-    let (x, y) = if widget.date_x < 0.0 || widget.date_y < 0.0 {
-        (r.center().0 - w / 2.0, r.bottom() + 4.0)
-    } else {
-        (
-            bounds.x + widget.date_x * bounds.w,
-            bounds.y + widget.date_y * bounds.h,
-        )
+/// The date widget: the day in words, as large as its place lets it.
+pub fn date_widget(ui: &mut Ui, widget: &Widget, r: Rect, ink: Color) {
+    let c = ui.state.clock;
+    let text = capitalized(&format_date(c.year, c.month, c.day, "dddd, d MMMM"));
+    let style = |size: f32| {
+        TextStyle::new(size)
+            .weight(700.0)
+            .center()
+            .face(&widget.font)
     };
-    let place = Rect::new(
-        x.clamp(safe.x, (safe.right() - w).max(safe.x)),
-        y.clamp(safe.y, (safe.bottom() - h).max(safe.y)),
-        w,
-        h,
-    );
-    (place, text)
+    let (wide, _) = ui.p.measure(&text, style(100.0));
+    let size = (r.h * 0.62).min(r.w * 96.0 / wide.max(1.0)).max(6.0);
+    let shade = Rect::new(r.x, r.y + size * 0.06, r.w, r.h);
+    ui.p.text(&text, shade, style(size), black(0.35));
+    ui.p.text(&text, r, style(size), ink);
 }
 
-/// Draws a clock's date on its own, always in front. Returns where it went.
-pub fn draw_free_date(
-    ui: &mut Ui,
-    widget: &Widget,
-    r: Rect,
-    bounds: Rect,
-    safe: Rect,
-    ink: Color,
-) -> Rect {
-    let (at, text) = free_date(ui, widget, r, bounds, safe);
-    let style = TextStyle::new(widget.date_size).weight(700.0).center();
-    let shade = Rect::new(at.x, at.y + 1.5, at.w, at.h);
-    ui.p.text(&text, shade, style, black(0.35));
-    ui.p.text(&text, at, style, ink);
-    at
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_split_clock_shows_its_hours_or_its_minutes() {
+        let c = Clock {
+            hour: 15,
+            minute: 7,
+            second: 9,
+            ..Clock::default()
+        };
+        let piece = |piece: u8, seconds: bool| {
+            let mut w = Widget {
+                kind: "clock".into(),
+                piece,
+                ..Widget::default()
+            };
+            w.set_part("seconds", seconds);
+            piece_text(&w, &c, false)
+        };
+        assert_eq!(piece(0, false), None);
+        assert_eq!(piece(1, false).as_deref(), Some("15"));
+        assert_eq!(piece(2, false).as_deref(), Some("07"));
+        assert_eq!(piece(2, true).as_deref(), Some("07:09"));
+    }
 
     /// The phrase the lit letters spell, word by word.
     fn phrase(grid: &[&str; 10], lit: &[(usize, usize, usize)]) -> String {
@@ -907,6 +834,32 @@ mod tests {
             .map(|(_, _, w)| w)
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    #[test]
+    fn words_split_into_the_hour_and_the_minutes() {
+        let say = |spanish: bool, piece: u8, h, m| {
+            let (grid, mut lit) = if spanish {
+                (&GRID_ES, lit_es(h, m))
+            } else {
+                (&GRID_EN, lit_en(h, m))
+            };
+            lit.retain(|&word| tells_minutes(spanish, word) == (piece == 2));
+            let rows = rows_of(spanish, piece);
+            assert!(lit.iter().all(|(row, ..)| rows.contains(row)));
+            phrase(grid, &lit)
+        };
+        assert_eq!(say(true, 1, 12, 47), "ES LA UNA");
+        assert_eq!(say(true, 2, 12, 47), "MENOS CUARTO");
+        assert_eq!(say(true, 1, 12, 5), "SON LAS DOCE");
+        assert_eq!(say(false, 1, 9, 25), "IT IS NINE");
+        assert_eq!(say(false, 2, 9, 25), "TWENTY FIVE PAST");
+        for (h, m) in (0..24).flat_map(|h| (0..60).map(move |m| (h, m))) {
+            for spanish in [true, false] {
+                assert!(!say(spanish, 1, h, m).is_empty());
+                assert_eq!(say(spanish, 2, h, m).is_empty(), m < 5);
+            }
+        }
     }
 
     #[test]

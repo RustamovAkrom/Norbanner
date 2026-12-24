@@ -15,7 +15,7 @@ use windows::{
             CoUninitialize,
         },
         UI::{
-            Shell::{DesktopWallpaper, IDesktopWallpaper},
+            Shell::{DESKTOP_WALLPAPER_POSITION, DesktopWallpaper, IDesktopWallpaper},
             WindowsAndMessaging::{
                 SPI_SETDESKWALLPAPER, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SystemParametersInfoW,
             },
@@ -50,9 +50,9 @@ static CATALOG: [Wallpaper; 6] = [
 static APPLYING: AtomicBool = AtomicBool::new(false);
 static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
-struct ApplyGuard;
+pub struct ApplyGuard;
 impl ApplyGuard {
-    fn acquire() -> Result<Self, String> {
+    pub fn acquire() -> Result<Self, String> {
         APPLYING
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| Self)
@@ -65,9 +65,9 @@ impl Drop for ApplyGuard {
     }
 }
 
-struct Apartment(bool);
+pub struct Apartment(bool);
 impl Apartment {
-    fn new() -> Result<Self, String> {
+    pub fn new() -> Result<Self, String> {
         let status = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         if status.is_err() && status != RPC_E_CHANGED_MODE {
             return Err(status.to_string());
@@ -255,20 +255,111 @@ pub async fn clear_wallpaper() -> Result<(), String> {
     let guard = ApplyGuard::acquire()?;
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        let mut empty = [0u16];
-        // SAFETY: An empty, null-terminated image path and documented flags.
-        unsafe {
-            SystemParametersInfoW(
-                SPI_SETDESKWALLPAPER,
-                0,
-                Some(empty.as_mut_ptr().cast()),
-                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
-            )
-        }
-        .map_err(|error| error.to_string())
+        clear()
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn clear() -> Result<(), String> {
+    let mut empty = [0u16];
+    // SAFETY: An empty, null-terminated image path and documented flags.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_SETDESKWALLPAPER,
+            0,
+            Some(empty.as_mut_ptr().cast()),
+            SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+        )
+    }
+    .map_err(|error| error.to_string())
+}
+
+/// What Windows shows on the desktop.
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Shown {
+    /// The picture of every screen; empty for a plain colour.
+    pub all: String,
+    /// The screens (as Windows names them) with one of their own.
+    pub screens: Vec<(String, String)>,
+    /// How it is fitted to them.
+    pub fit: Option<i32>,
+}
+
+/// How Windows fits its wallpaper to the screens.
+pub fn fit() -> Option<i32> {
+    // SAFETY: A read-only call on the shell's own object.
+    with_desktop(|desktop| unsafe { desktop.GetPosition() }.map_err(|error| error.to_string()))
+        .ok()
+        .map(|position| position.0)
+}
+
+/// What Windows shows now, to put it back with [`show`]. A picture whose
+/// file is gone is copied to `folder`: Windows would forget it.
+pub fn shown(folder: &Path) -> Result<Shown, String> {
+    let Some(path) = norbanner_shell::wallpaper::current() else {
+        return Ok(Shown {
+            fit: fit(),
+            ..Shown::default()
+        });
+    };
+    let all = if path.extension().is_some() {
+        path
+    } else {
+        fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        // Of its own time: the last one may be what is shown.
+        let stamp = std::time::UNIX_EPOCH
+            .elapsed()
+            .map_or(0, |time| time.as_millis());
+        let copy = folder.join(format!("before-{stamp}.jpg"));
+        fs::copy(path, &copy).map_err(|error| error.to_string())?;
+        copy
+    };
+    let all = all.to_string_lossy().into_owned();
+    // SAFETY: Read-only calls; each returned string is freed by `Text`.
+    let screens = with_desktop(|desktop| unsafe {
+        let count = desktop
+            .GetMonitorDevicePathCount()
+            .map_err(|error| error.to_string())?;
+        Ok((0..count)
+            .filter_map(|n| {
+                let screen = Text(desktop.GetMonitorDevicePathAt(n).ok()?);
+                let path = Text(desktop.GetWallpaper(PCWSTR(screen.0.0)).ok()?);
+                Some((screen.0.to_string().ok()?, path.0.to_string().ok()?))
+            })
+            .filter(|(_, path)| !path.eq_ignore_ascii_case(&all) && Path::new(path).is_file())
+            .collect())
+    })
+    .unwrap_or_default();
+    Ok(Shown {
+        all,
+        screens,
+        fit: fit(),
+    })
+}
+
+pub fn show(shown: &Shown) -> Result<(), String> {
+    if shown.all.is_empty() {
+        return clear();
+    }
+    with_desktop(|desktop| {
+        let path = HSTRING::from(shown.all.as_str());
+        // SAFETY: Documented calls with strings that outlive them.
+        unsafe {
+            if let Some(fit @ 0..=5) = shown.fit {
+                let _ = desktop.SetPosition(DESKTOP_WALLPAPER_POSITION(fit));
+            }
+            // NULL selects all monitors.
+            desktop
+                .SetWallpaper(PCWSTR::null(), &path)
+                .map_err(|error| error.to_string())?;
+            for (screen, path) in &shown.screens {
+                // A screen may be unplugged by now.
+                let _ = desktop.SetWallpaper(&HSTRING::from(screen), &HSTRING::from(path));
+            }
+        }
+        Ok(())
+    })
 }
 
 fn is_image_file(path: &Path) -> bool {

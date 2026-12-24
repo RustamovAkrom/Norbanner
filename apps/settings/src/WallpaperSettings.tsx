@@ -1,10 +1,86 @@
 import { useEffect, useState } from "react";
 import { Card, Row, Segmented, Toggle } from "./controls";
 import { ColourPicker } from "./ColourEditor";
-import { pickAnimation, pickFolder, wallpaperFolder, type Config, type Patch, type WallpaperFolder } from "./config";
+import { canUndoSetup, loadSetup, pickAnimation, pickFolder, pickSetup, saveSetup, undoSetup, wallpaperFolder, type Config, type Patch, type SetupInfo, type WallpaperFolder } from "./config";
 import type { Texts } from "./i18n";
 
 interface Props { t: Texts; config: Config; change: (patch: Patch<Config>) => void }
+
+interface SetupProps {
+  t: Texts;
+  /** Saves what was just changed, before the setup is read or replaced. */
+  settle: () => Promise<void>;
+  /** Another setup is in place. */
+  onLoaded: (config: Config) => void;
+}
+
+/** The whole setup in one file: to keep it, or take it to another computer. */
+export function SetupCard({ t, settle, onLoaded }: SetupProps) {
+  const [busy, setBusy] = useState(false);
+  const [found, setFound] = useState<SetupInfo | null>(null);
+  const [undo, setUndo] = useState(false);
+  const [said, setSaid] = useState<{ text: string; failed?: boolean }>({ text: "" });
+  useEffect(() => { canUndoSetup().then(setUndo).catch(() => {}); }, []);
+
+  const run = async (action: () => Promise<string>) => {
+    setBusy(true);
+    setSaid({ text: "" });
+    try {
+      setSaid({ text: await action() });
+    } catch (e) {
+      setSaid({ failed: true, text: String(e) === "newer" ? t.setupNewer : t.setupError.replace("{error}", String(e)) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = () => run(async () => {
+    await settle();
+    const saved = await saveSetup(t.setupFiles, t.setupName);
+    if (!saved) return "";
+    return [t.setupSaved.replace("{path}", saved.path), saved.engine ? t.setupEngine : ""].join(" ");
+  });
+  const choose = () => run(async () => { setFound(await pickSetup(t.setupFiles)); return ""; });
+  const load = ({ path }: SetupInfo) => run(async () => {
+    await settle();
+    const { config, missingFonts, leftOut } = await loadSetup(path);
+    setFound(null);
+    setUndo(true);
+    onLoaded(config);
+    return [
+      t.setupLoaded,
+      leftOut ? t.setupLeftOut.replace("{count}", String(leftOut)) : "",
+      missingFonts.length ? t.setupFonts.replace("{fonts}", missingFonts.join(", ")) : "",
+    ].join(" ");
+  });
+  const goBack = () => run(async () => {
+    await settle();
+    onLoaded(await undoSetup());
+    setUndo(false);
+    return t.setupUndone;
+  });
+
+  const summary = found && [
+    fileName(found.path),
+    found.moves ? t.setupHasVideo : found.wallpaper ? t.setupHasPicture : "",
+    t.setupHasWidgets.replace("{count}", String(found.widgets)),
+    found.screens.map((s) => s.replace(/x/g, "×").replace(/\+/g, " + ")).join(", "),
+  ].filter(Boolean).join(" · ");
+  return <Card id="wallpaper-setup" title={t.setup} hint={t.setupHint}>
+    <div className="folder-status" data-kind={said.failed ? "missing" : undefined} role="status">
+      {busy ? t.setupBusy : found && !said.failed ? <><strong>{summary}</strong><br />{t.setupAsk}</> : said.text.trim() || t.setupPrivacy}
+    </div>
+    <div className="folder-actions">
+      {found ? <>
+        <button type="button" className="text-link" disabled={busy} onClick={() => setFound(null)}>{t.setupCancel}</button>
+        <button type="button" className="tonal-button" disabled={busy} onClick={() => void load(found)}>{t.setupLoad}</button>
+      </> : <>
+        {undo ? <button type="button" className="text-link" disabled={busy} onClick={() => void goBack()}>{t.setupUndo}</button> : null}
+        <button type="button" className="tonal-button" disabled={busy} onClick={() => void choose()}>{t.setupChoose}</button>
+        <button type="button" className="tonal-button" disabled={busy} onClick={() => void save()}>{t.setupSave}</button>
+      </>}
+    </div>
+  </Card>;
+}
 
 /** The video or GIF the desktop plays: chosen by hand, one thing at a time
  * with the picture. */

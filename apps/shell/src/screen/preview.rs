@@ -385,18 +385,13 @@ fn depth_clock() -> Result<()> {
     };
     let behind = norbanner_config::Widget {
         depth: true,
-        date_free: true,
-        date_x: 0.1,
-        date_y: 0.6,
-        date_size: 34.0,
         ..outline.clone()
     };
     let apart = norbanner_config::Widget {
         x: 0.01,
         width: 300.0,
         height: 150.0,
-        date_x: -1.0,
-        date_size: 22.0,
+        split: true,
         ..behind.clone()
     };
     let editor = widgets::DeskView {
@@ -413,13 +408,46 @@ fn depth_clock() -> Result<()> {
         panel_scroll: 60.0,
         ..editor
     };
-    for (name, widget, view, (w, h)) in [
-        ("depth", &clock, widgets::DeskView::default(), (w, h)),
-        ("edit-panel", &outline, editor, (1366, 768)),
-        ("edit-list", &clock, list, (1366, 768)),
-        ("edit-depth", &behind, editor, (1366, 768)),
-        ("edit-apart", &apart, editor, (1366, 768)),
-        ("edit-small", &outline, small, (900, 560)),
+    // Every style with its hours and minutes apart, in a grid.
+    let styles = norbanner_config::WIDGET_STYLES
+        .iter()
+        .find(|(kind, _)| *kind == "clock")
+        .map_or(&[][..], |(_, styles)| *styles);
+    let split: Vec<_> = styles
+        .iter()
+        .enumerate()
+        .map(|(n, style)| {
+            let x = (n % 3) as f32 * 450.0 + 10.0;
+            let y = (n / 3) as f32 * 200.0 + 10.0;
+            norbanner_config::Widget {
+                kind: "clock".into(),
+                style: (*style).into(),
+                split: true,
+                background: "none".into(),
+                x: x / 1366.0,
+                y: y / 1020.0,
+                width: 215.0,
+                height: 190.0,
+                minutes_x: (x + 220.0) / 1366.0,
+                minutes_y: y / 1020.0,
+                ..Default::default()
+            }
+        })
+        .collect();
+    let one = std::slice::from_ref;
+    for (name, list, view, (w, h)) in [
+        (
+            "split",
+            split.as_slice(),
+            widgets::DeskView::default(),
+            (1366, 1020),
+        ),
+        ("depth", one(&clock), widgets::DeskView::default(), (w, h)),
+        ("edit-panel", one(&outline), editor, (1366, 768)),
+        ("edit-list", one(&clock), list, (1366, 768)),
+        ("edit-depth", one(&behind), editor, (1366, 768)),
+        ("edit-apart", one(&apart), editor, (1366, 768)),
+        ("edit-small", one(&outline), small, (900, 560)),
     ] {
         let rect = RECT {
             left: -20_000,
@@ -457,7 +485,7 @@ fn depth_clock() -> Result<()> {
                 palettes: (palette, palette, true),
             };
             let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
-            widgets::draw(&mut ui, bounds, std::slice::from_ref(widget), view, extras);
+            widgets::draw(&mut ui, bounds, list, view, extras);
         })?;
         // The frame drawn is the other buffer now.
         gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;

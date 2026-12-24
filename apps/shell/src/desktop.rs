@@ -46,9 +46,9 @@ use crate::{
 pub enum Grab {
     Move,
     Resize,
-    /// A clock's date, apart from it: moved, and sized.
-    Date,
-    DateSize,
+    /// A clock's minutes, apart from its hours: moved, and sized.
+    Minutes,
+    MinutesSize,
     /// Picks its colour on the wheel, at this brightness.
     Wheel(f32),
     /// Picks its colour's brightness, with its hue and saturation.

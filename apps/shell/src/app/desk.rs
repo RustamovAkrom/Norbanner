@@ -60,6 +60,7 @@ const WIDGET_GLYPHS: [char; widgets::KINDS.len()] = [
     crate::icons::TERMINAL,
     crate::icons::GRAPHIC_EQ,
     crate::icons::MOOD,
+    crate::icons::APPS,
 ];
 
 /// Vertical tilt presets of the widget menu: degrees and their words.
@@ -762,7 +763,7 @@ impl App {
                 needs |= match widget.kind.as_str() {
                     "clock" => widget.shows("seconds") || clock_minute_changed,
                     "music" => playing,
-                    "calendar" => clock_minute_changed,
+                    "calendar" | "date" => clock_minute_changed,
                     "claude" => clock_minute_changed && self.state.claude_quota.is_some(),
                     "system" => {
                         sample = true;
@@ -1250,36 +1251,39 @@ impl App {
                 widget.height =
                     snap(drag.start.h + dy).clamp(min_h, (safe.bottom() - drag.start.y).max(min_h));
             }
-            Grab::Date => {
+            Grab::Minutes => {
                 let x = snap(drag.start.x + dx)
                     .clamp(safe.x, (safe.right() - drag.start.w).max(safe.x));
                 let y = snap(drag.start.y + dy)
                     .clamp(safe.y, (safe.bottom() - drag.start.h).max(safe.y));
-                widget.date_x = x / bounds.w;
-                widget.date_y = y / bounds.h;
+                widget.minutes_x = x / bounds.w;
+                widget.minutes_y = y / bounds.h;
             }
-            Grab::DateSize => {
+            Grab::MinutesSize => {
                 // Its corner stays where it is.
-                widget.date_x = drag.start.x / bounds.w;
-                widget.date_y = drag.start.y / bounds.h;
-                widget.date_size = ((drag.start.h + dy) / 1.5).clamp(10.0, 160.0);
+                widget.minutes_x = drag.start.x / bounds.w;
+                widget.minutes_y = drag.start.y / bounds.h;
+                widget.minutes_w =
+                    snap(drag.start.w + dx).clamp(60.0, (safe.right() - drag.start.x).max(60.0));
+                widget.minutes_h =
+                    snap(drag.start.h + dy).clamp(40.0, (safe.bottom() - drag.start.y).max(40.0));
             }
             Grab::Wheel(_) | Grab::Shade(..) => {}
         }
         self.desks[i].dirty = true;
     }
 
-    /// What a press at `at` takes hold of on a widget, or on its date when
-    /// `r`, the place pressed, is the date's own.
+    /// What a press at `at` takes hold of on a widget, or on a clock's
+    /// minutes when `r`, the place pressed, is theirs.
     fn grab_at(&self, i: usize, widget: usize, r: Rect, at: (f32, f32)) -> Grab {
         let whole = self.desks[i].placed.iter().find(|(n, _)| *n == widget);
-        let date = whole.is_some_and(|(_, first)| *first != r);
+        let minutes = whole.is_some_and(|(_, first)| *first != r);
         let grip = self.desk_editing && widgets::grip(r).contains(at.0, at.1);
-        match (date, grip) {
+        match (minutes, grip) {
             (false, false) => Grab::Move,
             (false, true) => Grab::Resize,
-            (true, false) => Grab::Date,
-            (true, true) => Grab::DateSize,
+            (true, false) => Grab::Minutes,
+            (true, true) => Grab::MinutesSize,
         }
     }
 
@@ -1642,8 +1646,8 @@ impl App {
                 crate::icons::BRUSH,
             ));
         }
-        if widget.kind == "clock" && widget.shows("date") {
-            entries.push(Entry::Check(6, word("date_free").into(), widget.date_free));
+        if widget.kind == "clock" {
+            entries.push(Entry::Check(10, word("clock_split").into(), widget.split));
         }
         if !parts.is_empty() {
             entries.push(Entry::SubIcon(
@@ -1676,7 +1680,7 @@ impl App {
                 .map(|(n, b)| Entry::Check(400 + n as u32, word(b).into(), widget.background == *b))
                 .collect(),
         ));
-        if matches!(widget.kind.as_str(), "clock" | "lyrics") {
+        if matches!(widget.kind.as_str(), "clock" | "lyrics" | "date") {
             let mut fonts = vec![Entry::Check(
                 600,
                 word("font_theme").into(),
@@ -1809,7 +1813,7 @@ impl App {
             2 => self.perform(Action::Desk(Desk::Remove(index))),
             4 => self.perform(Action::Desk(Desk::NotesFolder)),
             5 => self.perform(Action::Desk(Desk::ToggleDepth(index))),
-            6 => self.perform(Action::Desk(Desk::ToggleDate(index))),
+            10 => self.perform(Action::Desk(Desk::ToggleSplit(index))),
             9 => self.perform(Action::Desk(Desk::DepthByHand(true))),
             7 | 8 => {
                 // Just over (or under) every widget it touches.
@@ -1918,6 +1922,7 @@ impl App {
             "Claude",
             word("visualizer"),
             word("bongo"),
+            word("w_date"),
         ];
         let entries = vec![
             Entry::SubIcon(
@@ -2259,9 +2264,9 @@ impl App {
             }
             // Regions, not orders: see `desk_wheel`.
             Desk::CloseList | Desk::ScrollPanel(_) | Desk::ScrollList(_) => {}
-            Desk::ToggleDate(index) => {
+            Desk::ToggleSplit(index) => {
                 if let Some(w) = self.config.desktop.widgets.get_mut(index) {
-                    w.date_free = !w.date_free;
+                    w.split = !w.split;
                     self.save_desktop();
                 }
             }

@@ -2642,14 +2642,15 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("tilt_y", ["Vertical", "Vertical", "Verticale", "Vertical"]),
     (
-        "date_free",
+        "clock_split",
         [
-            "Move the date",
-            "Mover la fecha",
-            "Déplacer la date",
-            "Mover a data",
+            "Hours and minutes apart",
+            "Separar horas y minutos",
+            "Heures et minutes séparées",
+            "Horas e minutos separados",
         ],
     ),
+    ("w_date", ["Date", "Fecha", "Date", "Data"]),
     (
         "depth_auto",
         ["Automatic", "Automática", "Automatique", "Automática"],
@@ -3101,7 +3102,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
         "visualizer",
         ["Visualizer", "Visualizador", "Visualiseur", "Visualizador"],
     ),
-    ("date", ["Date", "Fecha", "Date", "Data"]),
     ("seconds", ["Seconds", "Segundos", "Secondes", "Segundos"]),
     ("title", ["Title", "Título", "Titre", "Título"]),
     ("artist", ["Artist", "Artista", "Artiste", "Artista"]),
@@ -3327,6 +3327,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "{} · línea por línea",
             "{} · ligne par ligne",
             "{} · linha por linha",
+        ],
+    ),
+    (
+        "lyrics_servers",
+        [
+            "Servers to search",
+            "Servidores donde buscar",
+            "Serveurs où chercher",
+            "Servidores onde procurar",
+        ],
+    ),
+    (
+        "lyrics_all",
+        [
+            "All at once (automatic)",
+            "Todos a la vez (automático)",
+            "Tous à la fois (automatique)",
+            "Todos ao mesmo tempo (automático)",
         ],
     ),
     (
