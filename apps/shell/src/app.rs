@@ -207,6 +207,9 @@ enum Work {
     Corners(Vec<(isize, [[f32; 4]; 4])>),
     /// Pictures of windows for the windows panel.
     Previews(Vec<(isize, Option<IconImage>)>),
+    /// What the pickers on their own thread came back with.
+    FolderPicked(Option<String>),
+    LivePicked(Option<String>),
     /// The desktops' windows for the dashboard, and the wallpaper made small.
     Desktops(Vec<(isize, Option<IconImage>)>, Option<IconImage>),
     /// The apps running in the background, for the tray bubble.
@@ -1277,6 +1280,8 @@ pub struct App {
     desktops_taken: Option<Instant>,
     /// A round of those pictures is still being taken.
     desktops_busy: bool,
+    /// A picker is open on its own thread.
+    picking: bool,
     preview_counter: u64,
     /// Whether the wave timer runs (an island shows a playing song).
     wave_running: bool,
@@ -1537,6 +1542,7 @@ impl App {
             app_key_launch: None,
             desktops_taken: None,
             desktops_busy: false,
+            picking: false,
             preview_counter: 0,
             wave_running: false,
             desktops_watch: RegistryWatch::new(
@@ -3652,10 +3658,9 @@ impl App {
                             // Any program or shortcut (a game's launcher):
                             // it joins the bar's pins, at the end.
                             Some(PIN_SHORTCUT) => {
-                                if let Some(path) = crate::picker::program(
-                                    owner,
-                                    strings::word("pin_shortcut_title"),
-                                ) {
+                                if let Some(path) =
+                                    crate::picker::program(strings::word("pin_shortcut_title"))
+                                {
                                     self.pin_path(&path);
                                 }
                             }
@@ -6202,18 +6207,13 @@ impl App {
                 // The dashboard surface is the visible owner of the picker.
                 // Using the hidden control HWND lets Explorer appear behind
                 // Norbanner's always-on-top monitor surface.
-                let owner = self
-                    .screens
-                    .iter()
-                    .find(|screen| screen.dashboard.wanted)
-                    .map_or(self.control, |screen| screen.hwnd);
-                if let Some(path) = crate::picker::image(owner, "Choose BongoCat image") {
+                if let Some(path) = crate::picker::image("Choose BongoCat image") {
                     self.save_config(|config| config.dashboard.bongo_avatar = path);
                 }
             }
             Action::PickLiveWallpaper => {
                 self.close_keyboard_drawers();
-                self.pick_live_wallpaper(self.control);
+                self.pick_live_wallpaper();
             }
             Action::StopLiveWallpaper => self.stop_live_wallpaper(),
             Action::ToggleMusicWall => {
@@ -6221,7 +6221,7 @@ impl App {
             }
             Action::ChooseWallpaperFolder => {
                 self.close_keyboard_drawers();
-                self.choose_wallpaper_folder(self.control);
+                self.choose_wallpaper_folder();
             }
             Action::ToggleDesktopIcons => {
                 let on = !self.config.desktop.icons;
@@ -7930,6 +7930,13 @@ impl App {
                         }
                     }
                     self.keep_previews(pictures);
+                }
+                Work::FolderPicked(path) => self.wallpaper_folder_picked(path),
+                Work::LivePicked(path) => {
+                    self.picking = false;
+                    if let Some(path) = path {
+                        self.set_wallpaper(PathBuf::from(path));
+                    }
                 }
                 Work::Previews(pictures) => {
                     self.keep_previews(pictures);

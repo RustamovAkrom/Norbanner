@@ -12,7 +12,8 @@ use windows::{
                 IFileOpenDialog, SIGDN_FILESYSPATH,
             },
             WindowsAndMessaging::{
-                HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+                CreateWindowExW, DestroyWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+                SetForegroundWindow, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -23,9 +24,8 @@ use windows::{
 /// and returns its path, or `None` when cancelled. A shortcut is returned
 /// as itself, not what it points to, so its own icon and arguments are
 /// kept. Blocks until the picker closes; needs COM on this thread.
-pub fn program(owner: HWND, title: &str) -> Option<String> {
+pub fn program(title: &str) -> Option<String> {
     pick(
-        owner,
         title,
         w!("Programs and shortcuts"),
         w!("*.exe;*.lnk;*.url;*.bat;*.cmd"),
@@ -34,9 +34,8 @@ pub fn program(owner: HWND, title: &str) -> Option<String> {
 
 /// Asks for a GIF or a video (an animated wallpaper) and returns its path,
 /// or `None` when cancelled. Blocks until the picker closes; needs COM.
-pub fn animation(owner: HWND, title: &str) -> Option<String> {
+pub fn animation(title: &str) -> Option<String> {
     pick(
-        owner,
         title,
         w!("GIF and video"),
         w!("*.gif;*.mp4;*.m4v;*.webm;*.mkv;*.mov;*.wmv;*.avi"),
@@ -44,9 +43,8 @@ pub fn animation(owner: HWND, title: &str) -> Option<String> {
 }
 
 /// Asks for an image to use as the dashboard mascot.
-pub fn image(owner: HWND, title: &str) -> Option<String> {
+pub fn image(title: &str) -> Option<String> {
     pick(
-        owner,
         title,
         w!("Images and GIFs"),
         w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif"),
@@ -55,14 +53,14 @@ pub fn image(owner: HWND, title: &str) -> Option<String> {
 
 /// Asks for a folder and returns its path, or `None` when cancelled. Blocks
 /// until the picker closes; needs COM.
-pub fn folder(owner: HWND, title: &str) -> Option<String> {
+pub fn folder(title: &str) -> Option<String> {
     // SAFETY: A COM call on this (COM) thread.
     let dialog: IFileOpenDialog =
         unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
-    show(&dialog, owner, title, FOS_PICKFOLDERS)
+    show(&dialog, title, FOS_PICKFOLDERS)
 }
 
-fn pick(owner: HWND, title: &str, kind: PCWSTR, spec: PCWSTR) -> Option<String> {
+fn pick(title: &str, kind: PCWSTR, spec: PCWSTR) -> Option<String> {
     // SAFETY: COM calls on this (COM) thread; the filter's strings are
     // constants.
     unsafe {
@@ -73,17 +71,12 @@ fn pick(owner: HWND, title: &str, kind: PCWSTR, spec: PCWSTR) -> Option<String> 
             pszSpec: spec,
         }];
         dialog.SetFileTypes(&filters).ok()?;
-        show(&dialog, owner, title, FOS_FILEMUSTEXIST)
+        show(&dialog, title, FOS_FILEMUSTEXIST)
     }
 }
 
 /// Shows `dialog` and returns the path chosen.
-fn show(
-    dialog: &IFileOpenDialog,
-    owner: HWND,
-    title: &str,
-    extra: FILEOPENDIALOGOPTIONS,
-) -> Option<String> {
+fn show(dialog: &IFileOpenDialog, title: &str, extra: FILEOPENDIALOGOPTIONS) -> Option<String> {
     let title = HSTRING::from(title);
     // SAFETY: COM calls on this (COM) thread; the title outlives them and
     // the returned path is freed with CoTaskMemFree.
@@ -94,35 +87,55 @@ fn show(
             .ok()?;
         dialog.SetTitle(PCWSTR(title.as_ptr())).ok()?;
 
-        // Norbanner's monitor surface is always-on-top and intentionally
-        // does not activate. If it remains topmost, the native Explorer
-        // picker can open behind the dashboard and appear unresponsive.
-        // Temporarily lower the owning surface while the modal picker is open,
-        // then restore its normal z-order even when the user cancels.
-        let _ = SetWindowPos(
-            owner,
-            Some(HWND_NOTOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
-        let shown = dialog.Show(Some(owner));
-        let _ = SetWindowPos(
-            owner,
-            Some(HWND_TOPMOST),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
+        // Norbanner's surfaces are always on top: a picker behind them
+        // cannot be used. It is owned by a window of its own that is on top
+        // too, which carries it above them and in front.
+        let owner = Owner::new()?;
+        let shown = dialog.Show(Some(owner.0));
         shown.ok()?;
         let item = dialog.GetResult().ok()?;
         let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let path = name.to_string().ok();
         CoTaskMemFree(Some(name.0 as _));
         path.filter(|p| !p.is_empty())
+    }
+}
+
+/// An unseen topmost window on this thread, for a picker to belong to.
+struct Owner(HWND);
+
+impl Owner {
+    fn new() -> Option<Self> {
+        // SAFETY: A plain window of a system class, destroyed on this same
+        // thread when dropped.
+        unsafe {
+            // Where the picker opens from: left of and above the middle.
+            let x = GetSystemMetrics(SM_CXSCREEN) / 4;
+            let y = GetSystemMetrics(SM_CYSCREEN) / 6;
+            let window = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                x,
+                y,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )
+            .ok()?;
+            let _ = SetForegroundWindow(window);
+            Some(Self(window))
+        }
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        // SAFETY: Created in `new` on this thread.
+        let _ = unsafe { DestroyWindow(self.0) };
     }
 }
