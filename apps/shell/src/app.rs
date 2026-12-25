@@ -8426,6 +8426,7 @@ impl App {
         let mut wanted_dwell = false;
         let mut wanted_preview_dwell = false;
         let mut wanted_keyboard = false;
+        let mut hovered_tab = None;
         let mut panel_deadline: Option<Instant> = None;
         // While something is carried over the bar only the folders open, to
         // take it.
@@ -8437,6 +8438,29 @@ impl App {
             let p = screen.placements;
             if screen.is_fullscreen {
                 continue;
+            }
+            // A section's tab opens its section once the pointer rests on it,
+            // not while passing over, nor with a button held.
+            let tab = pointer
+                .filter(|_| screen.dashboard.wanted && !mouse_button_held())
+                .and_then(|(x, y)| screen.hit_at(x, y, |k| matches!(k, HitKind::Tab(_))))
+                .and_then(|hit| match hit.kind {
+                    HitKind::Tab(page) => Some(page),
+                    _ => None,
+                })
+                .filter(|page| *page != screen.dash_state.page);
+            match (tab, screen.tab_dwell) {
+                (Some(page), Some((on, since))) if page == on => {
+                    if now.duration_since(since) >= EDGE_DWELL {
+                        hovered_tab = Some(page);
+                        screen.tab_dwell = None;
+                    }
+                }
+                (Some(page), _) => {
+                    screen.tab_dwell = Some((page, now));
+                    wanted_dwell = true;
+                }
+                (None, _) => screen.tab_dwell = None,
             }
             // The corner panels: a still pause on the strip at the corner
             // opens one, and it stays while the pointer is on it.
@@ -8926,6 +8950,9 @@ impl App {
             unsafe {
                 SetTimer(Some(self.control), TIMER_PANEL, wait, None);
             }
+        }
+        if let Some(page) = hovered_tab {
+            self.perform(Action::DashboardPage(page));
         }
         if wanted_dwell {
             // SAFETY: One-shot timer on our window.

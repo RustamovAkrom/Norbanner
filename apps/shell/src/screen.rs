@@ -395,6 +395,8 @@ pub struct Screen {
     pub left_shared: bool,
     /// Since when the pointer rests on the shared edge the sliders use.
     pub osd_dwell: Option<Instant>,
+    /// The section's tab the pointer rests on, and since when.
+    pub tab_dwell: Option<(crate::modules::dashboard::Page, Instant)>,
     /// The app the pointer rests on, and since when, before its windows' card.
     pub preview_dwell: Option<(String, Instant)>,
     pub top_shared: bool,
@@ -652,6 +654,7 @@ impl Screen {
             right_shared: false,
             left_shared: false,
             osd_dwell: None,
+            tab_dwell: None,
             preview_dwell: None,
             top_shared: false,
             bar_width: Anim::new(-1.0),

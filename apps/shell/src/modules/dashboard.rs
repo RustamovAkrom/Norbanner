@@ -20,7 +20,7 @@ use crate::{
     render::paint::TextStyle,
     state::{self, format_date},
     strings::{text, word},
-    ui::{Ctx, Slider, Ui},
+    ui::{Ctx, Hit, HitKind, Slider, Ui},
 };
 use norbanner_core::{calendar, geom::Rect};
 use std::{
@@ -715,6 +715,10 @@ fn tabs(
         );
         let section = page.section();
         let open = page == active;
+        ui.hits.push(Hit {
+            rect: pill,
+            kind: HitKind::Tab(page),
+        });
         if !open {
             ui.button(
                 pill,
