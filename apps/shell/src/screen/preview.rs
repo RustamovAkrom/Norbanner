@@ -1886,6 +1886,24 @@ fn dashboard_pages() -> Result<()> {
         .to_vec(),
         vec![open("C:\\Apps\\Telegram.exe")],
     ];
+    let place = |rect, order| crate::previews::Place {
+        rect,
+        aspect: 16.0 / 9.0,
+        order,
+    };
+    state.desktop_apps[0][1].windows = vec![2];
+    state.desktop_apps[1][0].windows = vec![3];
+    state.places = [
+        (1, place([0.05, 0.08, 0.55, 0.7], 1)),
+        (2, place([0.4, 0.22, 0.56, 0.68], 0)),
+        (3, place([0.2, 0.1, 0.6, 0.8], 0)),
+    ]
+    .into_iter()
+    .collect();
+    state.small_wallpaper = state
+        .wallpaper
+        .as_ref()
+        .map(|(_, image)| (7, image.clone()));
     for dark in [true, false] {
         for page in Page::ALL {
             let mut config = norbanner_config::Config::default();

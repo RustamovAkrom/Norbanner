@@ -165,6 +165,8 @@ const START_GRACE: Duration = Duration::from_millis(600);
 const KEYBOARD_SHOWN: Duration = Duration::from_millis(1600);
 const KEYBOARD_LEFT: Duration = Duration::from_millis(500);
 /// How long that is: longer than crossing to the other monitor takes.
+/// How often the desktops are pictured anew while they show.
+const DESKTOPS_EVERY: Duration = Duration::from_secs(5);
 const EDGE_DWELL: Duration = Duration::from_millis(280);
 /// How long the pointer rests at the sliders' edge before they come out.
 const OSD_DWELL: Duration = Duration::from_millis(400);
@@ -205,6 +207,8 @@ enum Work {
     Corners(Vec<(isize, [[f32; 4]; 4])>),
     /// Pictures of windows for the windows panel.
     Previews(Vec<(isize, Option<IconImage>)>),
+    /// The desktops' windows for the dashboard, and the wallpaper made small.
+    Desktops(Vec<(isize, Option<IconImage>)>, Option<IconImage>),
     /// The apps running in the background, for the tray bubble.
     Tray(Vec<norbanner_shell::tray_apps::TrayApp>),
     /// The apps with sound, for the volume mixer.
@@ -1269,6 +1273,10 @@ pub struct App {
     media: Option<media::Watch>,
     lyrics: Option<crate::lyrics::Fetcher>,
     /// Numbers the window pictures, for their image cache keys.
+    /// When the desktops' pictures were last taken, while they show.
+    desktops_taken: Option<Instant>,
+    /// A round of those pictures is still being taken.
+    desktops_busy: bool,
     preview_counter: u64,
     /// Whether the wave timer runs (an island shows a playing song).
     wave_running: bool,
@@ -1527,6 +1535,8 @@ impl App {
             lyrics: crate::lyrics::Fetcher::start(control, WM_LYRICS),
             lyrics_offsets: std::collections::HashMap::new(),
             app_key_launch: None,
+            desktops_taken: None,
+            desktops_busy: false,
             preview_counter: 0,
             wave_running: false,
             desktops_watch: RegistryWatch::new(
@@ -2515,6 +2525,84 @@ impl App {
                 screen.dirty = true;
             }
         }
+    }
+
+    fn keep_previews(&mut self, pictures: Vec<(isize, Option<IconImage>)>) {
+        for (hwnd, picture) in pictures {
+            let Some(picture) = picture else { continue };
+            self.preview_counter += 1;
+            let key = crate::state::image_key(&format!("preview:{hwnd}:{}", self.preview_counter));
+            if let Some((old, _)) = self.state.previews.insert(hwnd, (key, Arc::new(picture))) {
+                paint::forget_image(old);
+            }
+        }
+        self.mark_all_dirty();
+    }
+
+    /// Whether the dashboard shows the desktops.
+    fn desktops_shown(&self) -> bool {
+        self.screens.iter().any(|screen| {
+            screen.dashboard.wanted
+                && screen.dash_state.page == crate::modules::dashboard::Page::Workspaces
+        })
+    }
+
+    /// Takes pictures of the desktops while the dashboard shows them: at
+    /// once when they come into view, then every few seconds.
+    fn keep_desktop_pictures(&mut self, now: Instant) {
+        if !self.desktops_shown() {
+            self.desktops_taken = None;
+            return;
+        }
+        if self.desktops_busy
+            || self
+                .desktops_taken
+                .is_some_and(|at| now.saturating_duration_since(at) < DESKTOPS_EVERY)
+        {
+            return;
+        }
+        // The wallpaper is read anew each time the desktops come into view.
+        let wallpaper = self.desktops_taken.is_none();
+        self.desktops_taken = Some(now);
+        self.desktops_busy = true;
+        let windows: Vec<isize> = self
+            .state
+            .desktop_apps
+            .iter()
+            .flatten()
+            .flat_map(|app| app.windows.iter().copied())
+            .collect();
+        self.state.places = crate::previews::places(&windows).into_iter().collect();
+        let live = self.config.desktop.live_wallpaper.clone();
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let _ = thread::Builder::new()
+            .name("desktop-pictures".into())
+            .spawn(move || {
+                let wallpaper = wallpaper.then(|| {
+                    let path = if live.is_empty() {
+                        norbanner_shell::wallpaper::current()
+                    } else {
+                        Some(PathBuf::from(live))
+                    };
+                    path.and_then(|path| norbanner_shell::wallpaper::full(&path, 640))
+                });
+                let pictures = windows
+                    .into_iter()
+                    .map(|hwnd| (hwnd, crate::previews::capture(hwnd)))
+                    .collect();
+                let _ = tx.send(Work::Desktops(pictures, wallpaper.flatten()));
+                // SAFETY: As in `start_workers`.
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        Some(HWND(control as *mut _)),
+                        WM_WORKER,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            });
+        self.mark_all_dirty();
     }
 
     /// Takes pictures of `windows` for the windows panel, off the UI thread.
@@ -5359,6 +5447,7 @@ impl App {
                 let now = Instant::now();
                 let visible = self.screens[i].dashboard.wanted;
                 self.screens[i].dash_state.select(page, now);
+                self.keep_desktop_pictures(now);
                 if visible && matches!(page, crate::modules::dashboard::Page::Dashboard) {
                     self.state.usage = self.sampler.sample();
                 }
@@ -7826,21 +7915,24 @@ impl App {
                     self.state.backdrop = Some((next, Arc::new(image)));
                     self.mark_all_dirty();
                 }
-                Work::Previews(pictures) => {
-                    for (hwnd, picture) in pictures {
-                        let Some(picture) = picture else { continue };
+                Work::Desktops(pictures, wallpaper) => {
+                    self.desktops_busy = false;
+                    if let Some(picture) = wallpaper {
                         self.preview_counter += 1;
                         let key = crate::state::image_key(&format!(
-                            "preview:{hwnd}:{}",
+                            "desktop-wall:{}",
                             self.preview_counter
                         ));
                         if let Some((old, _)) =
-                            self.state.previews.insert(hwnd, (key, Arc::new(picture)))
+                            self.state.small_wallpaper.replace((key, Arc::new(picture)))
                         {
                             paint::forget_image(old);
                         }
                     }
-                    self.mark_all_dirty();
+                    self.keep_previews(pictures);
+                }
+                Work::Previews(pictures) => {
+                    self.keep_previews(pictures);
                 }
                 Work::Wifi(mut report) => {
                     let view = &mut self.state.wifi;
@@ -8187,6 +8279,7 @@ impl App {
     /// Once a second: the clock, battery, resources and the config file.
     fn second(&mut self) {
         self.keep_awake_tick(Instant::now());
+        self.keep_desktop_pictures(Instant::now());
         self.keep_idle();
         self.keep_announcements();
         self.timer_tick(Instant::now());
@@ -8976,6 +9069,7 @@ impl App {
                 );
             }
         }
+        self.keep_desktop_pictures(now);
         if let Some(windows) = wanted_previews {
             self.request_previews(windows);
         }

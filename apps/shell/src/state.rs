@@ -320,6 +320,10 @@ pub struct SystemState {
     /// Pictures of windows for the windows panel: the image cache key and
     /// the picture, per window handle.
     pub previews: HashMap<isize, (u64, Arc<IconImage>)>,
+    /// Where windows stand, and the wallpaper made small, for the pictures
+    /// of the desktops in the dashboard.
+    pub places: HashMap<isize, crate::previews::Place>,
+    pub small_wallpaper: Option<(u64, Arc<IconImage>)>,
     /// The playing song's synced lyrics, while the lyrics island is on.
     pub lyrics: Option<LyricsView>,
     /// A synced-lyrics lookup is in progress for the visible player.

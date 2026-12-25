@@ -2044,6 +2044,69 @@ fn workspaces_page(ui: &mut Ui, area: Rect) {
     }
 }
 
+/// The desktop `index` in small: the wallpaper with its windows where they
+/// stand, each a way to it. Returns where the picture ends.
+fn desktop_picture(
+    ui: &mut Ui,
+    inner: Rect,
+    top: f32,
+    index: usize,
+    apps: &[state::DesktopApp],
+) -> f32 {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let mut windows: Vec<(isize, &str, crate::previews::Place)> = apps
+        .iter()
+        .flat_map(|app| {
+            app.windows.iter().filter_map(|hwnd| {
+                let place = *ui.state.places.get(hwnd)?;
+                Some((*hwnd, app.app_id.as_str(), place))
+            })
+        })
+        .collect();
+    // The back one first.
+    windows.sort_by_key(|window| std::cmp::Reverse(window.2.order));
+    let aspect = windows.first().map_or(16.0 / 9.0, |window| window.2.aspect);
+    // Leaves at least half of the card to the names.
+    let h = (inner.w / aspect).min((inner.bottom() - top) * 0.55);
+    if h < 40.0 {
+        return top;
+    }
+    let w = h * aspect;
+    let screen = Rect::new(inner.center().0 - w / 2.0, top, w, h);
+    ui.p.rect(screen, t.rounding.medium, pal.surface_container_highest);
+    if let Some((key, image)) = &ui.state.small_wallpaper {
+        ui.p.image(*key, image, screen, t.rounding.medium);
+    }
+    ui.p.clip(screen);
+    for (hwnd, app_id, place) in windows {
+        let [x, y, ww, wh] = place.rect;
+        let r = Rect::new(screen.x + x * w, screen.y + y * h, ww * w, wh * h);
+        let round = t.rounding.small;
+        if let Some((key, image)) = ui.state.previews.get(&hwnd) {
+            ui.p.image(*key, image, r, round);
+        } else {
+            // It drew nothing of itself: its icon stands for it.
+            ui.p.rect(r, round, pal.surface_container_high);
+            let side = (r.w.min(r.h) * 0.5).min(t.icon.large);
+            let (cx, cy) = r.center();
+            if let Some(image) = ui.state.icons.get(app_id) {
+                let tile = Rect::new(cx - side / 2.0, cy - side / 2.0, side, side);
+                ui.p.image_fit(state::image_key(app_id), &image, tile);
+            }
+        }
+        ui.p.outline(r, round, 1.0, pal.outline.with_alpha(0.4));
+        let action = Action::ActivateApp {
+            desktop: index,
+            windows: vec![hwnd],
+        };
+        ui.button(r, round, pal.on_surface, action);
+    }
+    ui.p.unclip();
+    ui.p.outline(screen, t.rounding.medium, 1.0, pal.outline.with_alpha(0.35));
+    screen.bottom()
+}
+
 /// One desktop: its number and how much is open on it, then each app by name.
 fn workspace_card(ui: &mut Ui, area: Rect, index: usize, current: usize) {
     let t = *ui.t;
@@ -2116,11 +2179,13 @@ fn workspace_card(ui: &mut Ui, area: Rect, index: usize, current: usize) {
         0.0,
         pal.outline.with_alpha(0.25),
     );
+    // The desktop as it looks, as wide as the card allows.
     let top = top + t.spacing.medium;
+    let top = desktop_picture(ui, inner, top, index, &apps) + t.spacing.medium;
     let icon = t.icon.large;
     let row_h = icon + t.spacing.medium;
     let row_gap = t.spacing.small * 0.5;
-    let cols = (inner.w / (t.font.normal * 13.0)).floor().max(1.0) as usize;
+    let cols = (inner.w / (t.font.normal * 10.0)).floor().max(1.0) as usize;
     let col_w = (inner.w - row_gap * (cols - 1) as f32) / cols as f32;
     let rows = ((inner.bottom() - top + row_gap) / (row_h + row_gap))
         .floor()

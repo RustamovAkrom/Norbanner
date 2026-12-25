@@ -6,20 +6,94 @@
 //! delays only its own picture, never the shell.
 
 use norbanner_shell::icons::IconImage;
-use windows::Win32::{
-    Foundation::{HWND, RECT},
-    Graphics::Gdi::{
-        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
-        CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, HGDIOBJ,
-        ReleaseDC, SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
+use windows::{
+    Win32::{
+        Foundation::{HWND, LPARAM, RECT},
+        Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
+            CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
+            HALFTONE, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC,
+            SRCCOPY, SelectObject, SetStretchBltMode, StretchBlt,
+        },
+        Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
+        UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, IsIconic, PW_RENDERFULLCONTENT},
     },
-    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
-    UI::WindowsAndMessaging::{GetWindowRect, IsIconic, PW_RENDERFULLCONTENT},
+    core::BOOL,
 };
 
 /// Thumbnails are at most this wide and tall, in pixels.
 const MAX_W: i32 = 360;
 const MAX_H: i32 = 220;
+
+/// Where a window stands, for the picture of a whole desktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// Left, top, width and height as fractions of its monitor.
+    pub rect: [f32; 4],
+    /// Its monitor's width over its height.
+    pub aspect: f32,
+    /// Windows in front have the lower numbers.
+    pub order: u32,
+}
+
+/// Where each of `windows` stands; minimized ones stand nowhere.
+pub fn places(windows: &[isize]) -> Vec<(isize, Place)> {
+    let mut front: Vec<isize> = Vec::new();
+    // SAFETY: The callback only pushes into the vector passed to it, which
+    // outlives the call.
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM((&raw mut front) as isize)) };
+    windows
+        .iter()
+        .filter_map(|&hwnd| {
+            let window = HWND(hwnd as *mut _);
+            let mut rect = RECT::default();
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: Queries with out-pointers to locals; a handle that has
+            // gone only makes them fail.
+            unsafe {
+                if IsIconic(window).as_bool() {
+                    return None;
+                }
+                GetWindowRect(window, &raw mut rect).ok()?;
+                let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+                if !GetMonitorInfoW(monitor, &raw mut info).as_bool() {
+                    return None;
+                }
+            }
+            let order = front.iter().position(|w| *w == hwnd).unwrap_or(front.len());
+            let place = within(rect, info.rcMonitor, order as u32)?;
+            Some((hwnd, place))
+        })
+        .collect()
+}
+
+/// `window` as fractions of `monitor`, cut to what shows on it.
+fn within(window: RECT, monitor: RECT, order: u32) -> Option<Place> {
+    let (w, h) = (monitor.right - monitor.left, monitor.bottom - monitor.top);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let x = |v: i32| ((v - monitor.left) as f32 / w as f32).clamp(0.0, 1.0);
+    let y = |v: i32| ((v - monitor.top) as f32 / h as f32).clamp(0.0, 1.0);
+    let (left, top) = (x(window.left), y(window.top));
+    let (right, bottom) = (x(window.right), y(window.bottom));
+    (right > left && bottom > top).then(|| Place {
+        rect: [left, top, right - left, bottom - top],
+        aspect: w as f32 / h as f32,
+        order,
+    })
+}
+
+unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
+    // SAFETY: `list` is the vector `places` passed in.
+    if let Some(list) = unsafe { (list.0 as *mut Vec<isize>).as_mut() } {
+        list.push(window.0 as isize);
+    }
+    true.into()
+}
 
 /// A picture of `hwnd`, or `None` if it is minimized or cannot draw itself.
 pub fn capture(hwnd: isize) -> Option<IconImage> {
@@ -114,5 +188,27 @@ pub fn capture(hwnd: isize) -> Option<IconImage> {
         let _ = DeleteDC(full_dc);
         ReleaseDC(None, screen);
         image
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_placed_as_a_part_of_its_monitor() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let monitor = rect(1920, 0, 3840, 1080);
+        let half = within(rect(1920, 0, 2880, 1080), monitor, 0);
+        assert_eq!(half.map(|p| p.rect), Some([0.0, 0.0, 0.5, 1.0]));
+        // Hanging over the edge, only what shows counts; wholly off, none.
+        let over = within(rect(1440, 540, 2400, 2000), monitor, 0);
+        assert_eq!(over.map(|p| p.rect), Some([0.0, 0.5, 0.25, 0.5]));
+        assert_eq!(within(rect(0, 0, 100, 100), monitor, 0), None);
     }
 }
