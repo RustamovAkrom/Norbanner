@@ -56,7 +56,7 @@ pub fn size(ctx: &Ctx, apps: usize) -> (f32, f32) {
 }
 
 /// The name of the app `id`: the Start menu's, else the file's.
-fn app_name(ui: &Ui, id: &str) -> String {
+pub(crate) fn app_name(ui: &Ui, id: &str) -> String {
     let name = ui
         .state
         .apps

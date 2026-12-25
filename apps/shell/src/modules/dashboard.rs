@@ -2020,7 +2020,6 @@ fn visible_workspaces(desktops: &[Vec<state::DesktopApp>], current: usize) -> Ve
 
 fn workspaces_page(ui: &mut Ui, area: Rect) {
     let t = *ui.t;
-    let pal = *ui.pal;
     card(ui, area, t.rounding.extra_large);
     let current = ui.state.desktops.current;
     let visible = visible_workspaces(&ui.state.desktop_apps, current);
@@ -2029,165 +2028,162 @@ fn workspaces_page(ui: &mut Ui, area: Rect) {
             word("workspaces_empty"),
             area,
             TextStyle::new(t.font.normal).center(),
-            pal.on_surface_variant,
+            ui.pal.on_surface_variant,
         );
         return;
     }
 
+    // One column per desktop, side by side, as tall as the page.
+    let inner = area.inset(t.padding.large);
     let gap = t.spacing.medium;
     let count = visible.len().min(5);
-    let heading_h = t.font.normal * 2.0;
+    let width = (inner.w - gap * (count - 1) as f32) / count as f32;
+    for (column, index) in visible.into_iter().take(count).enumerate() {
+        let x = inner.x + column as f32 * (width + gap);
+        workspace_card(ui, Rect::new(x, inner.y, width, inner.h), index, current);
+    }
+}
 
-    // A lone populated desktop should read as a focused workspace card,
-    // not a stretched banner. As more desktops become populated, the cards
-    // progressively use the available width.
-    let width_ratio = match count {
-        1 => 0.82,
-        2 => 0.90,
-        _ => 1.0,
-    };
-    let content_w = (area.w * width_ratio).clamp(1.0, 1120.0);
-    let content_x = area.center().0 - content_w * 0.5;
-    let card_w = (content_w - gap * (count - 1) as f32) / count as f32;
+/// One desktop: its number and how much is open on it, then each app by name.
+fn workspace_card(ui: &mut Ui, area: Rect, index: usize, current: usize) {
+    let t = *ui.t;
+    let pal = *ui.pal;
+    let here = index == current;
+    let apps = ui
+        .state
+        .desktop_apps
+        .get(index)
+        .cloned()
+        .unwrap_or_default();
+    card(ui, area, t.rounding.large);
+    let over = ui
+        .pointer
+        .is_some_and(|(x, y)| area.contains(x, y) && !here);
+    if here || over {
+        let ring = pal.primary.with_alpha(if here { 0.55 } else { 0.3 });
+        ui.p.outline(area.inset(0.5), t.rounding.large, 1.5, ring);
+    }
+    // Under the apps' own buttons: anywhere else goes to the desktop.
+    ui.click(area, Action::StepDesktop(index as i32 - current as i32));
 
-    // Keep icons legible on both compact and wide drawers. The old 30% of
-    // card width formula made the icon size depend too heavily on one card.
-    let icon = (card_w * 0.15)
-        .clamp(t.icon.large, 104.0)
-        .min(area.h * 0.18)
-        .min(card_w * 0.24);
-    let step = icon + t.spacing.medium;
-    let cols = ((card_w - t.padding.large * 2.0 + t.spacing.small) / step)
-        .floor()
-        .max(1.0) as usize;
-    let desired_rows = visible
-        .iter()
-        .take(count)
-        .map(|index| {
-            let app_count = ui.state.desktop_apps.get(*index).map_or(0, Vec::len);
-            app_count.div_ceil(cols)
-        })
-        .max()
-        .unwrap_or(0);
-    let available_h = (area.h - heading_h - t.spacing.small).max(1.0);
-    let max_rows_fit =
-        ((available_h - t.padding.large * 2.0 - t.font.normal * 2.0 + t.spacing.small) / step)
-            .floor()
-            .max(0.0) as usize;
-    let max_rows = desired_rows.min(max_rows_fit);
-    let grid_h = if max_rows == 0 {
-        0.0
+    let pad = t.padding.large;
+    let inner = area.inset(pad);
+    let badge = t.font.normal * 2.4;
+    let (fill, ink) = if here {
+        (pal.primary, pal.on_primary)
     } else {
-        max_rows as f32 * step - t.spacing.small
+        (pal.surface_container_high, pal.on_surface)
     };
-    // Give the workspace a little more vertical presence so the app grid
-    // is not visually compressed inside an otherwise large drawer.
-    let min_card_h = t.font.normal * 4.4 + t.padding.large * 2.0;
-    let desired_card_h = (t.padding.large * 2.0 + t.font.normal * 2.0 + grid_h).max(min_card_h);
-    let cards_h = desired_card_h.min(available_h);
-    let block_h = heading_h + t.spacing.small + cards_h;
-    let block_y = area.y + (area.h - block_h).max(0.0) / 2.0;
-    let heading = Rect::new(content_x, block_y, content_w, heading_h);
+    let number = Rect::new(inner.x, inner.y, badge, badge);
+    ui.p.rect(number, t.rounding.medium, fill);
     ui.p.text(
-        word("tab_workspaces"),
-        heading,
-        TextStyle::new(t.font.large).weight(650.0),
+        &(index + 1).to_string(),
+        number,
+        TextStyle::new(t.font.normal * 1.1).weight(700.0).center(),
+        ink,
+    );
+    let x = number.right() + t.spacing.medium;
+    let w = (inner.right() - x).max(1.0);
+    ui.p.text(
+        &format!("{} {}", word("workspace"), index + 1),
+        Rect::new(x, inner.y, w, badge * 0.55),
+        TextStyle::new(t.font.normal).weight(650.0),
         pal.on_surface,
     );
-    let cards_y = heading.bottom() + t.spacing.small;
+    let many = match apps.len() {
+        1 => word("ws_one").to_string(),
+        n => word("ws_many").replace("{}", &n.to_string()),
+    };
+    let about = if here {
+        format!("{}  ·  {many}", word("ws_here"))
+    } else {
+        many
+    };
+    ui.p.text(
+        &about,
+        Rect::new(x, inner.y + badge * 0.55, w, badge * 0.45),
+        TextStyle::new(t.font.small),
+        if here {
+            pal.primary
+        } else {
+            pal.on_surface_variant
+        },
+    );
 
-    for (column, index) in visible.into_iter().take(count).enumerate() {
-        let card = Rect::new(
-            content_x + column as f32 * (card_w + gap),
-            cards_y,
-            card_w,
-            cards_h,
-        );
-        let selected = index == current;
-        self::card(ui, card, t.rounding.large);
-        if selected {
-            ui.p.outline(
-                card.inset(0.5),
-                t.rounding.large,
-                1.0,
-                pal.primary.with_alpha(0.34),
-            );
-        }
-        ui.click(card, Action::StepDesktop(index as i32 - current as i32));
-        ui.p.text(
-            &format!("{} {}", word("workspace"), index + 1),
-            Rect::new(
-                card.x + t.padding.large,
-                card.y + t.padding.large,
-                card.w - t.padding.large * 2.0,
-                t.font.normal * 2.0,
-            ),
-            TextStyle::new(t.font.normal).weight(600.0).center(),
-            if selected {
-                pal.primary
-            } else {
-                pal.on_surface
-            },
-        );
-        let apps = ui
-            .state
-            .desktop_apps
-            .get(index)
-            .cloned()
-            .unwrap_or_default();
-        let grid_y = card.y + t.padding.large * 2.0 + t.font.normal * 2.0;
-        let visible_count = cols.saturating_mul(max_rows).min(apps.len());
-        let grid_cols = visible_count.min(cols).max(1);
-        let grid_w = grid_cols as f32 * step - t.spacing.small;
-        let grid_x = card.center().0 - grid_w / 2.0;
-        for (n, app) in apps.iter().take(visible_count).enumerate() {
-            let col = n % cols;
-            let row = n / cols;
-            let x = grid_x + col as f32 * step;
-            let y = grid_y + row as f32 * step;
-            let tile = Rect::new(x, y, icon, icon);
-            let action = if app.windows.is_empty() {
-                Action::Launch(app.app_id.clone())
-            } else {
-                Action::ActivateApp {
-                    desktop: index,
-                    windows: app.windows.clone(),
-                }
-            };
-            ui.p.rect(
-                tile,
-                t.rounding.medium,
-                pal.surface_container_high.with_alpha(theme::TILE_ALPHA),
-            );
-            ui.button(tile, t.rounding.medium, pal.on_surface, action);
-            if let Some(image) = ui.state.icons.get(&app.app_id) {
-                ui.p.image_fit(
-                    state::image_key(&app.app_id),
-                    &image,
-                    tile.inset(t.padding.medium),
-                );
-            } else {
-                let (cx, cy) = tile.center();
-                ui.p.circle(cx, cy, icon * 0.18, pal.outline);
+    let top = number.bottom() + t.spacing.medium;
+    ui.p.rect(
+        Rect::new(inner.x, top, inner.w, 1.0),
+        0.0,
+        pal.outline.with_alpha(0.25),
+    );
+    let top = top + t.spacing.medium;
+    let icon = t.icon.large;
+    let row_h = icon + t.spacing.medium;
+    let row_gap = t.spacing.small * 0.5;
+    let cols = (inner.w / (t.font.normal * 13.0)).floor().max(1.0) as usize;
+    let col_w = (inner.w - row_gap * (cols - 1) as f32) / cols as f32;
+    let rows = ((inner.bottom() - top + row_gap) / (row_h + row_gap))
+        .floor()
+        .max(0.0) as usize;
+    let room = rows * cols;
+    // The last place says how many more there are.
+    let shown = if apps.len() > room {
+        room.saturating_sub(1)
+    } else {
+        apps.len()
+    };
+    let place = |n: usize| {
+        Rect::new(
+            inner.x + (n % cols) as f32 * (col_w + row_gap),
+            top + (n / cols) as f32 * (row_h + row_gap),
+            col_w,
+            row_h,
+        )
+    };
+    for (n, app) in apps.iter().take(shown).enumerate() {
+        let row = place(n);
+        let action = if app.windows.is_empty() {
+            Action::Launch(app.app_id.clone())
+        } else {
+            Action::ActivateApp {
+                desktop: index,
+                windows: app.windows.clone(),
             }
+        };
+        ui.button(row, t.rounding.medium, pal.on_surface, action);
+        let tile = Rect::new(
+            row.x + t.padding.small,
+            row.center().1 - icon / 2.0,
+            icon,
+            icon,
+        );
+        if let Some(image) = ui.state.icons.get(&app.app_id) {
+            ui.p.image_fit(state::image_key(&app.app_id), &image, tile);
+        } else {
+            let (cx, cy) = tile.center();
+            ui.p.circle(cx, cy, icon * 0.3, pal.outline.with_alpha(0.5));
         }
-        if apps.len() > visible_count {
-            ui.p.text(
-                &format!("+{}", apps.len() - visible_count),
-                Rect::new(
-                    card.x + t.padding.small,
-                    card.bottom() - t.font.small * 1.4,
-                    card.w - t.padding.small * 2.0,
-                    t.font.small * 1.4,
-                ),
-                TextStyle::new(t.font.small).center(),
-                if selected {
-                    pal.primary
-                } else {
-                    pal.on_surface_variant
-                },
-            );
-        }
+        let name = crate::modules::folder::app_name(ui, &app.app_id);
+        let x = tile.right() + t.spacing.medium;
+        ui.p.text(
+            &name,
+            Rect::new(
+                x,
+                row.y,
+                (row.right() - x - t.padding.small).max(1.0),
+                row_h,
+            ),
+            TextStyle::new(t.font.normal * 0.92),
+            pal.on_surface,
+        );
+    }
+    if apps.len() > shown && room > 0 {
+        ui.p.text(
+            &format!("+{}", apps.len() - shown),
+            place(shown),
+            TextStyle::new(t.font.normal).weight(650.0).center(),
+            pal.on_surface_variant,
+        );
     }
 }
 

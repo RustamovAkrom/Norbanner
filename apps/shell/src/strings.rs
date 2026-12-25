@@ -2512,6 +2512,20 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("workspace", ["Workspace", "Espacio", "Espace", "Espaço"]),
     (
+        "ws_one",
+        ["1 app", "1 aplicación", "1 application", "1 aplicativo"],
+    ),
+    (
+        "ws_many",
+        [
+            "{} apps",
+            "{} aplicaciones",
+            "{} applications",
+            "{} aplicativos",
+        ],
+    ),
+    ("ws_here", ["Current", "Actual", "Actuel", "Atual"]),
+    (
         "weather_loading",
         [
             "Finding the weather…",

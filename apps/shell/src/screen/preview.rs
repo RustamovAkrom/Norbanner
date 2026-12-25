@@ -1866,6 +1866,26 @@ fn dashboard_pages() -> Result<()> {
             })
             .collect(),
     });
+    let open = |id: &str| crate::state::DesktopApp {
+        app_id: id.into(),
+        windows: vec![1],
+        ..Default::default()
+    };
+    state.desktop_apps = vec![
+        [
+            "explorer",
+            "msedge",
+            "Code",
+            "browser",
+            "WinStore.App",
+            "WindowsTerminal",
+            "steam",
+            "claude",
+        ]
+        .map(|name| open(&format!("C:\\Apps\\{name}.exe")))
+        .to_vec(),
+        vec![open("C:\\Apps\\Telegram.exe")],
+    ];
     for dark in [true, false] {
         for page in Page::ALL {
             let mut config = norbanner_config::Config::default();
