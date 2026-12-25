@@ -70,9 +70,37 @@ pub fn glass(config: &Config, palette: &Palette) -> Option<(Liquid, Color)> {
         clear: config.theme.glass_frame == "clear",
         frosted: config.theme.glass_frame == "pane",
         solid: 1.0 - config.theme.frame_transparency.clamp(0.0, 1.0),
-        ..liquid(config.theme.glass_tint, colour)
+        ..Strength::of(config).liquid(colour)
     };
     Some((look, colour))
+}
+
+/// The glass as strong as Settings asks: how coloured it is, and how much
+/// of its designed frost and bend it has.
+#[derive(Clone, Copy)]
+pub struct Strength {
+    tint: f32,
+    blur: f32,
+    bend: f32,
+}
+
+impl Strength {
+    pub fn of(config: &Config) -> Self {
+        Self {
+            tint: config.theme.glass_tint,
+            blur: config.theme.glass_blur.clamp(0.0, 2.5),
+            bend: config.theme.glass_bend.clamp(0.0, 2.5),
+        }
+    }
+
+    pub fn liquid(self, colour: Color) -> Liquid {
+        let look = liquid(self.tint, colour);
+        Liquid {
+            blur: look.blur * self.blur,
+            depth: look.depth * self.bend,
+            ..look
+        }
+    }
 }
 
 /// The glass's shape and softness; `colour` (the theme's surface) tells

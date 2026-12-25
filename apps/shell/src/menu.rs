@@ -50,7 +50,7 @@ pub struct Ctx<'a> {
     pub gpu: &'a Gpu,
     pub palette: Palette,
     /// The liquid glass theme's tint and colour, while it is on.
-    pub glass: Option<(f32, norbanner_theme::Color)>,
+    pub glass: Option<(crate::ui::Strength, norbanner_theme::Color)>,
     /// The desktop moves: the glass shows it live.
     pub moving: bool,
     /// The rounding scale every corner's radius is multiplied by.

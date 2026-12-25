@@ -3882,7 +3882,7 @@ impl App {
             gpu: &self.gpu,
             palette: self.theme.palette,
             glass: crate::ui::glass(&self.config, &self.theme.palette)
-                .map(|(_, c)| (self.config.theme.glass_tint, c)),
+                .map(|(_, c)| (crate::ui::Strength::of(&self.config), c)),
             moving: crate::ui::desktop_moves(&self.config, &self.state),
             rounding: self.config.appearance.rounding.scale,
         }

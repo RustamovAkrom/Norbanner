@@ -175,6 +175,10 @@ section!(
         liquid_glass: bool = false,
         /// How much the glass is coloured, so words on it read: 0 is clear.
         glass_tint: f32 = 0.22,
+        /// How strongly the glass frosts and bends what is behind it: 1 is
+        /// as designed, 0 not at all.
+        glass_blur: f32 = 1.0,
+        glass_bend: f32 = 1.0,
         /// The glass around the windows: "soft" (it blurs and bends what is
         /// behind), "clear" (only its edge shows) or "pane" (clear, with the
         /// bar and its groups as panes of the menus' glass).
@@ -1367,6 +1371,8 @@ impl Config {
         }
         a.transparency.base = a.transparency.base.clamp(0.0, 1.0);
         a.transparency.layers = a.transparency.layers.clamp(0.0, 1.0);
+        self.theme.glass_blur = self.theme.glass_blur.clamp(0.0, 2.5);
+        self.theme.glass_bend = self.theme.glass_bend.clamp(0.0, 2.5);
         let quick = &mut self.quick_actions;
         quick.popup_seconds = quick.popup_seconds.clamp(3, 30);
         quick.popup_stack = quick.popup_stack.clamp(1, 4);
