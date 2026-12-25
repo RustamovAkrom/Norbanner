@@ -63,7 +63,7 @@ export interface Config {
     /** More colours for the custom source; empty ones follow `sourceColor`. */
     customSecondary?: string; customTertiary?: string; customSurface?: string; customText?: string;
     /** The whole shell as clear glass, and how much it is tinted (0-1). */
-    liquidGlass?: boolean; glassTint?: number;
+    liquidGlass?: boolean; glassTint?: number; glassBlur?: number; glassBend?: number;
     /** The glass around the windows: blurred, only its edge, or with the bar as a pane like the menus. */
     glassFrame?: "soft" | "clear" | "pane";
     /** How much shows through the bar and the frame (0-1). */

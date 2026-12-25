@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.42]
+
+### English
+
+- **Choose how strong the glass is**: two sliders in Settings → Style → Liquid glass set how much it blurs and how much it bends what is behind it.
+
+### Español
+
+- **Elige la fuerza del cristal**: dos deslizadores en Configuración → Estilo → Cristal líquido ajustan cuánto difumina y cuánto curva lo que hay detrás.
+
 ## [0.2.41]
 
 ### English

@@ -245,6 +245,8 @@
   "glassFrameSoft": "Soft glass",
   "glassFrameClear": "Transparent",
   "glassFramePane": "Like the menus",
+  "glassBlur": "Glass blur",
+  "glassBend": "Glass refraction",
   "frameTransparency": "Bar and frame transparency",
   "pluginsAdd": "Add a plugin",
   "pluginsHint": "A plugin is another program that Norbanner keeps and opens. Paste the link of a GitHub repository with a published release, or choose a program on your computer.",

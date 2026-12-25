@@ -408,6 +408,8 @@ export function App() {
     { section: "style", label: t.colourSource, hint: t.colourSourceHint, target: "theme-colour", keywords: "theme colour color palette tema color principal" },
     { section: "style", label: t.mode, target: "theme-colour", keywords: "dark light system oscuro claro sistema" },
     { section: "style", label: t.liquidGlass, hint: t.liquidGlassHint, target: "liquid-glass", keywords: "liquid glass cristal liquido vidrio transparente apple ios" },
+    { section: "style", label: t.glassBlur, target: "liquid-glass", keywords: "glass blur frost strength desenfoque vidrio fuerza" },
+    { section: "style", label: t.glassBend, target: "liquid-glass", keywords: "glass refraction bend distortion strength refraccion vidrio" },
     { section: "style", label: t.glassFrame, target: "liquid-glass", keywords: "glass frame edge border clear borde marco fondo barra transparente borroso" },
     { section: "style", label: t.frameTransparency, target: "liquid-glass", keywords: "bar frame background transparency opacity fondo barra marco transparencia opacidad" },
     { section: "style", label: t.variant, target: "theme-colour", keywords: "variant variante esquema scheme" },
@@ -642,6 +644,14 @@ export function App() {
         <SubRow open={config.theme.liquidGlass ?? false} label={t.glassTint}>
           <Slider label={t.glassTint} unit="%" min={0} max={100} value={Math.round((config.theme.glassTint ?? 0.22) * 100)}
             onChange={(v) => change({ theme: { glassTint: v / 100 } })} />
+        </SubRow>
+        <SubRow open={config.theme.liquidGlass ?? false} label={t.glassBlur}>
+          <Slider label={t.glassBlur} unit="%" min={0} max={250} value={Math.round((config.theme.glassBlur ?? 1) * 100)}
+            onChange={(v) => change({ theme: { glassBlur: v / 100 } })} />
+        </SubRow>
+        <SubRow open={config.theme.liquidGlass ?? false} label={t.glassBend}>
+          <Slider label={t.glassBend} unit="%" min={0} max={250} value={Math.round((config.theme.glassBend ?? 1) * 100)}
+            onChange={(v) => change({ theme: { glassBend: v / 100 } })} />
         </SubRow>
         <SubRow open={config.theme.liquidGlass ?? false} label={t.glassFrame}>
           <Segmented<"soft" | "clear" | "pane"> label={t.glassFrame} value={config.theme.glassFrame ?? "soft"}

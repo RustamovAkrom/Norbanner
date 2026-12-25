@@ -245,6 +245,8 @@
   "glassFrameSoft": "Vidro suave",
   "glassFrameClear": "Transparente",
   "glassFramePane": "Como os menus",
+  "glassBlur": "Desfoque do vidro",
+  "glassBend": "Refração do vidro",
   "frameTransparency": "Transparência da barra e da moldura",
   "pluginsAdd": "Adicionar um plugin",
   "pluginsHint": "Um plugin é outro programa que o Norbanner guarda e abre. Cole o link de um repositório do GitHub com uma versão publicada ou escolha um programa do computador.",
