@@ -827,6 +827,12 @@ impl Screen {
         self.covered || self.scene.contains(x, y) || self.hits.iter().any(|h| h.rect.contains(x, y))
     }
 
+    /// Whether this is Windows' main screen, where notices show.
+    #[must_use]
+    pub fn primary(&self) -> bool {
+        self.rect.left == 0 && self.rect.top == 0
+    }
+
     /// Whether the pointer rests on the short notice.
     #[must_use]
     pub fn notice_hovered(&self) -> bool {
@@ -1090,7 +1096,7 @@ impl Screen {
         let floating_radius = ctx.t.rounding.large_increased;
         // The notice grows where the Notification Center does, over the
         // charger's and the timer's notices when those are in that corner.
-        let primary = self.rect.left == 0 && self.rect.top == 0;
+        let primary = self.primary();
         let toast = match &ctx.state.notice {
             Some(notice) if primary => {
                 use crate::modules::floating_panels::{in_corner, notice_corner};

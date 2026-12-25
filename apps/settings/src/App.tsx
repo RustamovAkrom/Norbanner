@@ -185,6 +185,27 @@ const withCurrent = (options: readonly string[], current: string) =>
 
 const HOTKEYS = ["super", "alt+space", "ctrl+space", "none"] as const;
 
+/** Ready-made glass: its colour, its frost and its bend together. */
+const GLASS_PRESETS = {
+  clear: { glassTint: 0.08, glassBlur: 0.4, glassBend: 1.4 },
+  soft: { glassTint: 0.22, glassBlur: 1, glassBend: 1 },
+  frosted: { glassTint: 0.45, glassBlur: 2, glassBend: 0.6 },
+};
+
+type GlassPreset = keyof typeof GLASS_PRESETS | "custom";
+
+/** The preset the sliders stand at, or "custom" when they match none. */
+function glassPreset(theme: { glassTint?: number; glassBlur?: number; glassBend?: number }): GlassPreset {
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.005;
+  const found = (Object.keys(GLASS_PRESETS) as (keyof typeof GLASS_PRESETS)[]).find((key) => {
+    const preset = GLASS_PRESETS[key];
+    return near(theme.glassTint ?? 0.22, preset.glassTint)
+      && near(theme.glassBlur ?? 1, preset.glassBlur)
+      && near(theme.glassBend ?? 1, preset.glassBend);
+  });
+  return found ?? "custom";
+}
+
 export function App() {
   const [config, setConfigState] = useState<Config | null>(null);
   const [palette, setPalette] = useState<Palette | null>(null);
@@ -408,6 +429,7 @@ export function App() {
     { section: "style", label: t.colourSource, hint: t.colourSourceHint, target: "theme-colour", keywords: "theme colour color palette tema color principal" },
     { section: "style", label: t.mode, target: "theme-colour", keywords: "dark light system oscuro claro sistema" },
     { section: "style", label: t.liquidGlass, hint: t.liquidGlassHint, target: "liquid-glass", keywords: "liquid glass cristal liquido vidrio transparente apple ios" },
+    { section: "style", label: t.glassPreset, target: "liquid-glass", keywords: "glass preset clear soft frosted vidrio" },
     { section: "style", label: t.glassBlur, target: "liquid-glass", keywords: "glass blur frost strength desenfoque vidrio fuerza" },
     { section: "style", label: t.glassBend, target: "liquid-glass", keywords: "glass refraction bend distortion strength refraccion vidrio" },
     { section: "style", label: t.glassFrame, target: "liquid-glass", keywords: "glass frame edge border clear borde marco fondo barra transparente borroso" },
@@ -445,6 +467,7 @@ export function App() {
     { section: "panels", label: t.dashboardSize, target: "dashboard", keywords: "dashboard size tamano panel" },
     { section: "panels", label: t.dashboardWidgets, hint: t.dashboardWidgetsHint, target: "dashboard", keywords: "dashboard widgets panel widgets mostrar ocultar hide show" },
     { section: "panels", label: t.dashboardLayout, target: "dashboard", keywords: "dashboard layout style diseno showcase compact" },
+    { section: "panels", label: t.hoverTabs, target: "dashboard", keywords: "dashboard hover tabs pointer pestanas puntero" },
     { section: "panels", label: t.dashboardCardStyle, target: "dashboard", keywords: "dashboard card style tarjeta cristal glass elevated outline opacidad opacity blur rounding" },
     { section: "panels", label: t.bongoCat, target: "dashboard", keywords: "bongo cat gato mascota animacion animation" },
     { section: "panels", label: t.showOnHover, target: "dashboard", keywords: "show on hover mostrar al pasar" },
@@ -641,6 +664,15 @@ export function App() {
           <Toggle label={t.liquidGlass} checked={config.theme.liquidGlass ?? false}
             onChange={(liquidGlass) => change({ theme: { liquidGlass } })} />
         </Row>
+        <SubRow open={config.theme.liquidGlass ?? false} label={t.glassPreset}>
+          <Segmented<GlassPreset> label={t.glassPreset} value={glassPreset(config.theme)}
+            options={[
+              { value: "clear", label: t.glassPresetClear },
+              { value: "soft", label: t.glassPresetSoft },
+              { value: "frosted", label: t.glassPresetFrosted },
+            ]}
+            onChange={(preset) => preset !== "custom" && change({ theme: GLASS_PRESETS[preset] })} />
+        </SubRow>
         <SubRow open={config.theme.liquidGlass ?? false} label={t.glassTint}>
           <Slider label={t.glassTint} unit="%" min={0} max={100} value={Math.round((config.theme.glassTint ?? 0.22) * 100)}
             onChange={(v) => change({ theme: { glassTint: v / 100 } })} />
@@ -1311,6 +1343,10 @@ export function App() {
               {t.logoChoose}
             </button>
           </div>
+        </Row>
+        <Row label={t.hoverTabs}>
+          <Toggle label={t.hoverTabs} checked={config.dashboard.hoverTabs ?? true}
+            onChange={(hoverTabs) => change({ dashboard: { hoverTabs } })} />
         </Row>
         <Row label={t.bongoAnimation}>
           <Toggle label={t.bongoAnimation} checked={config.dashboard.bongoAnimation ?? true}

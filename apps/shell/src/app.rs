@@ -6989,8 +6989,9 @@ impl App {
                     if state.notice.as_ref().is_some_and(|n| !n.alive(now)) {
                         state.close_notice(0);
                     }
+                    // Notices show on the main screen alone.
                     for screen in &mut self.screens {
-                        screen.dirty = true;
+                        screen.dirty |= screen.primary();
                     }
                 }
                 // The Wi-Fi and Bluetooth panels' spinners turn while they
@@ -8542,7 +8543,9 @@ impl App {
             // A section's tab opens its section once the pointer rests on it,
             // not while passing over, nor with a button held.
             let tab = pointer
-                .filter(|_| screen.dashboard.wanted && !mouse_button_held())
+                .filter(|_| {
+                    config.dashboard.hover_tabs && screen.dashboard.wanted && !mouse_button_held()
+                })
                 .and_then(|(x, y)| screen.hit_at(x, y, |k| matches!(k, HitKind::Tab(_))))
                 .and_then(|hit| match hit.kind {
                     HitKind::Tab(page) => Some(page),

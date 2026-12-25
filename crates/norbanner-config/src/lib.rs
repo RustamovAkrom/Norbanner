@@ -492,6 +492,8 @@ section!(
         bongo_avatar: String = String::new(),
         /// Animates the bongo cat's frames.
         bongo_animation: bool = true,
+        /// Resting the pointer on a section's tab opens the section.
+        hover_tabs: bool = true,
     }
 );
 

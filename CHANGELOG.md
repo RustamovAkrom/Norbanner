@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.43]
+
+### English
+
+- **Ready-made glass**: Clear, Soft or Frosted with one click, above the sliders.
+- **Opening dashboard sections on hover** can now be turned off in Settings.
+- While a notification shows, only the main screen is drawn again.
+
+### Español
+
+- **Cristal ya preparado**: Transparente, Suave o Esmerilado con un clic, encima de los deslizadores.
+- **Abrir las secciones del panel al pasar el puntero** se puede desactivar en Configuración.
+- Mientras se ve una notificación, solo se vuelve a dibujar la pantalla principal.
+
 ## [0.2.42]
 
 ### English
