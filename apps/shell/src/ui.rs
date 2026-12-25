@@ -41,6 +41,8 @@ pub enum HitKind {
     /// The brightness slider of this desktop widget's colour, with its hue
     /// and saturation.
     ColorShade(usize, f32, f32),
+    /// A section's tab: resting on it opens the section.
+    Tab(crate::modules::dashboard::Page),
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -6,6 +6,20 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.41]
+
+### English
+
+- **Spaces redrawn**: each desktop is a full-height card with a small picture of the desktop, its windows where they stand, and every app by name.
+- **Choosing the wallpaper folder works**: the picker no longer opens behind the launcher.
+- **Dashboard sections open on hover**: rest the pointer on a tab and its section slides in; clicking still works.
+
+### Español
+
+- **Spaces rediseñado**: cada escritorio es una tarjeta a toda altura con una miniatura del escritorio, sus ventanas donde están, y cada aplicación por su nombre.
+- **Elegir la carpeta de fondos funciona**: el selector ya no se abre detrás del lanzador.
+- **Las secciones del panel se abren al pasar el puntero**: déjalo sobre una pestaña y su sección entra deslizándose; el clic sigue funcionando.
+
 ## [0.2.40]
 
 ### English

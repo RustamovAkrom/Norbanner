@@ -10,10 +10,7 @@ use std::{
 };
 
 use norbanner_shell::wallpaper::{self, Media, media};
-use windows::Win32::{
-    Foundation::HWND,
-    System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
-};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
 use super::{App, Work, wake};
 use crate::{
@@ -313,16 +310,38 @@ impl App {
         self.save_config(|c| c.desktop.live_wallpaper = path);
     }
 
-    /// Asks for a GIF or a video and plays it.
-    pub(super) fn pick_live_wallpaper(&mut self, owner: HWND) {
-        if let Some(path) = crate::picker::animation(owner, word("live_wallpaper")) {
-            self.set_wallpaper(PathBuf::from(path));
-        }
+    /// Asks for a GIF or a video, to play it.
+    pub(super) fn pick_live_wallpaper(&mut self) {
+        self.pick_apart(|| Work::LivePicked(crate::picker::animation(word("live_wallpaper"))));
     }
 
-    /// Asks for the folder the gallery lists, and shows what is in it.
-    pub(super) fn choose_wallpaper_folder(&mut self, owner: HWND) {
-        let Some(path) = crate::picker::folder(owner, word("wall_choose_folder")) else {
+    /// Asks for the folder the gallery lists.
+    pub(super) fn choose_wallpaper_folder(&mut self) {
+        self.pick_apart(|| Work::FolderPicked(crate::picker::folder(word("wall_choose_folder"))));
+    }
+
+    /// Shows a picker on a thread of its own: the shell goes on drawing, so
+    /// what was open closes behind it. One at a time.
+    fn pick_apart(&mut self, ask: impl FnOnce() -> Work + Send + 'static) {
+        if self.picking {
+            return;
+        }
+        self.picking = true;
+        let tx = self.work_tx.clone();
+        let control = self.control.0 as isize;
+        let spawned = thread::Builder::new().name("picker".into()).spawn(move || {
+            // SAFETY: COM for this worker thread only.
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let _ = tx.send(ask());
+            wake(control);
+        });
+        self.picking = spawned.is_ok();
+    }
+
+    /// The folder chosen for the gallery, which then shows what is in it.
+    pub(super) fn wallpaper_folder_picked(&mut self, path: Option<String>) {
+        self.picking = false;
+        let Some(path) = path else {
             return;
         };
         self.config.paths.wallpaper_dir.clone_from(&path);

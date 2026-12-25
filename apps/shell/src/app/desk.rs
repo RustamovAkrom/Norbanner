@@ -2054,7 +2054,7 @@ impl App {
             }
             // An animated wallpaper: a GIF or a video, behind everything.
             12 => {
-                self.pick_live_wallpaper(self.desks[i].hwnd);
+                self.pick_live_wallpaper();
             }
             13 => self.stop_live_wallpaper(),
             17 => self.perform(Action::ToggleMusicWall),
