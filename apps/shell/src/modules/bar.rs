@@ -31,7 +31,13 @@ pub struct BarState {
     /// Where the active app's selector sits, relative to the workspace
     /// island; it slides between tiles.
     selector: Anim,
+    /// Its other end, which follows more slowly: the selector stretches on
+    /// its way and gathers itself as it arrives.
+    selector_tail: Anim,
     selector_shown: bool,
+    /// The active app's name last frame and its window, for the windows
+    /// panel.
+    pub title: Option<(Rect, isize)>,
     /// The current workspace's app tiles last frame, for the windows panel.
     pub app_tiles: Vec<(Rect, DesktopApp)>,
     /// The tray button last frame, for the background apps bubble.
@@ -71,6 +77,8 @@ impl Default for BarState {
     fn default() -> Self {
         Self {
             selector: Anim::new(0.0),
+            selector_tail: Anim::new(0.0),
+            title: None,
             selector_shown: false,
             app_tiles: Vec::new(),
             tray: None,
@@ -90,7 +98,7 @@ impl Default for BarState {
 
 impl BarState {
     pub fn animating(&self, now: Instant) -> bool {
-        self.selector.animating(now)
+        self.selector.animating(now) || self.selector_tail.animating(now)
     }
 }
 
@@ -375,6 +383,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
     }
 
     state.app_tiles.clear();
+    state.title = None;
     state.folder_tiles.clear();
     state.hidden.clear();
     state.add_folder = None;
@@ -399,7 +408,7 @@ pub fn draw(ui: &mut Ui, bar: Rect, state: &mut BarState, monitor: isize) {
                 workspaces(ui, rect, state, &apps, fit, along, monitor);
             }
             Entry::Spacer => {}
-            Entry::ActiveWindow => active_window(ui, rect, along),
+            Entry::ActiveWindow => active_window(ui, rect, along, state),
             Entry::Tray => {
                 state.tray = Some(rect);
                 tray(ui, rect);
@@ -820,6 +829,12 @@ fn group_gap(t: &crate::tokens::Tokens) -> f32 {
     t.spacing.medium
 }
 
+/// Where the selector starts and how long it is, from its two ends: a
+/// square at rest, stretched over the way between them while they differ.
+fn stretched(head: f32, tail: f32, side: f32) -> (f32, f32) {
+    (head.min(tail), (head - tail).abs() + side)
+}
+
 fn workspaces(
     ui: &mut Ui,
     rect: Rect,
@@ -924,23 +939,36 @@ fn workspaces(
     match target {
         Some(at) if !state.selector_shown => {
             state.selector.snap(at);
+            state.selector_tail.snap(at);
             state.selector_shown = true;
         }
-        Some(at) => state
-            .selector
-            .set(at, Curve::ExpressiveFastSpatial, scale, ui.now),
+        Some(at) => {
+            state
+                .selector
+                .set(at, Curve::ExpressiveFastSpatial, scale, ui.now);
+            state
+                .selector_tail
+                .set(at, Curve::ExpressiveSlowSpatial, scale, ui.now);
+        }
         None => state.selector_shown = false,
     }
     if state.selector_shown {
-        let at = start + state.selector.value(ui.now);
+        let (from, length) = stretched(
+            state.selector.value(ui.now),
+            state.selector_tail.value(ui.now),
+            side,
+        );
+        let at = start + from;
         let square = match along {
-            Along::Vertical => Rect::new(cx - side / 2.0, at, side, side),
-            Along::Horizontal => Rect::new(at, cy - side / 2.0, side, side),
+            Along::Vertical => Rect::new(cx - side / 2.0, at, side, length),
+            Along::Horizontal => Rect::new(at, cy - side / 2.0, length, side),
         };
         ui.p.rect(square, side * 0.24, a.with_alpha(0.22));
         let accent = match along {
-            Along::Vertical => Rect::new(rect.x + 1.5, at + side * 0.25, 3.0, side * 0.5),
-            Along::Horizontal => Rect::new(at + side * 0.25, rect.y + 1.5, side * 0.5, 3.0),
+            Along::Vertical => Rect::new(rect.x + 1.5, at + side * 0.25, 3.0, length - side * 0.5),
+            Along::Horizontal => {
+                Rect::new(at + side * 0.25, rect.y + 1.5, length - side * 0.5, 3.0)
+            }
         };
         ui.p.rect_gradient(accent, 1.5, a, b);
     }
@@ -1196,7 +1224,7 @@ fn active_label(ui: &Ui) -> String {
 
 const DESKTOP_LABEL: &str = "Norbanner";
 
-fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
+fn active_window(ui: &mut Ui, rect: Rect, along: Along, state: &mut BarState) {
     let active = ui.state.active.clone();
     let t = *ui.t;
     // Just the app's name, reading along the bar in the main colour: plain,
@@ -1214,10 +1242,9 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
         Along::Vertical => {
             let (cx, _) = rect.center();
             if let Some(active) = active {
-                ui.click(
-                    Rect::new(rect.x, rect.center().1 - shown / 2.0, rect.w, shown),
-                    Action::FocusWindow(active.hwnd),
-                );
+                let over = Rect::new(rect.x, rect.center().1 - shown / 2.0, rect.w, shown);
+                ui.click(over, Action::FocusWindow(active.hwnd));
+                state.title = Some((over, active.hwnd));
             }
             // In the middle of its room (which is the name's own length,
             // or a whole gap at an end of the bar).
@@ -1230,10 +1257,9 @@ fn active_window(ui: &mut Ui, rect: Rect, along: Along) {
         Along::Horizontal => {
             let (_, cy) = rect.center();
             if let Some(active) = active {
-                ui.click(
-                    Rect::new(rect.center().0 - shown / 2.0, rect.y, shown, rect.h),
-                    Action::FocusWindow(active.hwnd),
-                );
+                let over = Rect::new(rect.center().0 - shown / 2.0, rect.y, shown, rect.h);
+                ui.click(over, Action::FocusWindow(active.hwnd));
+                state.title = Some((over, active.hwnd));
             }
             let cx = rect.center().0;
             let text_rect = Rect::new(cx - shown / 2.0, cy - line / 2.0, shown, line);
@@ -1803,6 +1829,13 @@ pub fn power_button(ui: &mut Ui, rect: Rect) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_selector_stretches_between_its_ends() {
+        assert_eq!(super::stretched(40.0, 40.0, 30.0), (40.0, 30.0));
+        assert_eq!(super::stretched(100.0, 70.0, 30.0), (70.0, 60.0));
+        assert_eq!(super::stretched(10.0, 25.0, 30.0), (10.0, 45.0));
+    }
+
     use super::*;
 
     #[test]

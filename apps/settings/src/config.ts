@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Language = "system" | "en" | "es" | "fr" | "pt" | "zh" | "hi" | "ar" | "bn";
+export type Language = "system" | "en" | "es" | "fr" | "pt" | "zh" | "hi" | "ar" | "bn" | "ru" | "uz";
 export type Mode = "dark" | "light" | "system";
 export type SchemeSource = "wallpaper" | "accent" | "custom";
 export const VARIANTS = [
@@ -137,7 +137,7 @@ export interface Config {
     opacity?: number; blur?: number; rounding?: number;
     animations?: boolean; responsive?: boolean;
     /** Where the bongo cat sits and whether its frames move. */
-    bongoPosition?: "footer" | "media"; bongoAnimation?: boolean;
+    bongoPosition?: "footer" | "media"; bongoAnimation?: boolean; hoverTabs?: boolean;
     /** Custom BongoCat image or animated GIF; empty restores the bundled mascot. */
     bongoAvatar?: string;
   };

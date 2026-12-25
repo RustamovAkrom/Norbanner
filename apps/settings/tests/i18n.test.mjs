@@ -16,12 +16,13 @@ test("automatic language resolves supported Windows regional locales and falls b
     ["es-PE", "es"], ["en-GB", "en"], ["fr-CA", "fr"], ["zh-Hans-CN", "zh"],
     ["hi-IN", "hi"], ["ar-SA", "ar"], ["ar-EG", "ar"], ["bn-BD", "bn"],
     ["bn-IN", "bn"], ["pt-BR", "pt"], ["pt-PT", "pt"], ["PT_br", "pt"],
+    ["ru-RU", "ru"], ["uz-Latn-UZ", "uz"],
     ["de-DE", "en"], ["constructor", "en"], ["", "en"],
   ]) assert.equal(resolveLanguage("system", tag), expected, tag);
 });
 
 test("an explicit language always wins over Windows without losing the choice", () => {
-  for (const language of ["en", "es", "fr", "zh", "hi", "ar", "bn", "pt"]) {
+  for (const language of ["en", "es", "fr", "zh", "hi", "ar", "bn", "pt", "ru", "uz"]) {
     assert.equal(resolveLanguage(language, "de-DE"), language);
     assert.ok(textsFor(language).language);
   }

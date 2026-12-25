@@ -6989,8 +6989,9 @@ impl App {
                     if state.notice.as_ref().is_some_and(|n| !n.alive(now)) {
                         state.close_notice(0);
                     }
+                    // Notices show on the main screen alone.
                     for screen in &mut self.screens {
-                        screen.dirty = true;
+                        screen.dirty |= screen.primary();
                     }
                 }
                 // The Wi-Fi and Bluetooth panels' spinners turn while they
@@ -8542,7 +8543,9 @@ impl App {
             // A section's tab opens its section once the pointer rests on it,
             // not while passing over, nor with a button held.
             let tab = pointer
-                .filter(|_| screen.dashboard.wanted && !mouse_button_held())
+                .filter(|_| {
+                    config.dashboard.hover_tabs && screen.dashboard.wanted && !mouse_button_held()
+                })
                 .and_then(|(x, y)| screen.hit_at(x, y, |k| matches!(k, HitKind::Tab(_))))
                 .and_then(|hit| match hit.kind {
                     HitKind::Tab(page) => Some(page),
@@ -8786,6 +8789,7 @@ impl App {
                     .app_tiles
                     .iter()
                     .any(|(r, app)| r.contains(x, y) && !app.windows.is_empty())
+                    || on(bar.title.map(|(r, _)| r))
                 {
                     Some(BarSpot::App)
                 } else if bar.folder_tiles.iter().any(|(r, _)| r.contains(x, y)) {
@@ -8895,6 +8899,22 @@ impl App {
                         .find(|(rect, app)| rect.contains(x, y) && !app.windows.is_empty())
                         .cloned()
                 });
+                // The active app's name lists its windows too.
+                if tile.is_none() {
+                    tile = pointer.and_then(|(x, y)| {
+                        let (rect, hwnd) = screen.bar_state.title?;
+                        if !rect.contains(x, y) {
+                            return None;
+                        }
+                        let app = self
+                            .state
+                            .bar_apps(config, screen.monitor)
+                            .into_iter()
+                            .flatten()
+                            .find(|app| app.windows.contains(&hwnd))?;
+                        Some((rect, app))
+                    });
+                }
                 // Only resting on an app opens the card, not crossing the bar.
                 // With the card already out, moving to another app is at once.
                 let resting = tile.as_ref().map(|(_, app)| app.app_id.clone());

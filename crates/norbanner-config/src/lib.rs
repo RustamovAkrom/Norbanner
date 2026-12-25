@@ -110,6 +110,8 @@ pub enum Language {
     Hi,
     Ar,
     Bn,
+    Ru,
+    Uz,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,6 +494,8 @@ section!(
         bongo_avatar: String = String::new(),
         /// Animates the bongo cat's frames.
         bongo_animation: bool = true,
+        /// Resting the pointer on a section's tab opens the section.
+        hover_tabs: bool = true,
     }
 );
 

@@ -411,11 +411,15 @@ pub fn set_language(language: Language) {
             UiLanguage::Spanish => 1,
             UiLanguage::French => 2,
             UiLanguage::Portuguese => 3,
+            UiLanguage::Russian => 4,
+            UiLanguage::Uzbek => 5,
             _ => 0,
         },
         Language::Es => 1,
         Language::Fr => 2,
         Language::Pt => 3,
+        Language::Ru => 4,
+        Language::Uz => 5,
         _ => 0,
     };
     CURRENT.store(resolved, Ordering::Relaxed);
@@ -426,12 +430,14 @@ pub fn text() -> &'static Strings {
         1 => &ES,
         2 => &FR,
         3 => &PT,
+        4 => &crate::strings_more::RU,
+        5 => &crate::strings_more::UZ,
         _ => &EN,
     }
 }
 
 /// The language the shell speaks: 0 English, 1 Spanish, 2 French, 3
-/// Portuguese.
+/// Portuguese, 4 Russian, 5 Uzbek.
 pub fn language() -> u8 {
     CURRENT.load(Ordering::Relaxed)
 }
@@ -440,9 +446,21 @@ pub fn language() -> u8 {
 /// backgrounds and the rest, by key, in the current language. Unknown keys
 /// come back as given.
 pub fn word(key: &str) -> &str {
-    let lang = CURRENT.load(Ordering::Relaxed);
+    word_in(key, CURRENT.load(Ordering::Relaxed))
+}
+
+/// `word` in the language numbered `lang` (see [`language`]).
+fn word_in(key: &str, lang: u8) -> &str {
+    if lang >= 4 {
+        let more = crate::strings_more::WORDS.iter().find(|(k, _)| *k == key);
+        if let Some((_, words)) = more {
+            return words[usize::from(lang.min(5) - 4)];
+        }
+    }
     let row = WORDS.iter().find(|(k, _)| *k == key);
-    row.map_or(key, |(_, words)| words[usize::from(lang.min(3))])
+    row.map_or(key, |(_, words)| {
+        words[if lang < 4 { usize::from(lang) } else { 0 }]
+    })
 }
 
 /// English, Spanish, French, Portuguese.
@@ -3390,6 +3408,19 @@ mod word_tests {
     use super::*;
 
     /// A key with no row is drawn as the key itself.
+    /// Russian and Uzbek have every word, with the same `{}` to fill in.
+    #[test]
+    fn russian_and_uzbek_have_every_word() {
+        for (key, words) in WORDS {
+            let holes = words[0].matches("{}").count();
+            for lang in [4, 5] {
+                let found = crate::strings_more::WORDS.iter().any(|(k, _)| k == key);
+                assert!(found, "no translation for {key}");
+                assert_eq!(word_in(key, lang).matches("{}").count(), holes, "{key}");
+            }
+        }
+    }
+
     #[test]
     fn every_word_the_shell_asks_for_is_in_the_table() {
         fn visit(folder: &std::path::Path, missing: &mut Vec<String>) {
