@@ -110,6 +110,8 @@ pub enum Language {
     Hi,
     Ar,
     Bn,
+    Ru,
+    Uz,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -10,6 +10,7 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
+- **Russian and Uzbek**: the shell and Settings speak both. Choose one in Settings, or leave it to Windows.
 - **Rest the pointer on the active app's name** in the bar to see its windows, with their pictures.
 - **The highlight on the bar stretches** as it moves from one app to another.
 - **Ready-made glass**: Clear, Soft or Frosted with one click, above the sliders.
@@ -18,6 +19,7 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### Español
 
+- **Ruso y uzbeko**: el shell y la Configuración hablan ambos. Elige uno o deja el de Windows.
 - **Deja el puntero sobre el nombre de la app activa** en la barra para ver sus ventanas, con sus miniaturas.
 - **El resaltado de la barra se estira** al pasar de una app a otra.
 - **Cristal ya preparado**: Transparente, Suave o Esmerilado con un clic, encima de los deslizadores.

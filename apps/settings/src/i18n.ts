@@ -7,10 +7,12 @@ import hi from "./i18n/hi.json";
 import ar from "./i18n/ar.json";
 import bn from "./i18n/bn.json";
 import pt from "./i18n/pt.json";
+import ru from "./i18n/ru.json";
+import uz from "./i18n/uz.json";
 
 export type Texts = typeof en;
 export type ResolvedLanguage = Exclude<Language, "system">;
-const TEXTS: Record<ResolvedLanguage, Texts> = { en, es, fr, zh, hi, ar, bn, pt };
+const TEXTS: Record<ResolvedLanguage, Texts> = { en, es, fr, zh, hi, ar, bn, pt, ru, uz };
 
 /** Autonyms keep the language picker usable after an accidental selection. */
 export const LANGUAGE_OPTIONS: readonly { value: ResolvedLanguage; label: string }[] = [
@@ -18,6 +20,8 @@ export const LANGUAGE_OPTIONS: readonly { value: ResolvedLanguage; label: string
   { value: "es", label: "Español" },
   { value: "fr", label: "Français" },
   { value: "pt", label: "Português" },
+  { value: "ru", label: "Русский" },
+  { value: "uz", label: "O‘zbekcha" },
   { value: "zh", label: "简体中文" },
   { value: "hi", label: "हिन्दी" },
   { value: "ar", label: "العربية" },

@@ -52,6 +52,7 @@ mod screen_recorder;
 mod shelf;
 mod state;
 mod strings;
+mod strings_more;
 mod tokens;
 mod tray_host;
 mod ui;
