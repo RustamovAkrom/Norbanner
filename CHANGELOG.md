@@ -10,12 +10,16 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
+- **Rest the pointer on the active app's name** in the bar to see its windows, with their pictures.
+- **The highlight on the bar stretches** as it moves from one app to another.
 - **Ready-made glass**: Clear, Soft or Frosted with one click, above the sliders.
 - **Opening dashboard sections on hover** can now be turned off in Settings.
 - While a notification shows, only the main screen is drawn again.
 
 ### Español
 
+- **Deja el puntero sobre el nombre de la app activa** en la barra para ver sus ventanas, con sus miniaturas.
+- **El resaltado de la barra se estira** al pasar de una app a otra.
 - **Cristal ya preparado**: Transparente, Suave o Esmerilado con un clic, encima de los deslizadores.
 - **Abrir las secciones del panel al pasar el puntero** se puede desactivar en Configuración.
 - Mientras se ve una notificación, solo se vuelve a dibujar la pantalla principal.
