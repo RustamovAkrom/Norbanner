@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.46]
+
+### English
+
+- **Recording a region**: recording starts as soon as you let go (no Enter needed), the selected part stays clear and the rest dims less.
+
+### Español
+
+- **Grabar una región**: la grabación empieza al soltar (sin pulsar Intro), la parte elegida se ve nítida y el resto se oscurece menos.
+
 ## [0.2.45]
 
 ### English
