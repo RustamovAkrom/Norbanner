@@ -10,7 +10,11 @@ export interface Plugin {
 }
 
 /** Repositories offered until they are added. */
-const SUGGESTED = [{ id: "NobodyNot543/WinRaptor", name: "WinRaptor" }];
+const SUGGESTED = [
+  { id: "NobodyNot543/WinRaptor", name: "WinRaptor" },
+  // A tiling window manager: it arranges the windows by itself.
+  { id: "glzr-io/glazewm", name: "GlazeWM" },
+];
 
 /** Programs from GitHub or the computer, opened from here or the launcher. */
 export function Plugins({ t }: { t: Texts }) {

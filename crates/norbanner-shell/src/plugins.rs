@@ -365,10 +365,28 @@ pub fn remove(id: &str) -> Result<(), String> {
 /// `not_installed`, or what Windows said.
 pub fn open(id: &str) -> Result<(), String> {
     let plugin = find(id)?;
+    // A release that is an installer: once it has run, what it installed
+    // opens, not the installer again.
+    if let Some(program) = installed_program(&plugin.id, std::env::var_os("ProgramFiles"))
+        .filter(|program| program.is_file())
+    {
+        return crate::launcher::open(&program.display().to_string()).map_err(|e| e.to_string());
+    }
     if plugin.path.is_empty() || !Path::new(&plugin.path).is_file() {
         return Err("not_installed".into());
     }
     crate::launcher::open(&plugin.path).map_err(|e| e.to_string())
+}
+
+/// Where the installer of a known repository puts its program, under Program
+/// Files.
+fn installed_program(id: &str, program_files: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let relative = if id.eq_ignore_ascii_case("glzr-io/glazewm") {
+        r"glzr.io\GlazeWM\glazewm.exe"
+    } else {
+        return None;
+    };
+    Some(PathBuf::from(program_files?).join(relative))
 }
 
 fn find(id: &str) -> Result<Plugin, String> {
@@ -392,6 +410,19 @@ fn sha256(bytes: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glazewm_opens_from_program_files_once_installed() {
+        let files = || Some(r"C:\Program Files".into());
+        assert_eq!(
+            installed_program("glzr-io/glazewm", files()),
+            Some(PathBuf::from(
+                r"C:\Program Files\glzr.io\GlazeWM\glazewm.exe"
+            ))
+        );
+        assert_eq!(installed_program("owner/repo", files()), None);
+        assert_eq!(installed_program("glzr-io/glazewm", None), None);
+    }
 
     #[test]
     fn repositories_are_read_from_links_and_names() {

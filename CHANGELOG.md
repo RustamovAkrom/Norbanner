@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.45]
+
+### English
+
+- **GlazeWM in Plugins**: add it in one click to have windows arranged by themselves. Install downloads it, the first Open runs its installer, and later ones start it.
+
+### Español
+
+- **GlazeWM en Complementos**: añádelo con un clic para que las ventanas se ordenen solas. Instalar lo descarga, el primer Abrir ejecuta su instalador y los siguientes lo inician.
+
 ## [0.2.44]
 
 ### English
