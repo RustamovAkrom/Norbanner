@@ -10,10 +10,14 @@ copia la sección de la versión que se publica a la release de GitHub.
 
 ### English
 
+- **Plugin downloads**: a progress bar, and the download goes on when you change page or close Settings.
+- Adding and installing plugins still works after GitHub's hourly limit (the "403" error).
 - **GlazeWM in Plugins**: add it in one click to have windows arranged by themselves. Install downloads it, the first Open runs its installer, and later ones start it.
 
 ### Español
 
+- **Descargas de complementos**: barra de progreso, y la descarga sigue al cambiar de página o cerrar Ajustes.
+- Añadir e instalar complementos funciona también tras el límite por hora de GitHub (error "403").
 - **GlazeWM en Complementos**: añádelo con un clic para que las ventanas se ordenen solas. Instalar lo descarga, el primer Abrir ejecuta su instalador y los siguientes lo inician.
 
 ## [0.2.44]

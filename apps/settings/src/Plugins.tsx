@@ -9,6 +9,9 @@ export interface Plugin {
   version: string; latest: string; path: string;
 }
 
+/** A download the app is making, whether or not this page was open. */
+interface Download { received: number; total: number | null; error: string | null }
+
 /** Repositories offered until they are added. */
 const SUGGESTED = [
   { id: "NobodyNot543/WinRaptor", name: "WinRaptor" },
@@ -24,6 +27,8 @@ export function Plugins({ t }: { t: Texts }) {
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
 
+  const [downloads, setDownloads] = useState<Record<string, Download>>({});
+
   const reload = () => invoke<Plugin[] | null>("list_plugins").then((list) => setPlugins(list ?? []));
   useEffect(() => {
     reload()
@@ -31,6 +36,22 @@ export function Plugins({ t }: { t: Texts }) {
       .then((list) => { if (list) setPlugins(list); })
       .catch(() => {});
   }, []);
+
+  // Asked of the app, so a download started before leaving the page, or
+  // closing the window, is found again.
+  const look = () => invoke<Record<string, Download> | null>("plugin_downloads")
+    .then((now) => setDownloads(now ?? {})).catch(() => {});
+  const coming = Object.values(downloads).some((d) => d.error === null);
+  useEffect(() => { void look(); }, []);
+  useEffect(() => {
+    if (!coming) return;
+    const timer = setInterval(() => { void look(); }, 300);
+    return () => { clearInterval(timer); void reload().catch(() => {}); };
+  }, [coming]);
+  const install = (id: string) => {
+    setDownloads((now) => ({ ...now, [id]: { received: 0, total: null, error: null } }));
+    void invoke("install_plugin", { id }).catch(() => {}).finally(() => { void look(); });
+  };
 
   const words: Record<string, string> = {
     bad_repository: t.pluginErrorRepository, not_found: t.pluginErrorNotFound,
@@ -89,11 +110,22 @@ export function Plugins({ t }: { t: Texts }) {
         {plugins.map((p) => {
           const installed = p.path !== "";
           const newer = p.github && installed && p.latest !== "" && p.latest !== p.version;
+          const download = downloads[p.id];
+          const loading = download !== undefined && download.error === null;
+          const percent = loading && download.total
+            ? Math.min(100, Math.floor((download.received / download.total) * 100)) : undefined;
           return <div key={p.id} className="plugin">
             <span className="plugin-mark" aria-hidden="true">{p.name.slice(0, 1).toUpperCase()}</span>
             <span className="plugin-text">
               <strong>{p.name}{p.version ? <em>{p.version}</em> : null}</strong>
               <small title={p.id}>{p.description || p.id}</small>
+              {loading ? <span className="plugin-progress">
+                <progress max={100} value={percent} aria-label={p.name} />
+                <small>{percent === undefined ? "" : `${percent}% · `}{(download.received / 1048576).toFixed(1)}
+                  {download.total ? ` / ${(download.total / 1048576).toFixed(1)}` : ""} MB</small>
+              </span> : null}
+              {download?.error ? <small className="google-fonts-error" role="alert">
+                {words[download.error] ?? download.error}</small> : null}
             </span>
             <span className="plugin-actions">
               {asking === p.id ? <>
@@ -105,13 +137,13 @@ export function Plugins({ t }: { t: Texts }) {
               </> : <>
                 {installed && !newer ? <button type="button" className="tonal-button" disabled={busy !== null}
                   onClick={() => { void run(p.id, () => invoke("open_plugin", { id: p.id })); }}>{t.pluginsOpen}</button> : null}
-                {!installed || newer ? <button type="button" className="tonal-button" disabled={busy !== null}
-                  onClick={() => { void run(p.id, () => invoke("install_plugin", { id: p.id })); }}>
-                  {busy === p.id ? t.pluginsWorking : newer ? `${t.pluginsUpdate} ${p.latest}` : t.pluginsInstall}
+                {!installed || newer ? <button type="button" className="tonal-button" disabled={busy !== null || loading}
+                  onClick={() => install(p.id)}>
+                  {loading ? t.pluginsWorking : newer ? `${t.pluginsUpdate} ${p.latest}` : t.pluginsInstall}
                 </button> : null}
                 {p.github ? <button type="button" className="text-button plain"
                   onClick={() => { void invoke("open_plugin_page", { repository: p.id }); }}>GitHub</button> : null}
-                <button type="button" className="text-button" disabled={busy !== null}
+                <button type="button" className="text-button" disabled={busy !== null || loading}
                   onClick={() => setAsking(p.id)}>{t.pluginsRemove}</button>
               </>}
             </span>

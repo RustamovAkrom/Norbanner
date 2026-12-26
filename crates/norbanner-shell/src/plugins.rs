@@ -14,7 +14,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::google_fonts::get;
+use crate::google_fonts::{download, get};
 
 /// What GitHub may answer, and the largest program downloaded.
 const MAX_ANSWER: usize = 4 * 1024 * 1024;
@@ -169,8 +169,65 @@ fn choose(repository: &str, release: &serde_json::Value) -> Option<Asset> {
         .map(|(_, asset)| asset)
 }
 
+/// GitHub answers only so many questions an hour without an account; its
+/// web pages go on answering.
+fn limited(error: &str) -> bool {
+    error.ends_with("403") || error.ends_with("429")
+}
+
+fn page(path: &str) -> Result<String, String> {
+    let body = get("github.com", path, MAX_ANSWER)?;
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// The tag of the release a release's page shows.
+fn page_tag(repository: &str, html: &str) -> Option<String> {
+    let marker = format!("{repository}/releases/expanded_assets/");
+    let rest = &html[html.find(&marker)? + marker.len()..];
+    let tag = &rest[..rest.find(['"', '\'', '?', '<'])?];
+    (!tag.is_empty()).then(|| tag.to_string())
+}
+
+/// The files a release's page lists, written as the API writes them (without
+/// their size, which the pages only round).
+fn page_release(repository: &str, tag: &str, html: &str) -> serde_json::Value {
+    let link = format!("href=\"/{repository}/releases/download/");
+    let assets: Vec<serde_json::Value> = html
+        .split(&link)
+        .skip(1)
+        .filter_map(|row| {
+            let file = &row[..row.find('"')?];
+            let name = file.rsplit('/').next()?;
+            // What follows, up to the next file, is this one's.
+            let digest = row.find("sha256:").map_or("", |at| {
+                let hex = &row[at..];
+                &hex[..hex.len().min(7 + 64)]
+            });
+            Some(serde_json::json!({
+                "name": name,
+                "browser_download_url":
+                    format!("https://github.com/{repository}/releases/download/{file}"),
+                "digest": digest,
+                "size": 0,
+            }))
+        })
+        .collect();
+    serde_json::json!({ "tag_name": tag, "assets": assets })
+}
+
+fn release_from_pages(repository: &str) -> Result<serde_json::Value, String> {
+    let shown = page(&format!("/{repository}/releases/latest"))?;
+    let tag = page_tag(repository, &shown).ok_or("no_release")?;
+    let files = page(&format!("/{repository}/releases/expanded_assets/{tag}"))?;
+    Ok(page_release(repository, &tag, &files))
+}
+
 fn latest(repository: &str) -> Result<(String, Asset), String> {
-    let release = api(&format!("/repos/{repository}/releases/latest")).map_err(|e| {
+    let release = match api(&format!("/repos/{repository}/releases/latest")) {
+        Err(e) if limited(&e) => release_from_pages(repository),
+        answer => answer,
+    }
+    .map_err(|e| {
         if e.ends_with("404") {
             "no_release".into()
         } else {
@@ -188,7 +245,15 @@ fn latest(repository: &str) -> Result<(String, Asset), String> {
 /// `no_release`, `no_program`), or what went wrong.
 pub fn add_repository(typed: &str) -> Result<Plugin, String> {
     let repository = parse_repository(typed).ok_or("bad_repository")?;
-    let about = api(&format!("/repos/{repository}")).map_err(|e| {
+    // Over the hourly limit it is added as typed, without its description.
+    let about = match api(&format!("/repos/{repository}")) {
+        Err(e) if limited(&e) => Ok(serde_json::json!({
+            "name": repository.rsplit('/').next(),
+            "full_name": repository,
+        })),
+        answer => answer,
+    }
+    .map_err(|e| {
         if e.ends_with("404") {
             "not_found".into()
         } else {
@@ -266,7 +331,7 @@ fn home(repository: &str) -> PathBuf {
 /// # Errors
 /// A key as in [`add_repository`], `bad_download` when the file is not what
 /// GitHub says it is, `in_use` while the old one is open, or what went wrong.
-pub fn install(id: &str) -> Result<Plugin, String> {
+pub fn install(id: &str, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<Plugin, String> {
     let plugin = find(id)?;
     if !plugin.github {
         return Ok(plugin);
@@ -280,8 +345,11 @@ pub fn install(id: &str) -> Result<Plugin, String> {
         .url
         .strip_prefix("https://github.com")
         .ok_or("bad_download")?;
-    let body = get("github.com", path, MAX_PROGRAM)?;
-    let matches = body.len() as u64 == asset.size
+    let known = (asset.size > 0).then_some(asset.size);
+    let body = download("github.com", path, MAX_PROGRAM, &mut |got, total| {
+        progress(got, known.or(total));
+    })?;
+    let matches = known.is_none_or(|size| body.len() as u64 == size)
         && asset
             .sha256
             .as_ref()
@@ -425,6 +493,29 @@ mod tests {
     }
 
     #[test]
+    fn a_release_is_read_from_its_pages() {
+        let shown =
+            r#"<include-fragment src="https://github.com/o/r/releases/expanded_assets/v1.2">"#;
+        assert_eq!(page_tag("o/r", shown).as_deref(), Some("v1.2"));
+        assert_eq!(
+            page_tag("o/r", "<p>There aren't any releases here</p>"),
+            None
+        );
+        let digest = "a".repeat(64);
+        let files = format!(
+            r#"<a href="/o/r/releases/download/v1.2/app.dmg">x</a> sha256:{}
+               <a href="/o/r/releases/download/v1.2/app.exe">x</a> sha256:{digest}<"#,
+            "b".repeat(64)
+        );
+        let Some(chosen) = choose("o/r", &page_release("o/r", "v1.2", &files)) else {
+            panic!("no program chosen");
+        };
+        assert_eq!(chosen.name, "app.exe");
+        assert_eq!(chosen.size, 0);
+        assert_eq!(chosen.sha256, Some(digest));
+    }
+
+    #[test]
     fn repositories_are_read_from_links_and_names() {
         for typed in [
             "owner/repo",
@@ -490,7 +581,7 @@ mod tests {
     fn installs_a_release_online() -> Result<(), String> {
         let added = add_repository("https://github.com/NobodyNot543/WinRaptor")?;
         assert!(added.path.is_empty());
-        let installed = install(&added.id)?;
+        let installed = install(&added.id, &mut |_, _| {})?;
         println!("{installed:?}");
         assert!(Path::new(&installed.path).is_file());
         assert_eq!(list().len(), 1);
