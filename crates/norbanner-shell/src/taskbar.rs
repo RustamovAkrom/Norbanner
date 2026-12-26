@@ -4,21 +4,34 @@
 //! window invisible and click-through. `ShowWindow(SW_HIDE)` does not work on
 //! Windows 11 because Explorer shows the taskbar again.
 //!
+//! Explorer takes that back now and then (its bar slides in when the pointer
+//! touches its edge), so a window event puts it right at once
+//! ([`repair_if_shown`]). With [`set_off`] the bar also gets an empty window
+//! region: nothing of it can be drawn or clicked, whatever Explorer does to
+//! its transparency. None of it needs an administrator, as Explorer runs as
+//! the user.
+//!
 //! The original auto-hide setting is saved the first time the taskbar is taken
 //! over and deleted only when it is restored. If the dock exits unexpectedly
 //! and restarts, its own auto-hide setting is not mistaken for the user's.
 
-use std::{env, fs, mem::size_of, path::PathBuf};
+use std::{
+    env, fs,
+    mem::size_of,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HWND, LPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, RECT},
+        Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgnBox, NULLREGION, SetWindowRgn},
         UI::{
             Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage},
             WindowsAndMessaging::{
-                FindWindowExW, GWL_EXSTYLE, GetLayeredWindowAttributes, GetWindowLongPtrW,
-                GetWindowTextW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
-                WS_EX_LAYERED, WS_EX_TRANSPARENT,
+                FindWindowExW, GWL_EXSTYLE, GetClassNameW, GetLayeredWindowAttributes,
+                GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, LWA_ALPHA,
+                SetLayeredWindowAttributes, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT,
             },
         },
     },
@@ -51,6 +64,75 @@ pub fn explorer_tray() -> Option<HWND> {
 const SECONDARY: PCWSTR = w!("Shell_SecondaryTrayWnd");
 const GHOST_STYLES: isize = (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize;
 
+/// The taskbar is taken over now, by this process.
+static TAKEN: AtomicBool = AtomicBool::new(false);
+/// It has to be off completely, not only see-through.
+static OFF: AtomicBool = AtomicBool::new(false);
+
+/// Whether the taskbar, while taken over, is off completely: with an empty
+/// window region nothing of it shows or takes the mouse.
+pub fn set_off(off: bool) {
+    OFF.store(off, Ordering::Relaxed);
+}
+
+/// Hides the taskbar again if `hwnd` is one Explorer just showed or moved.
+/// Called for each window event of Explorer's, so it is quick to say no.
+pub fn repair_if_shown(hwnd: HWND) {
+    if TAKEN.load(Ordering::Relaxed) && is_taskbar_class(hwnd) && !is_put_away(hwnd) {
+        take_over();
+    }
+}
+
+/// The process whose taskbar it is.
+#[must_use]
+pub fn explorer_pid() -> Option<u32> {
+    let mut pid = 0;
+    // SAFETY: Read-only query with a valid output.
+    unsafe { GetWindowThreadProcessId(explorer_tray()?, Some(&raw mut pid)) };
+    (pid != 0).then_some(pid)
+}
+
+fn is_taskbar_class(hwnd: HWND) -> bool {
+    let mut name = [0u16; 32];
+    // SAFETY: The buffer outlives the call, which returns the length.
+    let len = unsafe { GetClassNameW(hwnd, &mut name) }.max(0) as usize;
+    // SAFETY: Both are static strings ending in NUL.
+    unsafe { name[..len] == *PRIMARY.as_wide() || name[..len] == *SECONDARY.as_wide() }
+}
+
+/// Hidden as it has to be: see-through, and with nothing left of it when
+/// the taskbar is off completely.
+fn is_put_away(hwnd: HWND) -> bool {
+    is_ghosted(hwnd) && has_no_area(hwnd) == OFF.load(Ordering::Relaxed)
+}
+
+fn has_no_area(hwnd: HWND) -> bool {
+    let mut area = RECT::default();
+    // SAFETY: Read-only query with a valid output; without a region (or a
+    // window) it answers with an error.
+    unsafe { GetWindowRgnBox(hwnd, &raw mut area) == NULLREGION }
+}
+
+/// Leaves the window with nothing to draw or click, or gives it back its
+/// whole area.
+fn set_no_area(hwnd: HWND, none: bool) {
+    if has_no_area(hwnd) == none {
+        return;
+    }
+    // SAFETY: Windows owns the region once it is set; one it refused is
+    // deleted here.
+    unsafe {
+        if none {
+            let empty = CreateRectRgn(0, 0, 0, 0);
+            if SetWindowRgn(hwnd, Some(empty), true) == 0 {
+                let _ = DeleteObject(empty.into());
+            }
+        } else {
+            SetWindowRgn(hwnd, None, true);
+        }
+    }
+}
+
 fn state_file() -> PathBuf {
     PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default())
         .join("Norbanner")
@@ -62,12 +144,14 @@ fn state_file() -> PathBuf {
 /// Idempotent; can be called again after Explorer restarts or Windows redraws
 /// the taskbar.
 pub fn take_over() -> bool {
-    take_over_taskbars(&taskbars(), &state_file())
+    let taken = take_over_taskbars(&taskbars(), &state_file());
+    TAKEN.store(true, Ordering::Relaxed);
+    taken
 }
 
 /// Whether Explorer has restored the visibility of a taskbar window.
 pub fn needs_visibility_repair() -> bool {
-    taskbars().into_iter().any(|hwnd| !is_ghosted(hwnd))
+    taskbars().into_iter().any(|hwnd| !is_put_away(hwnd))
 }
 
 fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
@@ -97,6 +181,7 @@ fn take_over_taskbars(bars: &[HWND], file: &std::path::Path) -> bool {
     let mut hidden = true;
     for &hwnd in bars {
         hidden &= is_ghosted(hwnd) || set_ghost(hwnd, true);
+        set_no_area(hwnd, OFF.load(Ordering::Relaxed));
     }
     hidden
 }
@@ -120,15 +205,18 @@ pub fn give_back_on_exit() {
 /// Restores the taskbar to its state before `take_over`. Has no effect if the
 /// dock did not take it over.
 pub fn give_back() {
+    TAKEN.store(false, Ordering::Relaxed);
     let file = state_file();
     let Ok(original) = fs::read_to_string(&file) else {
         // No saved state; make sure the taskbar is visible anyway.
         for hwnd in taskbars() {
+            set_no_area(hwnd, false);
             set_ghost(hwnd, false);
         }
         return;
     };
     for hwnd in taskbars() {
+        set_no_area(hwnd, false);
         set_ghost(hwnd, false);
     }
     set_autohide(original.trim() == "1");
@@ -255,10 +343,16 @@ mod tests {
             SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA)?;
             let reset_was_detected = !is_ghosted(window);
             let hidden_again = set_ghost(window, true);
+            let whole = !has_no_area(window);
+            set_no_area(window, true);
+            let gone = has_no_area(window);
+            set_no_area(window, false);
+            let back = !has_no_area(window);
             let restored = set_ghost(window, false);
             let styles = GetWindowLongPtrW(window, GWL_EXSTYLE);
             let _ = DestroyWindow(window);
             assert!(!initially_ghosted);
+            assert!(whole && gone && back);
             assert!(hidden);
             assert!(reset_was_detected);
             assert!(hidden_again);

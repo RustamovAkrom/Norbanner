@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use norbanner_config::Desktop;
+use norbanner_config::MusicLook;
 use norbanner_core::geom::Rect;
 use norbanner_shell::spectrum::Frame;
 use norbanner_theme::{Color, Palette};
@@ -193,14 +193,14 @@ fn dimmed(c: Color, by: f32) -> Color {
 }
 
 /// Whether the colours are the user's own.
-pub fn own(desktop: &Desktop) -> bool {
-    desktop.music_color == "own"
+pub fn own(chosen: MusicLook) -> bool {
+    chosen.color == "own"
 }
 
 /// The colour its two come from, unless they are the user's own: the song's
 /// cover's or the theme's.
-fn base(desktop: &Desktop, state: &SystemState, pal: &Palette) -> Color {
-    lively(match desktop.music_color.as_str() {
+fn base(chosen: MusicLook, state: &SystemState, pal: &Palette) -> Color {
+    lively(match chosen.color {
         "theme" => pal.primary,
         _ => match state.cover_color {
             Some(colour) => colour,
@@ -213,11 +213,11 @@ fn base(desktop: &Desktop, state: &SystemState, pal: &Palette) -> Color {
 
 /// Whether what plays has a white cover: its black and white starts from the
 /// white.
-fn white_cover(desktop: &Desktop, state: &SystemState) -> bool {
+fn white_cover(chosen: MusicLook, state: &SystemState) -> bool {
     let Some((_, wash)) = &state.ambient else {
         return false;
     };
-    if state.cover_color.is_some() || own(desktop) || desktop.music_color == "theme" {
+    if state.cover_color.is_some() || own(chosen) || chosen.color == "theme" {
         return false;
     }
     let pixels = wash.bgra.as_chunks::<4>().0;
@@ -229,17 +229,14 @@ fn white_cover(desktop: &Desktop, state: &SystemState) -> bool {
 }
 
 /// The two colours of the gradient, at the left and at the right.
-pub fn pair(desktop: &Desktop, state: &SystemState, pal: &Palette) -> (Color, Color) {
-    let base = base(desktop, state, pal);
+pub fn pair(chosen: MusicLook, state: &SystemState, pal: &Palette) -> (Color, Color) {
+    let base = base(chosen, state, pal);
     let (left, right) = (dimmed(base, 0.12), base);
-    if !own(desktop) {
+    if !own(chosen) {
         return (left, right);
     }
     let of = |hex: &str, other| norbanner_config::parse_hex(hex).map_or(other, Color::from_u32);
-    (
-        of(&desktop.music_left, left),
-        of(&desktop.music_right, right),
-    )
+    (of(chosen.left, left), of(chosen.right, right))
 }
 
 /// One of the two: its gradient, from the left to the right, and its letters.
@@ -274,9 +271,9 @@ fn reads(ink: Color, left: Color, right: Color) -> f32 {
 /// the light. Of the user's own two: the gradient as it is, and as dark (or,
 /// if it is dark already, as light) as makes a difference; the letters of
 /// each are the ones of its colours that read well.
-fn looks(desktop: &Desktop, state: &SystemState, pal: &Palette) -> [Look; 2] {
-    if !own(desktop) {
-        let base = base(desktop, state, pal);
+fn looks(chosen: MusicLook, state: &SystemState, pal: &Palette) -> [Look; 2] {
+    if !own(chosen) {
+        let base = base(chosen, state, pal);
         let mut looks = [
             Look {
                 left: dimmed(base, 0.03),
@@ -291,13 +288,13 @@ fn looks(desktop: &Desktop, state: &SystemState, pal: &Palette) -> [Look; 2] {
                 rim: None,
             },
         ];
-        if white_cover(desktop, state) {
+        if white_cover(chosen, state) {
             looks.reverse();
             looks[0].left = dimmed(base, 0.8);
         }
         return looks;
     }
-    let (left, right) = pair(desktop, state, pal);
+    let (left, right) = pair(chosen, state, pal);
     let dressed = |left: Color, right: Color| {
         // The livelier end's colour, and what is left of it in the extremes.
         let main = lively(if light(right) >= light(left) {
@@ -345,7 +342,11 @@ fn looks(desktop: &Desktop, state: &SystemState, pal: &Palette) -> [Look; 2] {
 pub fn draw(ui: &mut Ui, bounds: Rect) {
     let beats = ui.state.beats;
     let (turn, push) = (beats.turn(ui.now), beats.pushed(ui.now));
-    let [first, second] = looks(&ui.config.desktop, ui.state, ui.pal);
+    let [first, second] = looks(
+        ui.config.desktop.music_look(ui.state.screen),
+        ui.state,
+        ui.pal,
+    );
     let (now, before) = if beats.second {
         (second, first)
     } else {
@@ -425,9 +426,9 @@ pub fn panel(ui: &mut Ui, bounds: Rect, panel: &Panel) {
         p.on_surface,
     );
     y += 28.0;
-    let desktop = &ui.config.desktop;
-    let mine = own(desktop);
-    let theme = !mine && desktop.music_color == "theme";
+    let chosen = ui.config.desktop.music_look(panel.screen);
+    let mine = own(chosen);
+    let theme = !mine && chosen.color == "theme";
     let each = (INNER - 12.0) / 3.0;
     for (n, (name, on, choose)) in [
         ("wall_song", !mine && !theme, Choose::Song),
@@ -442,7 +443,7 @@ pub fn panel(ui: &mut Ui, bounds: Rect, panel: &Panel) {
     }
     y += 38.0;
 
-    let (left, right) = pair(desktop, ui.state, ui.pal);
+    let (left, right) = pair(chosen, ui.state, ui.pal);
     let strip = Rect::new(x, y, INNER, 34.0);
     ui.p.rect_hgradient(strip, 12.0, left, right);
     ui.p.outline(strip, 12.0, 1.0, p.on_surface.with_alpha(0.2));
@@ -592,13 +593,13 @@ mod tests {
             ("#ffffff", "#ffe0f0"),
             ("#0030a0", "#00c0ff"),
         ] {
-            let desktop = Desktop {
+            let desktop = norbanner_config::Desktop {
                 music_color: "own".into(),
                 music_left: left.into(),
                 music_right: right.into(),
                 ..Default::default()
             };
-            let [first, second] = looks(&desktop, &state, &pal);
+            let [first, second] = looks(desktop.music_look(0), &state, &pal);
             // Seen as chosen.
             assert_eq!(format!("#{}", first.left.hex()), left);
             assert_eq!(format!("#{}", first.right.hex()), right);
@@ -620,7 +621,7 @@ mod tests {
             primary: black,
             ..Default::default()
         };
-        let desktop = |from: &str| Desktop {
+        let desktop = |from: &str| norbanner_config::Desktop {
             music_color: from.into(),
             ..Default::default()
         };
@@ -644,14 +645,14 @@ mod tests {
             ("theme", &white),
             ("song", &SystemState::default()),
         ] {
-            for look in looks(&desktop(from), state, &pal) {
+            for look in looks(desktop(from).music_look(0), state, &pal) {
                 let reads = reads(look.ink, look.left, look.right);
                 assert!(reads > 4.0, "{from}: {reads}");
             }
         }
         // The white one rests on white, the black one on black.
-        assert!(light(looks(&desktop("song"), &white, &pal)[0].left) > 0.5);
-        assert!(light(looks(&desktop("song"), &dark, &pal)[0].left) < 0.05);
+        assert!(light(looks(desktop("song").music_look(0), &white, &pal)[0].left) > 0.5);
+        assert!(light(looks(desktop("song").music_look(0), &dark, &pal)[0].left) < 0.05);
     }
 
     #[test]

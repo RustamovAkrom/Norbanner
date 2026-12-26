@@ -100,6 +100,22 @@ impl BarState {
     pub fn animating(&self, now: Instant) -> bool {
         self.selector.animating(now) || self.selector_tail.animating(now)
     }
+
+    /// Forgets where its items were last drawn: for a screen whose bar is
+    /// hidden, so none of its hover spots or drop targets linger.
+    pub fn clear(&mut self) {
+        self.app_tiles.clear();
+        self.tray = None;
+        self.network = None;
+        self.bluetooth = None;
+        self.keyboard = None;
+        self.battery = None;
+        self.power = None;
+        self.folder_tiles.clear();
+        self.add_folder = None;
+        self.folder_open = None;
+        self.hidden.clear();
+    }
 }
 
 /// The bar's full width for these tokens and border.
@@ -561,6 +577,8 @@ fn music(ui: &mut Ui, rect: Rect, along: Along) {
         Rect::new(rect.x, rect.y, previous.x - rect.x, rect.h),
         Action::OpenPlayer,
     );
+    // The wheel moves between the apps playing (music, a video in a browser).
+    ui.scroll(rect, Action::Media(crate::media::Control::Source(0)));
     // Skipping back and forward, dimmed when the player can't.
     for (r, glyph, can, control) in [
         (
@@ -1214,15 +1232,24 @@ fn app_label(ui: &Ui, active: &crate::state::ActiveWindow) -> String {
 }
 
 /// What the active-window entry reads: the active app's name, or the
-/// project's name on the bare desktop, so the bar is never left empty there.
+/// configured desktop title on the bare desktop, so the bar is never left
+/// empty there.
 fn active_label(ui: &Ui) -> String {
-    ui.state
-        .active
-        .as_ref()
-        .map_or_else(|| DESKTOP_LABEL.to_string(), |active| app_label(ui, active))
+    ui.state.active.as_ref().map_or_else(
+        || desktop_label(&ui.config.bar.default_title),
+        |active| app_label(ui, active),
+    )
 }
 
-const DESKTOP_LABEL: &str = "Norbanner";
+/// The desktop title, trimmed; blank falls back to Norbanner's own name.
+fn desktop_label(configured: &str) -> String {
+    let title = configured.trim();
+    if title.is_empty() {
+        norbanner_config::DEFAULT_BAR_TITLE.to_string()
+    } else {
+        title.to_string()
+    }
+}
 
 fn active_window(ui: &mut Ui, rect: Rect, along: Along, state: &mut BarState) {
     let active = ui.state.active.clone();
@@ -1451,11 +1478,12 @@ enum Status {
 }
 
 fn statuses(ui: &Ui) -> Vec<Status> {
-    ui.config
-        .bar
-        .status_icons
+    let osd = &ui.config.osd;
+    let force_audio = osd.enabled && osd.enable_mixer && osd.volume_icon_opens_mixer;
+    let icons = &ui.config.bar.status_icons;
+    let mut shown: Vec<Status> = icons
         .iter()
-        .filter(|e| e.enabled)
+        .filter(|e| e.enabled || (force_audio && e.id == "audio"))
         .filter_map(|e| {
             Some(match e.id.as_str() {
                 "lockStatus" if ui.state.caps_lock || ui.state.num_lock => Status::Lock,
@@ -1468,7 +1496,21 @@ fn statuses(ui: &Ui) -> Vec<Status> {
                 _ => return None,
             })
         })
-        .collect()
+        .collect();
+    // Belt and suspenders: the icon the volume mixer option needs shows even
+    // if the saved list has not caught up. In its place when listed but off,
+    // otherwise after the lock indicator (or first).
+    if force_audio
+        && !icons.iter().any(|e| e.id == "audio")
+        && !shown.iter().any(|s| matches!(s, Status::Audio))
+    {
+        let at = shown
+            .iter()
+            .position(|s| matches!(s, Status::Lock))
+            .map_or(0, |i| i + 1);
+        shown.insert(at, Status::Audio);
+    }
+    shown
 }
 
 /// Height of one status row; the battery capsule is taller.
@@ -1706,7 +1748,15 @@ fn status_icons(ui: &mut Ui, rect: Rect, state: &mut BarState, along: Along, key
                     .volume
                     .map_or((0.0, true), |v| (f32::from(v.percent) / 100.0, v.muted));
                 ui.p.icon(volume_icon(percent, muted), cx, cy, t.icon.small, 1.0, a);
-                ui.click(cell, Action::ToggleMute);
+                let osd = &ui.config.osd;
+                // With the mixer and its option on, the icon opens the mixer;
+                // otherwise it mutes as always.
+                let action = if osd.enabled && osd.enable_mixer && osd.volume_icon_opens_mixer {
+                    Action::OpenVolumeMixer
+                } else {
+                    Action::ToggleMute
+                };
+                ui.click(cell, action);
             }
             Status::Microphone => {
                 ui.p.icon(icons::MIC, cx, cy, t.icon.small, 1.0, a);
@@ -1837,6 +1887,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_desktop_label_uses_the_configured_title() {
+        assert_eq!(desktop_label("My PC"), "My PC");
+        assert_eq!(desktop_label("  Mi escritorio  "), "Mi escritorio");
+        // Blank leaves the bar with Norbanner's own name, never empty.
+        assert_eq!(desktop_label(""), norbanner_config::DEFAULT_BAR_TITLE);
+        assert_eq!(desktop_label("   "), norbanner_config::DEFAULT_BAR_TITLE);
+    }
 
     #[test]
     fn many_windows_fit_the_badge() {

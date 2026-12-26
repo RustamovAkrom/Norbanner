@@ -726,18 +726,52 @@ pub fn has_icon(path: &str) -> bool {
     })
 }
 
-/// Presses the tray icon of the program at `path` as Explorer would;
-/// returns false when it has none the shell knows.
+/// The icon whose menu the last `Click::Menu` opened, to move on to the
+/// next one of the same program (two OneDrive accounts share one program).
+static LAST_MENU: Mutex<Option<(isize, u32)>> = Mutex::new(None);
+
+/// Presses the tray icons of the program at `path` as Explorer would;
+/// returns false when it has none the shell knows. A program with several
+/// icons (one per account) is opened through all of them, and its menu is
+/// taken from the next one each time, so every icon is reachable.
 pub fn click(path: &str, click: Click) -> bool {
     let Ok(icons) = ICONS.lock() else {
         return false;
     };
-    let Some(icon) = icons
+    let matching: Vec<&Icon> = icons
         .iter()
-        .find(|icon| !icon.hidden && icon.callback != 0 && icon.path.eq_ignore_ascii_case(path))
-    else {
+        .filter(|icon| !icon.hidden && icon.callback != 0 && icon.path.eq_ignore_ascii_case(path))
+        .collect();
+    if matching.is_empty() {
         return false;
-    };
+    }
+    match click {
+        Click::Open => {
+            for icon in matching {
+                press(icon, click);
+            }
+        }
+        Click::Menu => {
+            let Ok(mut last) = LAST_MENU.lock() else {
+                return false;
+            };
+            let next = (*last)
+                .and_then(|(hwnd, id)| {
+                    matching
+                        .iter()
+                        .position(|icon| icon.hwnd == hwnd && icon.id == id)
+                })
+                .map_or(0, |at| (at + 1) % matching.len());
+            let icon = matching[next];
+            *last = Some((icon.hwnd, icon.id));
+            press(icon, click);
+        }
+    }
+    true
+}
+
+/// Sends one icon's app the mouse messages of `click`.
+fn press(icon: &Icon, click: Click) {
     let hwnd = HWND(icon.hwnd as *mut _);
     let mut point = POINT::default();
     // SAFETY: Out-pointer is a valid local; lets the app take the
@@ -782,7 +816,6 @@ pub fn click(path: &str, click: Click) -> bool {
             }
         }
     }
-    true
 }
 
 #[cfg(test)]

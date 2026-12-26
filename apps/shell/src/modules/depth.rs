@@ -13,8 +13,21 @@ use crate::{
     ui::Ui,
 };
 
+/// How far looking for a wallpaper's front has gone.
+#[derive(Default)]
+pub struct Search {
+    /// A worker is on it.
+    pub busy: bool,
+    /// Changes with each choice of the user's.
+    pub version: u32,
+    /// The choice the one found follows.
+    pub found: u32,
+}
+
 /// The front of the wallpaper being painted by hand.
 pub struct Brush {
+    /// The screen whose wallpaper it is.
+    pub screen: u32,
     /// It paints the front, or the back.
     pub front: bool,
     /// It reaches the edges of what it touches.
@@ -37,6 +50,7 @@ pub struct Brush {
 impl Default for Brush {
     fn default() -> Self {
         Self {
+            screen: 0,
             front: true,
             fit: true,
             size: 0.025,

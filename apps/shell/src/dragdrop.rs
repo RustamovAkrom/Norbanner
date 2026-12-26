@@ -9,11 +9,15 @@ use std::{
     path::PathBuf,
 };
 
+use norbanner_shell::desktop_items;
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, POINTL, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, POINTL, WPARAM},
         System::{
-            Com::{CoTaskMemFree, DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL},
+            Com::{
+                CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, DVASPECT_CONTENT, FORMATETC,
+                IDataObject, TYMED_HGLOBAL,
+            },
             Ole::{
                 CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE,
                 IDropSource, IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium,
@@ -24,8 +28,9 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE},
             Shell::{
-                BHID_DataObject, Common::ITEMIDLIST, DragQueryFileW, HDROP,
-                SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
+                BHID_DataObject, CLSID_DragDropHelper, Common::ITEMIDLIST, DragQueryFileW, HDROP,
+                IDropTargetHelper, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
+                SHParseDisplayName,
             },
             WindowsAndMessaging::{KillTimer, PostMessageW, SetTimer, WM_NULL},
         },
@@ -37,10 +42,19 @@ use crate::events::{self, Event};
 
 type Beat = (unsafe fn(*mut ()), *mut ());
 
+/// A rectangle on the screen (left, top, right, bottom) and what is there.
+type Place = ([i32; 4], String);
+
 thread_local! {
     /// Where files may be let go, per window: left, top, right, bottom in
     /// screen pixels.
     static ZONES: RefCell<HashMap<isize, [i32; 4]>> = RefCell::new(HashMap::new());
+    /// The folders and the bin each desktop window shows, in screen pixels:
+    /// what is let go on one goes into it.
+    static PLACES: RefCell<HashMap<isize, Vec<Place>>> = RefCell::new(HashMap::new());
+    /// The desktop's own items are what is being dragged: over a desktop
+    /// they only change place.
+    static OWN_ITEMS: Cell<bool> = const { Cell::new(false) };
     /// What keeps the shell alive while Windows runs a drag.
     static BEAT: Cell<Option<Beat>> = const { Cell::new(None) };
 }
@@ -51,6 +65,34 @@ pub fn set_zone(hwnd: HWND, zone: Option<[i32; 4]>) {
         Some(zone) => zones.insert(hwnd.0 as isize, zone),
         None => zones.remove(&(hwnd.0 as isize)),
     });
+}
+
+/// The folders and the bin this desktop window shows now.
+pub fn set_places(hwnd: HWND, places: Vec<([i32; 4], String)>) {
+    PLACES.with_borrow_mut(|all| all.insert(hwnd.0 as isize, places));
+}
+
+/// Whether the drag about to start (or just over) is of the desktop's items.
+pub fn set_own_items(own: bool) {
+    OWN_ITEMS.set(own);
+}
+
+fn place_at(hwnd: isize, at: &POINTL) -> Option<String> {
+    PLACES.with_borrow(|all| {
+        all.get(&hwnd)?
+            .iter()
+            .find(|(r, _)| at.x >= r[0] && at.y >= r[1] && at.x < r[2] && at.y < r[3])
+            .map(|(_, id)| id.clone())
+    })
+}
+
+/// A message of the window's own, to get the main loop going: the calls of
+/// a drag arrive inside Windows' message handling.
+fn wake(hwnd: isize) {
+    // SAFETY: Posting to our own window.
+    unsafe {
+        let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_NULL, WPARAM(0), LPARAM(0));
+    }
 }
 
 fn in_zone(hwnd: isize, at: &POINTL) -> bool {
@@ -74,21 +116,7 @@ impl Target_Impl {
     fn tell(&self, over: bool) {
         if self.over.replace(over) != over {
             events::push(Event::FilesOver(over));
-            self.wake();
-        }
-    }
-
-    /// The calls of a drag arrive inside Windows' message handling; a
-    /// message of the window's own gets the main loop going.
-    fn wake(&self) {
-        // SAFETY: Posting to our own window.
-        unsafe {
-            let _ = PostMessageW(
-                Some(HWND(self.hwnd as *mut _)),
-                WM_NULL,
-                WPARAM(0),
-                LPARAM(0),
-            );
+            wake(self.hwnd);
         }
     }
 
@@ -157,11 +185,203 @@ impl IDropTarget_Impl for Target_Impl {
             let taken = crate::draft::take(data);
             if !taken.is_empty() {
                 events::push(Event::FilesDropped(taken));
-                self.wake();
+                wake(self.hwnd);
             }
         }
         self.tell(false);
         Ok(())
+    }
+}
+
+/// A desktop window takes what Explorer's desktop takes, and Explorer's own
+/// code does the work: files are moved or copied (Ctrl, Shift and Alt choose
+/// as always), an app leaves a shortcut, a browser's picture is saved.
+#[implement(IDropTarget)]
+struct DeskTarget {
+    hwnd: isize,
+    /// What is being dragged, while it is over the window.
+    data: RefCell<Option<IDataObject>>,
+    /// Who takes it at this point: the item's id (`None`: the desktop
+    /// itself), and Explorer's code for it.
+    inner: RefCell<Option<(Option<String>, IDropTarget)>>,
+    /// Draws the picture of what is dragged over the window.
+    picture: Option<IDropTargetHelper>,
+}
+
+/// Where the pointer is, as the picture's helper wants it.
+fn point(at: &POINTL) -> POINT {
+    POINT { x: at.x, y: at.y }
+}
+
+impl DeskTarget_Impl {
+    fn tell(&self, at: Option<&POINTL>) {
+        events::push(Event::DeskDragged {
+            hwnd: self.hwnd,
+            at: at.map(|at| self.inside(at)),
+        });
+        wake(self.hwnd);
+    }
+
+    /// A point of the screen in the window's pixels.
+    fn inside(&self, at: &POINTL) -> (i32, i32) {
+        let mut r = windows::Win32::Foundation::RECT::default();
+        // SAFETY: Our own window and a local out-pointer.
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(
+                HWND(self.hwnd as *mut _),
+                &mut r,
+            );
+        }
+        (at.x - r.left, at.y - r.top)
+    }
+
+    /// Asks whoever is at this point what letting go there would do, telling
+    /// the last one that the pointer left it.
+    fn ask(&self, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        // SAFETY: OLE hands a valid in-out effect; the targets are used on
+        // the thread they were made on, in the order OLE uses them.
+        unsafe {
+            if OWN_ITEMS.get() {
+                *effect &= DROPEFFECT_LINK;
+                return Ok(());
+            }
+            let id = place_at(self.hwnd, at);
+            let same = self
+                .inner
+                .borrow()
+                .as_ref()
+                .is_some_and(|(now, _)| *now == id);
+            if same {
+                let inner = self.inner.borrow().as_ref().map(|(_, t)| t.clone());
+                return match inner {
+                    Some(inner) => inner.DragOver(keys, *at, effect),
+                    None => Ok(()),
+                };
+            }
+            if let Some((_, last)) = self.inner.take() {
+                let _ = last.DragLeave();
+            }
+            let place = id.clone().or_else(|| {
+                desktop_items::folders()
+                    .first()
+                    .map(|folder| folder.to_string_lossy().into_owned())
+            });
+            let next = place.as_deref().and_then(desktop_items::drop_target);
+            let data = self.data.borrow().clone();
+            let (Some(next), Some(data)) = (next, data) else {
+                *effect = DROPEFFECT_NONE;
+                return Ok(());
+            };
+            let asked = next.DragEnter(&data, keys, *at, effect);
+            self.inner.replace(Some((id, next)));
+            asked
+        }
+    }
+}
+
+impl IDropTarget_Impl for DeskTarget_Impl {
+    fn DragEnter(
+        &self,
+        data: Ref<IDataObject>,
+        keys: MODIFIERKEYS_FLAGS,
+        at: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        self.data.replace(data.as_ref().cloned());
+        self.inner.take();
+        let asked = self.ask(keys, at, effect);
+        if let (Some(picture), Some(data)) = (&self.picture, data.as_ref()) {
+            // SAFETY: Our own window, with a valid data object and effect.
+            unsafe {
+                let _ = picture.DragEnter(HWND(self.hwnd as *mut _), data, &point(at), *effect);
+            }
+        }
+        self.tell(Some(at));
+        asked
+    }
+
+    fn DragOver(
+        &self,
+        keys: MODIFIERKEYS_FLAGS,
+        at: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        let asked = self.ask(keys, at, effect);
+        if let Some(picture) = &self.picture {
+            // SAFETY: As above.
+            unsafe {
+                let _ = picture.DragOver(&point(at), *effect);
+            }
+        }
+        self.tell(Some(at));
+        asked
+    }
+
+    fn DragLeave(&self) -> Result<()> {
+        self.data.take();
+        // SAFETY: The target asked last, told as OLE tells it.
+        unsafe {
+            if let Some((_, inner)) = self.inner.take() {
+                let _ = inner.DragLeave();
+            }
+            if let Some(picture) = &self.picture {
+                let _ = picture.DragLeave();
+            }
+        }
+        self.tell(None);
+        Ok(())
+    }
+
+    fn Drop(
+        &self,
+        data: Ref<IDataObject>,
+        keys: MODIFIERKEYS_FLAGS,
+        at: &POINTL,
+        effect: *mut DROPEFFECT,
+    ) -> Result<()> {
+        self.data.take();
+        let inner = self.inner.take();
+        // SAFETY: As in `ask`.
+        unsafe {
+            if let (Some(picture), Some(data)) = (&self.picture, data.as_ref()) {
+                let _ = picture.Drop(data, &point(at), *effect);
+            }
+            self.tell(None);
+            let (Some((id, inner)), Some(data), false) = (inner, data.as_ref(), OWN_ITEMS.get())
+            else {
+                // The desktop's own items: nobody takes them, and the shell
+                // puts them where they were let go.
+                *effect = DROPEFFECT_NONE;
+                return Ok(());
+            };
+            if id.is_none() {
+                events::push(Event::DeskDropped {
+                    hwnd: self.hwnd,
+                    at: self.inside(at),
+                    files: files(data),
+                });
+                wake(self.hwnd);
+            }
+            inner.Drop(data, keys, *at, effect)
+        }
+    }
+}
+
+/// Lets a desktop window take what Explorer's desktop takes. Needs OLE on
+/// the thread.
+pub fn register_desk(hwnd: HWND) {
+    let target: IDropTarget = DeskTarget {
+        hwnd: hwnd.0 as isize,
+        data: RefCell::new(None),
+        inner: RefCell::new(None),
+        // SAFETY: A documented shell object, on the thread that uses it.
+        picture: unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }
+            .ok(),
+    }
+    .into();
+    // SAFETY: Our own window, on its thread; revoked before it goes.
+    if let Err(error) = unsafe { RegisterDragDrop(hwnd, &target) } {
+        norbanner_shell::log::line(&format!("drag and drop on the desktop: {error}"));
     }
 }
 
@@ -218,6 +438,7 @@ pub fn register(hwnd: HWND) {
 
 pub fn unregister(hwnd: HWND) {
     set_zone(hwnd, None);
+    PLACES.with_borrow_mut(|all| all.remove(&(hwnd.0 as isize)));
     // SAFETY: Our own window.
     unsafe {
         let _ = RevokeDragDrop(hwnd);
@@ -323,6 +544,64 @@ mod tests {
         };
         assert_eq!(names(&back), names(&paths));
         Ok(())
+    }
+
+    #[test]
+    fn a_folder_of_the_desktop_takes_a_file() -> anyhow::Result<()> {
+        // SAFETY: OLE for this test thread.
+        unsafe { OleInitialize(None)? };
+        let folder = std::env::temp_dir().join(format!("norbanner-desk-{}", std::process::id()));
+        let inside = folder.join("inside");
+        std::fs::create_dir_all(&inside)?;
+        let path = folder.join("a.txt");
+        std::fs::write(&path, "x")?;
+        let data = data_object(std::slice::from_ref(&path))?;
+        let window = HWND(0x7778 as *mut _);
+        set_places(
+            window,
+            vec![([0, 0, 100, 100], inside.to_string_lossy().into_owned())],
+        );
+        let target: IDropTarget = DeskTarget {
+            hwnd: 0x7778,
+            data: RefCell::new(None),
+            inner: RefCell::new(None),
+            picture: None,
+        }
+        .into();
+        let at = POINTL { x: 50, y: 50 };
+        let mut effect = DROPEFFECT_COPY;
+        // SAFETY: Calls our own object as OLE does.
+        unsafe { target.DragEnter(&data, MODIFIERKEYS_FLAGS(1), at, &mut effect)? };
+        assert_eq!(effect, DROPEFFECT_COPY);
+        effect = DROPEFFECT_COPY;
+        // SAFETY: As above.
+        unsafe { target.DragOver(MODIFIERKEYS_FLAGS(1), at, &mut effect)? };
+        assert_eq!(effect, DROPEFFECT_COPY);
+        // SAFETY: As above.
+        unsafe { target.Drop(&data, MODIFIERKEYS_FLAGS(0), at, &mut effect)? };
+        let start = std::time::Instant::now();
+        while !inside.join("a.txt").exists() && start.elapsed().as_secs() < 10 {
+            pump();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let copied = inside.join("a.txt").exists() && path.exists();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(copied);
+        Ok(())
+    }
+
+    /// Explorer's code may finish through messages to this thread.
+    fn pump() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+        };
+        let mut message = MSG::default();
+        // SAFETY: This thread's own queue.
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&message);
+            }
+        }
     }
 
     #[test]

@@ -105,7 +105,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   font-weight: 500; font-size: 13.5px; text-align: left; white-space: nowrap;
   transition: background-color 200ms, color 200ms, transform 200ms, border-radius 300ms cubic-bezier(0.38, 1.21, 0.22, 1);
 }
-.nav-item > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.nav-item > span { overflow: hidden; min-width: 0; white-space: normal; line-height: 1.15; text-wrap: balance; }
 .nav-item .nav-icon { opacity: 0.78; transition: opacity 200ms, color 200ms, transform 200ms; }
 .nav-item:hover { background: color-mix(in srgb, var(--m3-on-surface) 7%, transparent); color: var(--m3-on-surface); transform: translateX(2px); }
 .nav-item:hover .nav-icon { opacity: 1; }
@@ -145,6 +145,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .content-header h1 { margin: 0; font-size: 27px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .window-buttons { display: flex; gap: 4px; flex: none; }
 .window-buttons button {
+  display: grid; place-items: center;
   width: 36px; height: 36px; border-radius: 999px; color: var(--m3-on-surface-variant);
   transition: background-color 180ms, color 180ms;
 }
@@ -595,6 +596,30 @@ page::before {
 .wallpaper-choice:hover .wallpaper-pick { background: color-mix(in srgb, var(--m3-primary) 10%, var(--m3-surface-container-highest)); border-color: color-mix(in srgb, var(--m3-primary) 50%, transparent); }
 .wallpaper-status { margin: 0 20px 10px; min-height: 16px; font-size: 12px; color: var(--m3-on-surface-variant); }
 
+/* ---- Screens and templates ------------------------------------------- */
+.screen-grid, .template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px; padding: 16px 20px; }
+.screen-tile { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.screen-picture {
+  display: grid; place-items: center; width: 100%; max-height: 180px; margin-bottom: 4px;
+  border-radius: var(--radius-m); border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 70%, transparent);
+  background: var(--m3-surface-container-highest) center / cover no-repeat;
+}
+.screen-picture span {
+  display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
+  font-size: 17px; font-weight: 650; color: #fff; background: rgba(0, 0, 0, 0.55);
+}
+.screen-tile strong, .template-tile strong { font-size: 13px; font-weight: 600; }
+.screen-tile small, .template-tile small { font-size: 12px; color: var(--m3-on-surface-variant); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.screen-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 5px; }
+.share-screen { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+.template-tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; text-align: left; transition: transform 180ms; }
+.template-tile:hover:not(:disabled) { transform: translateY(-2px); }
+.template-picture {
+  width: 100%; aspect-ratio: 16 / 9; margin-bottom: 4px; border-radius: var(--radius-m);
+  border: 1px solid color-mix(in srgb, var(--m3-outline-variant) 70%, transparent);
+  background: linear-gradient(135deg, var(--m3-primary-container), var(--m3-tertiary-container)) center / cover no-repeat;
+}
+
 /* ---- About ----------------------------------------------------------- */
 .about { display: flex; gap: 18px; padding: 18px 20px; }
 .about-logo { width: 72px; height: 72px; flex: none; object-fit: contain; filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.35)); }
@@ -681,6 +706,14 @@ page::before {
 .colour-choice:focus-visible { outline: 2px solid var(--m3-primary); outline-offset: 3px; }
 
 /* ---- Responsive and reduced motion ----------------------------------- */
+@media (min-width: 1240px) {
+  .app { grid-template-columns: 272px 1fr; }
+  .page { padding-inline: 40px; }
+  .page > * { max-width: 1120px; }
+  .header-search { max-width: 520px; }
+  .hero-wallpaper { width: min(620px, 60%); }
+  .wallpaper-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); }
+}
 @media (max-width: 760px) {
   .app { grid-template-columns: 204px 1fr; }
   .content-header { padding: 16px 16px 10px 20px; }
@@ -754,6 +787,8 @@ page::before {
 /* ---- Wallpapers folder ------------------------------------------------ */
 .folder-status { padding: 14px 20px 0; font-size: 12.5px; color: var(--m3-on-surface-variant); overflow-wrap: anywhere; }
 .folder-status[data-kind="missing"] { color: var(--m3-error); }
+.share-status { padding-bottom: 14px; }
+.share-status:empty { display: none; }
 .folder-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; }
 
 /* Every page fits the list in a small window. */
@@ -936,3 +971,14 @@ page::before {
 .colour-picker { display: contents; }
 .gradient-editor { display: grid; gap: 14px; padding: 16px; }
 .gradient-strip { height: 34px; border-radius: 12px; box-shadow: inset 0 0 0 1px rgb(127 127 127 / .3); }
+/* ---- Bar monitor picker ---------------------------------------------- */
+.monitor-picker { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.monitor-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; width: 100%; }
+.monitor-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 4px 10px; border-radius: 10px; }
+.monitor-item:hover { background: color-mix(in srgb, var(--m3-on-surface) 5%, transparent); }
+.monitor-check { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; }
+.monitor-check input { width: 16px; height: 16px; accent-color: var(--m3-primary); flex: none; }
+.monitor-name { font-size: 13px; color: var(--m3-on-surface); overflow-wrap: anywhere; }
+.monitor-detail { font-size: 12px; color: var(--m3-on-surface-variant); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.monitor-missing { display: flex; flex-direction: column; gap: 4px; }
+.monitor-missing .monitor-item { min-height: 30px; }

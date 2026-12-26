@@ -7,11 +7,17 @@
 //!
 //! Icons are decoded with WIC: call [`running`] on a thread with COM.
 
+use std::time::{Duration, Instant};
+
 use windows::Win32::Foundation::{HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_SUCCESS},
         System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+                TH32CS_SNAPPROCESS,
+            },
             ProcessStatus::K32EnumProcesses,
             Registry::{
                 HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegCloseKey,
@@ -32,23 +38,23 @@ use windows::{
 };
 
 /// How long an app gets to close itself before it is ended.
-const GRACE_MS: u32 = 3000;
+const GRACE: Duration = Duration::from_secs(2);
 
-/// Closes the program at `path`: asks each of its windows (hidden ones
-/// too, where tray apps keep theirs) to close, then ends the processes
-/// still running after a grace period. Tray apps often only hide on
-/// close, so asking is not always enough. A program that still shows a
-/// window is left alone: it may be asking whether to save. Blocks: call it
-/// off the UI thread.
-pub fn quit(path: &str) {
-    let pids: Vec<u32> = running_programs()
-        .into_iter()
+/// Closes the program at `path` for good: asks each of its windows (hidden
+/// ones too, where tray apps keep theirs) to close, so that it can save what
+/// it has, and ends whatever is still running after a moment, as Task
+/// Manager does. Its helpers go with it (see [`helpers`]). Whether nothing
+/// is left: a program running as administrator cannot be ended from here.
+/// Blocks: call it off the UI thread.
+pub fn quit(path: &str) -> bool {
+    let programs = running_programs();
+    let mut pids: Vec<u32> = programs
+        .iter()
         .filter(|(_, running)| running.eq_ignore_ascii_case(path))
-        .map(|(pid, _)| pid)
+        .map(|(pid, _)| *pid)
         .collect();
-    if pids.is_empty() {
-        return;
-    }
+    // Before it closes: then nobody could tell whose helpers they were.
+    let helpers = helpers(path, &pids, &programs, &parents(), &Places::here());
     unsafe extern "system" fn ask(hwnd: HWND, data: LPARAM) -> BOOL {
         // SAFETY: `data` is the address of `pids` for this enumeration.
         let pids = unsafe { &*(data.0 as *const Vec<u32>) };
@@ -62,32 +68,136 @@ pub fn quit(path: &str) {
         }
         BOOL(1)
     }
-    // SAFETY: `pids` outlives the enumeration, which is synchronous; each
-    // process handle is closed after use.
+    // What the user has open of its own (a game, for a launcher) stays.
+    let helpers = helpers.into_iter().filter(|pid| !shows_window(&[*pid]));
+    let helpers: Vec<u32> = helpers.collect();
+    let mut all = true;
+    // SAFETY: `pids` outlives the enumeration, which is synchronous. The
+    // handles are opened before waiting, so that no number is of another
+    // process by then, and each is closed after use.
     unsafe {
-        let _ = EnumWindows(Some(ask), LPARAM(&raw const pids as isize));
-        let mut left = Vec::new();
-        for &pid in &pids {
-            let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid)
-            else {
-                continue;
-            };
-            if WaitForSingleObject(process, GRACE_MS) == WAIT_OBJECT_0 {
-                let _ = CloseHandle(process);
-            } else {
-                left.push(process);
+        let asked = pids.clone();
+        pids.extend(helpers);
+        let mut open = Vec::new();
+        for pid in pids {
+            match OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) {
+                Ok(process) => open.push(process),
+                Err(error) => {
+                    all = false;
+                    crate::log::line(&format!("tray: cannot end {path} ({pid}): {error}"));
+                }
             }
         }
-        // Helper processes have no window of their own: the program is
-        // spared as a whole.
-        let asking = shows_window(&pids);
-        for process in left {
-            if !asking {
-                let _ = TerminateProcess(process, 0);
+        let _ = EnumWindows(Some(ask), LPARAM(&raw const asked as isize));
+        let end = Instant::now() + GRACE;
+        for process in open {
+            let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+            if WaitForSingleObject(process, left) != WAIT_OBJECT_0
+                && let Err(error) = TerminateProcess(process, 0)
+                // It may have closed just now.
+                && WaitForSingleObject(process, 500) != WAIT_OBJECT_0
+            {
+                all = false;
+                crate::log::line(&format!("tray: cannot end {path}: {error}"));
             }
             let _ = CloseHandle(process);
         }
     }
+    all
+}
+
+/// The processes started by `pids`, or by those in turn, whose program is in
+/// the folder of `path`: what a launcher or a browser inside an app leaves
+/// behind. What it started from elsewhere is another program.
+fn helpers(
+    path: &str,
+    pids: &[u32],
+    programs: &[(u32, String)],
+    parents: &[(u32, u32)],
+    places: &Places,
+) -> Vec<u32> {
+    let Some((folder, _)) = path.rsplit_once('\\') else {
+        return Vec::new();
+    };
+    let folder = format!("{}\\", folder.to_lowercase());
+    // Windows' own programs live together: none is another's helper.
+    if folder.starts_with(&places.windows) {
+        return Vec::new();
+    }
+    let mut family = pids.to_vec();
+    // In a folder that is only the app's, also those left by one that closed.
+    let own = |root: &String| folder.len() > root.len() && folder.starts_with(root);
+    if places.apps.iter().any(own) {
+        let alone = |pid: u32| {
+            parents
+                .iter()
+                .find(|(p, _)| *p == pid)
+                .is_some_and(|(_, of)| !parents.iter().any(|(p, _)| p == of))
+        };
+        for (pid, program) in programs {
+            if program.to_lowercase().starts_with(&folder) && !family.contains(pid) && alone(*pid) {
+                family.push(*pid);
+            }
+        }
+    }
+    let mut next = 0;
+    while let Some(&parent) = family.get(next) {
+        next += 1;
+        for &(pid, _) in parents.iter().filter(|(_, of)| *of == parent) {
+            let ours = programs
+                .iter()
+                .any(|(p, program)| *p == pid && program.to_lowercase().starts_with(&folder));
+            if ours && !family.contains(&pid) {
+                family.push(pid);
+            }
+        }
+    }
+    family.split_off(pids.len())
+}
+
+/// Folders that say whose the programs in them are; lower case, ending in `\`.
+struct Places {
+    windows: String,
+    /// Where each installed app has a folder of its own.
+    apps: Vec<String>,
+}
+
+impl Places {
+    fn here() -> Self {
+        let folder = |name: &str| {
+            let path = std::env::var(name).ok()?.to_lowercase();
+            (!path.is_empty()).then(|| format!("{}\\", path.trim_end_matches('\\')))
+        };
+        Self {
+            windows: folder("SystemRoot").unwrap_or_else(|| r"c:\windows\".into()),
+            apps: ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+                .into_iter()
+                .filter_map(folder)
+                .collect(),
+        }
+    }
+}
+
+/// Every process with the one that started it.
+fn parents() -> Vec<(u32, u32)> {
+    let mut all = Vec::new();
+    // SAFETY: A snapshot read into an entry of the size it says, and closed.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return all;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &raw mut entry).is_ok();
+        while more {
+            all.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            more = Process32NextW(snapshot, &raw mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    all
 }
 
 /// Whether any of these processes has a window the user can see, minimized
@@ -348,7 +458,75 @@ fn running_programs() -> Vec<(u32, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{leaf, same_program, shows_window, stem};
+    use super::{Places, helpers, leaf, quit, same_program, shows_window, stem};
+
+    #[test]
+    fn closing_a_program_ends_it_and_its_helpers() -> std::io::Result<()> {
+        use std::{fs, os::windows::process::CommandExt, process};
+        // Programs that no message closes: consoles waiting to be written to.
+        let folder = std::env::temp_dir().join(format!("norbanner-quit-{}", process::id()));
+        fs::create_dir_all(folder.join("bin"))?;
+        let shell = std::env::var_os("ComSpec").unwrap_or_default();
+        let (tool, helper) = (folder.join("tool.exe"), folder.join("bin\\helper.exe"));
+        fs::copy(&shell, &tool)?;
+        fs::copy(&shell, &helper)?;
+        let mut child = process::Command::new(&tool)
+            .args(["/d", "/c", "bin\\helper.exe /d /k"])
+            .current_dir(&folder)
+            .stdin(process::Stdio::piped())
+            .stdout(process::Stdio::null())
+            .creation_flags(0x0800_0000)
+            .spawn()?;
+        let running = |path: &std::path::Path| {
+            let path = path.to_string_lossy();
+            super::running_programs()
+                .iter()
+                .any(|(_, program)| program.eq_ignore_ascii_case(&path))
+        };
+        let start = std::time::Instant::now();
+        while !running(&helper) && start.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let began = running(&tool) && running(&helper);
+        let ended = quit(&tool.to_string_lossy());
+        child.wait()?;
+        let left = running(&tool) || running(&helper);
+        let _ = fs::remove_dir_all(folder);
+        assert!(began && ended && !left);
+        Ok(())
+    }
+
+    #[test]
+    fn helpers_are_what_a_program_started_from_its_own_folder() {
+        let programs = [
+            (1, r"C:\App\app.exe".to_string()),
+            (2, r"C:\App\bin\web.exe".to_string()),
+            (3, r"C:\App\bin\gpu.exe".to_string()),
+            (4, r"C:\Other\game.exe".to_string()),
+            (5, r"C:\App\bin\web.exe".to_string()),
+        ];
+        // The last one was started by someone else.
+        let parents = [(1, 9), (2, 1), (3, 2), (4, 1), (5, 9), (9, 1)];
+        let places = |apps: &str| Places {
+            windows: r"c:\windows\".into(),
+            apps: vec![apps.into()],
+        };
+        let find = |parents: &[(u32, u32)], places: &Places| {
+            helpers(r"c:\app\app.exe", &[1], &programs, parents, places)
+        };
+        assert_eq!(find(&parents, &places(r"d:\")), [2, 3]);
+        // The one that started it closed: it is the app's, if the folder is.
+        let left = [(1, 9), (2, 1), (3, 2), (4, 1), (5, 8), (9, 1)];
+        assert_eq!(find(&left, &places(r"d:\")), [2, 3]);
+        assert_eq!(find(&left, &places(r"c:\")), [5, 2, 3]);
+        // Never among Windows' own.
+        let system = [
+            (1, r"C:\Windows\System32\tray.exe".to_string()),
+            (2, r"C:\Windows\System32\other.exe".to_string()),
+        ];
+        let path = r"C:\Windows\System32\tray.exe";
+        assert!(helpers(path, &[1], &system, &[(1, 9), (2, 1)], &places(r"c:\")).is_empty());
+    }
 
     #[test]
     fn a_program_showing_a_window_is_told_from_one_that_hid() -> windows::core::Result<()> {

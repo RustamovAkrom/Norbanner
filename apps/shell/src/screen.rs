@@ -19,7 +19,6 @@ use norbanner_theme::{Color, Palette};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM},
-        Graphics::Gdi::HMONITOR,
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{
@@ -403,6 +402,14 @@ pub struct Screen {
     /// The bar's width while it slides in and out (non-persistent bar).
     bar_width: Anim,
     pub bar_hovered: bool,
+    /// Stable id of the monitor (device interface path), for `bar.monitors`.
+    pub monitor_id: String,
+    /// Whether Windows reports this as its main monitor.
+    pub primary: bool,
+    /// Whether this screen shows the bar (`bar.monitors`): without it, the
+    /// frame fills the bar's edge and nothing of the bar is drawn or takes
+    /// drops.
+    pub show_bar: bool,
     /// 1 while a full-screen app is in front: the frame folds away.
     fullscreen: Anim,
     pub is_fullscreen: bool,
@@ -528,6 +535,9 @@ impl Screen {
     /// dragged app is pinned. A bar that slides away still takes drops on
     /// its edge.
     pub fn over_bar(&self, x: f32, y: f32, side: norbanner_config::Side) -> bool {
+        if !self.show_bar {
+            return false;
+        }
         let (w, h) = self.placements.size;
         let depth = self.placements.bar_width.max(32.0);
         match side {
@@ -559,8 +569,12 @@ impl Screen {
     }
 
     /// Where something let go at a logical point lands: a folder when over
-    /// its tile or its open gallery, else the bar's pins.
+    /// its tile or its open gallery, else the bar's pins. Nothing lands on
+    /// a screen whose bar is hidden.
     pub fn drop_at(&self, x: f32, y: f32, side: Side) -> Option<BarDrop> {
+        if !self.show_bar {
+            return None;
+        }
         let tile = self
             .bar_state
             .folder_tiles
@@ -659,6 +673,9 @@ impl Screen {
             top_shared: false,
             bar_width: Anim::new(-1.0),
             bar_hovered: false,
+            monitor_id: String::new(),
+            primary: false,
+            show_bar: true,
             fullscreen: Anim::new(0.0),
             is_fullscreen: false,
             hits: Vec::new(),
@@ -731,6 +748,13 @@ impl Screen {
             now,
         );
         if fullscreen {
+            // The pointer is the game's from now on, not once the frame has
+            // folded away: over a window of ours it would keep our arrow,
+            // which a game that hides the pointer never takes off again.
+            self.pressed = None;
+            self.drag = None;
+            self.update_transparency(None);
+            self.set_activatable(false);
             self.dashboard.set(false, anim_scale, now);
             self.launcher.set(false, anim_scale, now);
             self.session.set(false, anim_scale, now);
@@ -821,10 +845,12 @@ impl Screen {
 
     /// Whether the pointer at logical `(x, y)` belongs to the shell.
     pub fn owns(&self, x: f32, y: f32) -> bool {
-        // The intro or the Game Over covers the whole screen. Floating
-        // panel triggers are observed by the existing raw-pointer watcher:
-        // they deliberately remain click-through and never take focus.
-        self.covered || self.scene.contains(x, y) || self.hits.iter().any(|h| h.rect.contains(x, y))
+        // The intro or the Game Over covers the whole screen. Under a
+        // full-screen app nothing is the shell's. Floating panel triggers are
+        // observed by the raw-pointer watcher: they stay click-through.
+        self.covered
+            || !self.is_fullscreen
+                && (self.scene.contains(x, y) || self.hits.iter().any(|h| h.rect.contains(x, y)))
     }
 
     /// Whether this is Windows' main screen, where notices show.
@@ -891,13 +917,19 @@ impl Screen {
         let fs = self.fullscreen.value(now).clamp(0.0, 1.0);
         let whole = |depth: f32| edge_px(depth, self.scale) as f32 / self.scale;
         let border = whole(config.border.thickness * (1.0 - fs));
+        if !self.show_bar {
+            // No bar on this monitor: the hole closes to the frame alone
+            // and none of the bar's old hit areas outlive it.
+            self.bar_hovered = false;
+            self.bar_state.clear();
+        }
         let full_bar = bar::width_for(config, self.scale);
-        let bar_target = if config.bar.persistent || self.bar_hovered {
+        let bar_target = if self.show_bar && (config.bar.persistent || self.bar_hovered) {
             full_bar
         } else {
             config.border.thickness
         } * (1.0 - fs);
-        if self.bar_width.target() < 0.0 {
+        if self.bar_width.target() < 0.0 || !self.show_bar {
             self.bar_width.snap(bar_target);
         } else {
             let curve = if bar_target > self.bar_width.target() {
@@ -1438,7 +1470,8 @@ impl Screen {
         );
 
         let fs = self.fullscreen.value(now);
-        if self.is_fullscreen && fs >= 0.999 && !self.animating(now) {
+        let power_confirm = state.confirm_power.is_some();
+        if self.is_fullscreen && fs >= 0.999 && !self.animating(now) && !power_confirm {
             if !self.hidden {
                 // SAFETY: Hides our own window so the full-screen app can be
                 // presented directly.
@@ -1448,6 +1481,14 @@ impl Screen {
                 self.hidden = true;
             }
             return Ok(());
+        }
+        // The power confirmation shows over a full-screen app too.
+        if power_confirm && self.hidden {
+            // SAFETY: Shows our own window again without focusing it.
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+            self.hidden = false;
         }
 
         let transparency = &config.appearance.transparency;
@@ -1549,6 +1590,7 @@ impl Screen {
         let bar_state = &mut self.bar_state;
         let dash_state = &self.dash_state;
         let monitor = self.monitor;
+        let show_bar = self.show_bar;
         let mixer_open = self.mixer.wanted;
         let window_app = self.window_app.clone();
         let open_folder = bar_state
@@ -1585,7 +1627,7 @@ impl Screen {
                 Side::Top => Rect::new(0.0, 0.0, w, placements.bar_width),
                 Side::Bottom => Rect::new(0.0, h - placements.bar_width, w, placements.bar_width),
             };
-            if placements.bar_width > config.border.thickness + 1.0 {
+            if show_bar && placements.bar_width > config.border.thickness + 1.0 {
                 let full = bar::width(
                     bar_tokens.bar_inner,
                     config.border.thickness,
@@ -1620,7 +1662,7 @@ impl Screen {
                 ui.p.unclip();
             }
             // An app held over the bar: the bar lights up where it lands.
-            if drop_hint == Some(BarDrop::Pins) {
+            if show_bar && drop_hint == Some(BarDrop::Pins) {
                 let lit = bar_rect.inset(3.0);
                 let radius = lit.w.min(lit.h) / 2.0;
                 ui.p.glow(lit, radius, palette.primary.with_alpha(0.55), 14.0);
@@ -1744,6 +1786,19 @@ impl Screen {
                 let (w, h) = placements.size;
                 crate::modules::overlay::draw(&mut ui, Rect::new(0.0, 0.0, w, h), overlay, now);
             }
+            // The shut down / restart confirmation, over everything and with
+            // the last hits, so it answers before the UI behind it. Every
+            // screen dims; only the main screen shows the card with buttons.
+            if let Some(confirm) = state.confirm_power {
+                let (w, h) = placements.size;
+                crate::modules::confirm::draw(
+                    &mut ui,
+                    Rect::new(0.0, 0.0, w, h),
+                    confirm,
+                    now,
+                    self.primary,
+                );
+            }
         })?;
         self.hits = hits;
         Ok(())
@@ -1767,6 +1822,7 @@ impl Screen {
             || self.desk_ghost.is_some()
             || self.launch_drag.is_some()
             || state.overlay.is_some()
+            || state.confirm_power.is_some()
             || state.notice.is_some()
             || state.timer_done.is_some()
             || state
@@ -2032,11 +2088,6 @@ impl Drop for Screen {
             let _ = DestroyWindow(self.hwnd);
         }
     }
-}
-
-/// The HMONITOR as an isize key.
-pub fn monitor_key(monitor: HMONITOR) -> isize {
-    monitor.0 as isize
 }
 
 #[cfg(test)]

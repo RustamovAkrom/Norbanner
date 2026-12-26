@@ -55,6 +55,9 @@ pub use blob::{BlobScene, Liquid, Picture};
 pub use fonts::Fonts;
 pub use paint::Painter;
 
+/// How many wallpapers stay ready for the glass, the oldest leaving first.
+const KEPT_WALLPAPERS: usize = 3;
+
 /// The device and everything created from it once.
 pub struct Gpu {
     pub d3d: ID3D11Device,
@@ -69,7 +72,8 @@ pub struct Gpu {
     /// The liquid that drips; `None` inside: it could not be made.
     gel: std::cell::OnceCell<Option<gel::Pipeline>>,
     /// The sharp wallpaper for liquid glass, and its generation.
-    wallpaper: RefCell<Option<(u32, ID3D11ShaderResourceView)>>,
+    /// A few: each screen may have a wallpaper of its own.
+    wallpaper: RefCell<Vec<(u32, ID3D11ShaderResourceView)>>,
     /// What the frame being drawn goes to, for lenses among Direct2D's.
     target: RefCell<Option<(ID3D11RenderTargetView, u32, u32)>>,
 }
@@ -158,7 +162,7 @@ impl Gpu {
                 fonts,
                 blob,
                 gel: std::cell::OnceCell::new(),
-                wallpaper: RefCell::new(None),
+                wallpaper: RefCell::new(Vec::new()),
                 target: RefCell::new(None),
             })
         }
@@ -321,11 +325,17 @@ impl Gpu {
     ) -> Option<Picture> {
         let (generation, image) = wallpaper.as_ref()?;
         let mut cached = self.wallpaper.borrow_mut();
-        if cached.as_ref().is_none_or(|(made, _)| made != generation) {
-            let view = blob::mipped(&self.d3d, &self.ctx, image).ok()?;
-            *cached = Some((*generation, view));
-        }
-        let view = cached.as_ref()?.1.clone();
+        let view = match cached.iter().find(|(made, _)| made == generation) {
+            Some((_, view)) => view.clone(),
+            None => {
+                let view = blob::mipped(&self.d3d, &self.ctx, image).ok()?;
+                if cached.len() >= KEPT_WALLPAPERS {
+                    cached.remove(0);
+                }
+                cached.push((*generation, view.clone()));
+                view
+            }
+        };
         Some(Picture {
             view,
             cover: blob::cover(image.width, image.height, w, h),

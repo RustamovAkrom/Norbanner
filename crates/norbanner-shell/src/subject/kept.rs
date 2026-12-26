@@ -151,15 +151,43 @@ fn forget_oldest(folder: &Path) {
     }
 }
 
-pub fn choice(key: Key) -> Choice {
-    file(&folder("APPDATA"), key, "json")
+/// Where the choices made on a screen are: the main one's in the folder
+/// itself.
+fn choices(screen: u32) -> PathBuf {
+    let folder = folder("APPDATA");
+    match screen {
+        0 => folder,
+        n => folder.join(n.to_string()),
+    }
+}
+
+/// The user's choice for a picture on a screen: that screen's, or else the
+/// main one's.
+fn chosen(key: Key, screen: u32) -> Option<(u32, PathBuf)> {
+    let of = |n| Some((n, file(&choices(n), key, "json")?));
+    of(screen).or_else(|| of(0).filter(|_| screen > 0))
+}
+
+/// The name the user's choice for a picture is kept by, if there is one.
+pub fn choice_name(key: Key, screen: u32) -> Option<String> {
+    let (screen, path) = chosen(key, screen)?;
+    let name = path.file_stem()?.to_str()?;
+    Some(match screen {
+        0 => name.to_string(),
+        n => format!("{n}/{name}"),
+    })
+}
+
+pub fn choice(key: Key, screen: u32) -> Choice {
+    chosen(key, screen)
+        .map(|(_, path)| path)
         .and_then(|path| fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
-pub fn keep_choice(key: Key, choice: &Choice) -> std::io::Result<()> {
-    let folder = folder("APPDATA");
+pub fn keep_choice(key: Key, choice: &Choice, screen: u32) -> std::io::Result<()> {
+    let folder = choices(screen);
     let path = file(&folder, key, "json").unwrap_or_else(|| folder.join(key.name() + ".json"));
     fs::create_dir_all(&folder)?;
     fs::write(path, serde_json::to_vec(choice)?)

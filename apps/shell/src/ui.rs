@@ -126,14 +126,30 @@ pub fn liquid(tint: f32, colour: Color) -> Liquid {
 /// Whether the still wallpaper is what shows behind the shell: a moving one
 /// (a GIF, a video, Wallpaper Engine) would not match its own picture.
 pub fn still_wallpaper(config: &Config, state: &SystemState) -> bool {
-    !music_wall(config, state)
-        && config.desktop.live_wallpaper.is_empty()
+    if music_wall(config, state) {
+        return false;
+    }
+    if let Some(moves) = state.own_wall {
+        return !moves;
+    }
+    config.desktop.live_wallpaper.is_empty()
         && (!state.engine || (config.desktop.sample_screen && !config.desktop.wallpaper))
 }
 
-/// Whether the musical wallpaper shows. Wallpaper Engine's comes first.
+/// Whether the desktop paints the wallpaper's picture: not over Wallpaper
+/// Engine's, unless the screen has one of its own.
+pub fn paints_wallpaper(config: &Config, state: &SystemState) -> bool {
+    state.own_wall.is_some() || (config.desktop.wallpaper && !state.engine)
+}
+
+/// Whether the musical wallpaper shows on the screen in the state. Wallpaper
+/// Engine's comes first.
 pub fn music_wall(config: &Config, state: &SystemState) -> bool {
-    config.desktop.enabled && config.desktop.music_wallpaper && !state.engine
+    config.desktop.enabled
+        && !state.engine
+        && config
+            .desktop
+            .music_on(state.screen, state.own_wall.is_some())
 }
 
 /// Whether the wallpaper's picture has a front that shows: over the still

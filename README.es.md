@@ -169,11 +169,14 @@ pnpm tauri dev
 
 ## Privacidad
 
-Norbanner no recoge datos ni tiene telemetría. Tiene tres tipos de peticiones
+Norbanner no recoge datos ni tiene telemetría. Tiene cuatro tipos de peticiones
 de red, todas opcionales:
 
 - Configuración consulta GitHub Releases por una versión nueva al abrirse (se
   desactiva en Configuración → General → *Buscar actualizaciones*).
+- *Ver plantillas*, en Configuración → Exportar e importar, lee de GitHub la
+  carpeta [`templates`](templates/README.md) de este repositorio, solo cuando
+  lo pulsas.
 - Con la isla de letras activada (apagada por defecto; botón de la nota en la
   tarjeta de música del panel), el título, el artista, el álbum y la duración
   de la canción que suena se envían a [lrclib.net](https://lrclib.net), a

@@ -182,15 +182,19 @@ cd apps\settings; pnpm test; pnpm build
 | `crates/norbanner-shell` | Windows services |
 | `assets/fonts` | Rubik, a Material Symbols Rounded subset (`scripts/subset-icons.py`) and Faith Collapsing |
 | `assets/models` | U²-Net's light version, which finds the wallpaper's subject for the widgets in depth |
+| `templates` | Looks to share, shown in Settings ([how to add one](templates/README.md)) |
 | `norbanner` | Website |
 
 ## Privacy
 
-Norbanner collects no data and has no telemetry. It makes three optional
+Norbanner collects no data and has no telemetry. It makes four optional
 network request paths:
 
 - Settings asks GitHub Releases for a newer version when it opens (turn it
   off in Settings → General → *Check for updates*).
+- *See templates* in Settings → Export and import reads the
+  [`templates`](templates/README.md) folder of this repository from GitHub,
+  only when you press it.
 - With the lyrics island on (off by default; the note button in the
   dashboard's media card), the playing song's title, artist, album and
   length are sent to [lrclib.net](https://lrclib.net) and to Better Lyrics'

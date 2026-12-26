@@ -13,18 +13,22 @@ use std::{
 use windows::{
     Win32::{
         System::{
-            Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IServiceProvider},
+            Com::{
+                CLSCTX_ALL, CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile,
+                IServiceProvider,
+            },
+            Ole::IDropTarget,
             Variant::VARIANT,
         },
         UI::{
             Shell::{
-                FO_DELETE, FO_MOVE, FO_RENAME, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
+                BHID_SFUIObject, FO_DELETE, FO_MOVE, FO_RENAME, FOF_ALLOWUNDO, FOF_NOCONFIRMATION,
                 FOF_WANTNUKEWARNING, FOLDERID_Desktop, FOLDERID_PublicDesktop, IFolderView2,
-                IShellBrowser, IShellItem, IShellWindows, KF_FLAG_DEFAULT,
+                IShellBrowser, IShellItem, IShellLinkW, IShellWindows, KF_FLAG_DEFAULT,
                 SHCreateItemFromParsingName, SHFILEOPSTRUCTW, SHFileOperationW,
-                SHGetKnownFolderPath, SHOP_FILEPATH, SHObjectProperties, SID_STopLevelBrowser,
-                SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY, SVGIO_ALLVIEW, SWC_DESKTOP,
-                SWFO_NEEDDISPATCH, ShellWindows,
+                SHGetKnownFolderPath, SHOP_FILEPATH, SHObjectProperties, SHParseDisplayName,
+                SID_STopLevelBrowser, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY,
+                SVGIO_ALLVIEW, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellLink, ShellWindows,
             },
             WindowsAndMessaging::SW_SHOWNORMAL,
         },
@@ -406,6 +410,84 @@ pub fn properties(id: &str) {
     }
 }
 
+/// What Explorer does with things dropped on an item: a folder (the Desktop
+/// itself included) moves or copies them there, or makes a shortcut to an
+/// app; the Recycle Bin deletes them. Needs OLE on the calling thread, which
+/// uses it.
+#[must_use]
+pub fn drop_target(id: &str) -> Option<IDropTarget> {
+    // SAFETY: Documented shell calls with a string alive for them.
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(id), None).ok()?;
+        item.BindToHandler(None, &BHID_SFUIObject).ok()
+    }
+}
+
+/// `name` without what Windows does not take in a file's name.
+fn file_name_for(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let clean = clean.trim().trim_end_matches('.').trim_end();
+    if valid_name(clean) {
+        clean.to_string()
+    } else {
+        "App".into()
+    }
+}
+
+/// A path in `folder` that nothing has yet: `name.ext`, `name (2).ext`…
+fn free_path(folder: &Path, name: &str, extension: &str) -> Option<PathBuf> {
+    (1..1000)
+        .map(|n| match n {
+            1 => folder.join(format!("{name}.{extension}")),
+            n => folder.join(format!("{name} ({n}).{extension}")),
+        })
+        .find(|path| !path.exists())
+}
+
+/// Puts a shortcut to the app `id` (an app's place in the shell, a program
+/// or a shortcut) on the user's Desktop, and returns it. Requires COM.
+#[must_use]
+pub fn add_shortcut(id: &str, name: &str) -> Option<PathBuf> {
+    make_shortcut(id, name, &folders().into_iter().next()?)
+}
+
+fn make_shortcut(id: &str, name: &str, folder: &Path) -> Option<PathBuf> {
+    let name = file_name_for(name);
+    // A shortcut already: a copy of it, with its icon and its arguments.
+    let source = Path::new(id);
+    if let Some(extension) = source.extension().filter(|_| source.is_file())
+        && (extension.eq_ignore_ascii_case("lnk") || extension.eq_ignore_ascii_case("url"))
+    {
+        let to = free_path(folder, &name, &extension.to_string_lossy())?;
+        return std::fs::copy(source, &to).ok().map(|_| to);
+    }
+    let to = free_path(folder, &name, "lnk")?;
+    // SAFETY: Documented shell calls; the strings outlive them and the ID
+    // list is freed once the shortcut has its copy.
+    unsafe {
+        let mut list = std::ptr::null_mut();
+        SHParseDisplayName(&HSTRING::from(id), None, &mut list, 0, None).ok()?;
+        let saved = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            .and_then(|link| {
+                link.SetIDList(list)?;
+                link.cast::<IPersistFile>()?
+                    .Save(&HSTRING::from(to.as_os_str()), true)
+            });
+        CoTaskMemFree(Some(list as *const _));
+        saved.ok()?;
+    }
+    Some(to)
+}
+
 /// Makes a new folder on the user's Desktop ("New folder", "New folder (2)"
 /// …) and returns it.
 #[must_use]
@@ -437,6 +519,36 @@ mod tests {
         for name in ["", "a/b", r"a\b", "que?", "fin.", "nul", "Com1.txt", "a\tb"] {
             assert!(!valid_name(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_shortcut_to_an_app_leads_to_it() -> windows::core::Result<()> {
+        // SAFETY: COM for this test thread.
+        unsafe {
+            windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            )
+            .ok()?;
+        }
+        let base = std::env::temp_dir().join(format!("norbanner-link-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&base);
+        let app = r"C:\Windows\System32\notepad.exe";
+        let made = make_shortcut(app, "Bloc: de notas?", &base);
+        let again = made
+            .as_ref()
+            .and_then(|link| make_shortcut(&link.to_string_lossy(), "Bloc  de notas", &base));
+        let target = made.as_deref().and_then(shortcut_target);
+        let names: Vec<_> = [&made, &again]
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+            .collect();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(names, ["Bloc  de notas.lnk", "Bloc  de notas (2).lnk"]);
+        assert!(target.is_some_and(|t| t.eq_ignore_ascii_case(app)));
+        assert_eq!(file_name_for("???"), "App");
+        Ok(())
     }
 
     #[test]

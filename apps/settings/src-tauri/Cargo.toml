@@ -24,8 +24,9 @@ tauri-plugin-single-instance = "2"
 serde_json = "1"
 base64 = "0.23"
 png = "0.18"
-# Setup files; the updater uses it already.
-zip = { version = "9", default-features = false }
+# Setup files; the updater uses it already. Ours are not compressed, but one
+# packed again with another program is.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # The version Tauri uses, to ask WebView2 for less memory.
 webview2-com = "0.39"
 windows = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }

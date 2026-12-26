@@ -1,86 +1,11 @@
 import { useEffect, useState } from "react";
 import { Card, Row, Segmented, Toggle } from "./controls";
 import { ColourPicker } from "./ColourEditor";
-import { canUndoSetup, loadSetup, pickAnimation, pickFolder, pickSetup, saveSetup, undoSetup, wallpaperFolder, type Config, type Patch, type SetupInfo, type WallpaperFolder } from "./config";
+import { mediaPreview, pickAnimation, pickFolder, pickWallpaper, wallpaperFolder, type Config, type Patch, type WallpaperFolder } from "./config";
+import { ownWallpaper, useScreens, type Screen } from "./monitors";
 import type { Texts } from "./i18n";
 
 interface Props { t: Texts; config: Config; change: (patch: Patch<Config>) => void }
-
-interface SetupProps {
-  t: Texts;
-  /** Saves what was just changed, before the setup is read or replaced. */
-  settle: () => Promise<void>;
-  /** Another setup is in place. */
-  onLoaded: (config: Config) => void;
-}
-
-/** The whole setup in one file: to keep it, or take it to another computer. */
-export function SetupCard({ t, settle, onLoaded }: SetupProps) {
-  const [busy, setBusy] = useState(false);
-  const [found, setFound] = useState<SetupInfo | null>(null);
-  const [undo, setUndo] = useState(false);
-  const [said, setSaid] = useState<{ text: string; failed?: boolean }>({ text: "" });
-  useEffect(() => { canUndoSetup().then(setUndo).catch(() => {}); }, []);
-
-  const run = async (action: () => Promise<string>) => {
-    setBusy(true);
-    setSaid({ text: "" });
-    try {
-      setSaid({ text: await action() });
-    } catch (e) {
-      setSaid({ failed: true, text: String(e) === "newer" ? t.setupNewer : t.setupError.replace("{error}", String(e)) });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const save = () => run(async () => {
-    await settle();
-    const saved = await saveSetup(t.setupFiles, t.setupName);
-    if (!saved) return "";
-    return [t.setupSaved.replace("{path}", saved.path), saved.engine ? t.setupEngine : ""].join(" ");
-  });
-  const choose = () => run(async () => { setFound(await pickSetup(t.setupFiles)); return ""; });
-  const load = ({ path }: SetupInfo) => run(async () => {
-    await settle();
-    const { config, missingFonts, leftOut } = await loadSetup(path);
-    setFound(null);
-    setUndo(true);
-    onLoaded(config);
-    return [
-      t.setupLoaded,
-      leftOut ? t.setupLeftOut.replace("{count}", String(leftOut)) : "",
-      missingFonts.length ? t.setupFonts.replace("{fonts}", missingFonts.join(", ")) : "",
-    ].join(" ");
-  });
-  const goBack = () => run(async () => {
-    await settle();
-    onLoaded(await undoSetup());
-    setUndo(false);
-    return t.setupUndone;
-  });
-
-  const summary = found && [
-    fileName(found.path),
-    found.moves ? t.setupHasVideo : found.wallpaper ? t.setupHasPicture : "",
-    t.setupHasWidgets.replace("{count}", String(found.widgets)),
-    found.screens.map((s) => s.replace(/x/g, "×").replace(/\+/g, " + ")).join(", "),
-  ].filter(Boolean).join(" · ");
-  return <Card id="wallpaper-setup" title={t.setup} hint={t.setupHint}>
-    <div className="folder-status" data-kind={said.failed ? "missing" : undefined} role="status">
-      {busy ? t.setupBusy : found && !said.failed ? <><strong>{summary}</strong><br />{t.setupAsk}</> : said.text.trim() || t.setupPrivacy}
-    </div>
-    <div className="folder-actions">
-      {found ? <>
-        <button type="button" className="text-link" disabled={busy} onClick={() => setFound(null)}>{t.setupCancel}</button>
-        <button type="button" className="tonal-button" disabled={busy} onClick={() => void load(found)}>{t.setupLoad}</button>
-      </> : <>
-        {undo ? <button type="button" className="text-link" disabled={busy} onClick={() => void goBack()}>{t.setupUndo}</button> : null}
-        <button type="button" className="tonal-button" disabled={busy} onClick={() => void choose()}>{t.setupChoose}</button>
-        <button type="button" className="tonal-button" disabled={busy} onClick={() => void save()}>{t.setupSave}</button>
-      </>}
-    </div>
-  </Card>;
-}
 
 /** The video or GIF the desktop plays: chosen by hand, one thing at a time
  * with the picture. */
@@ -97,6 +22,45 @@ export function AnimatedWallpaper({ t, config, change }: Props) {
       </button>
     </div>
   </Card>;
+}
+
+/** A wallpaper for each screen: the main one shows the shared one, and each of
+ * the others that one or its own. */
+export function ScreenWallpapers({ t, config, change, shared }: Props & { shared: string | null }) {
+  const screens = useScreens();
+  const set = (number: number, wallpaper: string) => change({ desktop: { screens: { [number]: { wallpaper, music: "" } } } });
+  return <Card id="wallpaper-screens" title={t.screenWallpapers} hint={t.screenWallpapersHint}>
+    {screens.length > 1 ? <div className="screen-grid">
+      {screens.map((screen) => <ScreenTile key={screen.number} t={t} screen={screen} shared={shared}
+        own={ownWallpaper(config, screen.number)} musical={config.desktop.screens?.[String(screen.number)]?.music === "on"} set={(path) => set(screen.number, path)} />)}
+    </div> : <div className="folder-status share-status">{t.screenOnlyOne}</div>}
+  </Card>;
+}
+
+function ScreenTile({ t, screen, shared, own, musical, set }: { t: Texts; screen: Screen; shared: string | null; own: string; musical: boolean; set: (path: string) => void }) {
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setPreview(null);
+    if (own) mediaPreview(own).then((uri) => { if (alive) setPreview(uri); }).catch(() => {});
+    return () => { alive = false; };
+  }, [own]);
+  const picture = own ? preview : shared;
+  const name = t.screenNumber.replace("{number}", String(screen.number + 1));
+  return <div className="screen-tile" role="group" aria-label={name}>
+    <div className="screen-picture" style={{ aspectRatio: `${screen.width} / ${screen.height}`, backgroundImage: picture ? `url(${picture})` : undefined }}>
+      <span>{screen.number + 1}</span>
+    </div>
+    <strong>{screen.number === 0 ? `${name} · ${t.screenMain}` : name}</strong>
+    <small title={own || undefined}>{musical ? t.wallpaperMusic : own ? fileName(own) : screen.number === 0 ? t.screenMainHint : t.screenShared}</small>
+    {screen.number === 0 ? null : <div className="screen-actions">
+      <button type="button" className="tonal-button" aria-label={`${t.screenChoose} ${name}`}
+        onClick={() => { pickWallpaper(t.wallpaperFiles).then((picked) => { if (picked) set(picked.path); }).catch(() => {}); }}>
+        {t.screenChoose}
+      </button>
+      {own || musical ? <button type="button" className="text-link" onClick={() => set("")}>{t.screenSame}</button> : null}
+    </div>}
+  </div>;
 }
 
 /** The word being sung, over a gradient that turns with the hits. */
