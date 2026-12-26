@@ -257,7 +257,14 @@ fn frame_cost() -> Result<()> {
                 now: Instant::now(),
                 layer: palette.surface_container,
             };
-            widgets::draw_moving(&mut ui, bounds, &all, &moving, (palette, palette, true));
+            widgets::draw_moving(
+                &mut ui,
+                bounds,
+                &all,
+                &moving,
+                (palette, palette, true),
+                widgets::DeskView::default(),
+            );
         });
     });
     // Drawn in parts or whole, the picture is the same: a still moment of a
@@ -317,7 +324,14 @@ fn frame_cost() -> Result<()> {
                     };
                     widgets::draw(&mut ui, bounds, &all, widgets::DeskView::default(), extras);
                 } else {
-                    widgets::draw_moving(&mut ui, bounds, &all, &moving, palettes);
+                    widgets::draw_moving(
+                        &mut ui,
+                        bounds,
+                        &all,
+                        &moving,
+                        palettes,
+                        widgets::DeskView::default(),
+                    );
                 }
             };
             if whole || n < 2 {
@@ -606,7 +620,14 @@ fn visualizer_cost() -> Result<()> {
                         now: Instant::now(),
                         layer: palette.surface_container,
                     };
-                    widgets::draw_moving(&mut ui, bounds, &all, &which, palettes);
+                    widgets::draw_moving(
+                        &mut ui,
+                        bounds,
+                        &all,
+                        &which,
+                        palettes,
+                        widgets::DeskView::default(),
+                    );
                 });
             });
         }
@@ -1050,7 +1071,10 @@ fn music_wall() -> Result<()> {
         .and_then(|path| norbanner_shell::wallpaper::full(&path, 2560))
         .map(Arc::new);
     let front = picture.as_ref().and_then(|picture| {
-        norbanner_shell::subject::Subject::of(picture, &norbanner_shell::subject::choice(picture))
+        norbanner_shell::subject::Subject::of(
+            picture,
+            &norbanner_shell::subject::choice(picture, 0),
+        )
     });
     println!("front: {}", front.is_some());
     let front = front.map(Arc::new);

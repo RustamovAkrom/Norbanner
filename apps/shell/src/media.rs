@@ -120,6 +120,9 @@ pub enum Control {
     Shuffle,
     /// Cycles repeat: off, the whole list, this song.
     Repeat,
+    /// Moves to another app's media session (+1 next, -1 previous) and keeps
+    /// following it, even while another app plays.
+    Source(i32),
 }
 
 /// How the player repeats.
@@ -523,6 +526,8 @@ impl Current {
                     .unwrap_or(false);
                 self.session.TryChangeShuffleActiveAsync(!on)
             }
+            // Handled by the worker, which owns the session choice.
+            Control::Source(_) => return,
             Control::Repeat => {
                 use windows::Media::MediaPlaybackAutoRepeatMode as Mode;
                 let now = self
@@ -612,8 +617,18 @@ fn is_playing(session: &Session) -> bool {
 /// The session to follow. Windows' own pick may move to another app (a
 /// paused browser tab) the moment the player pauses, which would make the
 /// player look gone; so the one followed stays while it is still listed,
-/// unless another starts playing.
-fn choose(manager: &Manager, following: Option<&Session>) -> Option<Session> {
+/// unless another starts playing. A session picked by hand stays instead, for
+/// as long as it is listed.
+fn choose(
+    manager: &Manager,
+    following: Option<&Session>,
+    pinned: Option<&Session>,
+) -> Option<Session> {
+    if let Some(pinned) = pinned
+        && listed(manager).contains(pinned)
+    {
+        return Some(pinned.clone());
+    }
     let windows = manager.GetCurrentSession().ok();
     if let Some(pick) = &windows
         && is_playing(pick)
@@ -679,6 +694,7 @@ impl Worker<'_> {
             .ok();
         let mut current: Option<Current> = None;
         let mut generation: u64 = 0;
+        let mut pinned: Option<Session> = None;
         // Every session's playback is watched, so one starting to play is
         // followed even when Windows' pick does not change.
         let mut watched: Vec<(Session, i64)> = Vec::new();
@@ -702,7 +718,11 @@ impl Worker<'_> {
                         }
                     }
                 }
-                let session = choose(&manager, current.as_ref().map(|active| &active.session));
+                let session = choose(
+                    &manager,
+                    current.as_ref().map(|active| &active.session),
+                    pinned.as_ref(),
+                );
                 if session.as_ref() != current.as_ref().map(|active| &active.session) {
                     generation = generation.wrapping_add(1);
                     current = session.map(|session| Current::new(session, events));
@@ -753,9 +773,23 @@ impl Worker<'_> {
                 if window.load(Ordering::Acquire) == 0 {
                     break;
                 }
-                if target == generation
-                    && let Some(active) = &current
-                {
+                if target != generation {
+                    continue;
+                }
+                if let Control::Source(step) = control {
+                    let sessions = listed(&manager);
+                    let at = current
+                        .as_ref()
+                        .and_then(|active| sessions.iter().position(|s| *s == active.session));
+                    if sessions.len() > 1
+                        && let Some(at) = at
+                    {
+                        let len = sessions.len() as i32;
+                        let next = (at as i32 + step.signum()).rem_euclid(len) as usize;
+                        pinned = Some(sessions[next].clone());
+                        events.mark(SESSION);
+                    }
+                } else if let Some(active) = &current {
                     active.command(control);
                 }
             }

@@ -41,19 +41,26 @@ test("every language has exactly the English keys", () => {
 test("the search leads to cards that exist, in the section that has them", () => {
   const app = readFileSync(path.join(source, "App.tsx"), "utf8");
   const pages = app.slice(app.indexOf("const pages: Record<Section"));
-  const starts = [...pages.matchAll(/^ {4}(\w+): (?:<>|<Plugins)/gm)];
+  const starts = [...pages.matchAll(/^ {4}(\w+): (?:<>|<Plugins|<ShareSettings)/gm)];
   const ids = new Map();
   starts.forEach((start, i) => {
     const page = pages.slice(start.index, starts[i + 1]?.index);
     for (const [, id] of page.matchAll(/ id="([\w-]+)"/g)) ids.set(id, start[1]);
   });
-  for (const [file, section] of [["Plugins", "plugins"], ["WallpaperSettings", "wallpaper"], ["CommandShortcuts", "shortcuts"]]) {
+  for (const [file, section] of [["Plugins", "plugins"], ["WallpaperSettings", "wallpaper"], ["ShareSettings", "share"], ["CommandShortcuts", "shortcuts"]]) {
     const code = readFileSync(path.join(source, `${file}.tsx`), "utf8");
     for (const [, id] of code.matchAll(/ id="([\w-]+)"/g)) ids.set(id, section);
   }
   const entries = [...app.matchAll(/section: "(\w+)"(?: as Section)?, label.*?target: "([\w-]+)"/g)];
   assert.ok(entries.length > 60);
   for (const [, section, target] of entries) assert.equal(ids.get(target), section, target);
+});
+
+test("screens are numbered as the shell does: the main one, then left to right", async () => {
+  const { numbered } = await load("monitors.ts", { ...tauri, "@tauri-apps/api/window": {} });
+  const monitor = (x, y, width, height) => ({ position: { x, y }, size: { width, height } });
+  const found = numbered([monitor(1920, 0, 100, 1), monitor(-1280, 0, 200, 1), monitor(0, 0, 300, 1)]);
+  assert.deepEqual(found.map(({ number, width }) => [number, width]), [[0, 300], [1, 200], [2, 100]]);
 });
 
 test("patches merge into nested objects and replace lists", async () => {

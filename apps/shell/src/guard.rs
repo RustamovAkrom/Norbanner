@@ -12,7 +12,9 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use norbanner_shell::{power, shell_link::WINDOW_CLASS as DOCK_WINDOW_CLASS, taskbar, workarea};
+use norbanner_shell::{
+    power, shell_link::WINDOW_CLASS as DOCK_WINDOW_CLASS, start_menu, taskbar, workarea,
+};
 use windows::{
     Win32::{
         Foundation::{HANDLE, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM},
@@ -319,6 +321,7 @@ fn watch(pid: u32, process: HANDLE, recovery: HANDLE, farewell: HANDLE) -> Resul
             // Keep monitoring this process. An unrelated hung app must not
             // hold the guard in window enumeration while it repairs the shell.
             taskbar::give_back_on_exit();
+            start_menu::give_back();
         }
     }
 }
@@ -382,6 +385,7 @@ fn restore_desktop() {
     // Work area first, so Explorer then reserves the taskbar's own strip.
     workarea::restore_all();
     taskbar::give_back_on_exit();
+    start_menu::give_back();
     // Windows' volume and brightness indicator, visible again.
     crate::flyouts::give_back();
     norbanner_shell::toast_banners::restore();

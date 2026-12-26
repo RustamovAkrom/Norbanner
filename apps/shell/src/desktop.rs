@@ -168,6 +168,7 @@ impl DesktopLayer {
             low_moves: Cell::new((None, 0)),
             low_paused: Cell::new(None),
         };
+        crate::dragdrop::register_desk(hwnd);
         layer.keep_low(&[]);
         Ok(layer)
     }
@@ -215,12 +216,13 @@ impl DesktopLayer {
     /// Keeps the window right in front of Windows' desktop, so every
     /// application stays in front of it. `ours` are the other desktop
     /// windows, which may sit between. While editing it stays raised.
-    pub fn keep_low(&self, ours: &[isize]) {
+    /// Whether it had to move.
+    pub fn keep_low(&self, ours: &[isize]) -> bool {
         if self.raised {
-            return;
+            return false;
         }
         let Some(host) = desktop_host() else {
-            return;
+            return false;
         };
         // SAFETY: Reads and changes window z-order only.
         unsafe {
@@ -228,7 +230,7 @@ impl DesktopLayer {
             let mut above = GetWindow(host, GW_HWNDPREV).ok();
             while let Some(window) = above {
                 if window == self.hwnd {
-                    return;
+                    return false;
                 }
                 if !ours.contains(&(window.0 as isize)) {
                     break;
@@ -239,7 +241,7 @@ impl DesktopLayer {
             // place. Give way for a while instead of looping.
             let now = Instant::now();
             if self.low_paused.get().is_some_and(|until| now < until) {
-                return;
+                return false;
             }
             let (since, count) = match self.low_moves.get() {
                 (Some(since), count) if now.duration_since(since) < FIGHT_WINDOW => {
@@ -254,7 +256,7 @@ impl DesktopLayer {
                 norbanner_shell::log::line(
                     "desktop: another program keeps moving the desktop windows (a wallpaper program?); pausing for 10 s",
                 );
-                return;
+                return false;
             }
             // Behind the window in front of the host; at the top of the
             // normal band when the host leads it ("show desktop").
@@ -272,6 +274,7 @@ impl DesktopLayer {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
+        true
     }
 
     /// Brings the desktop in front of the applications while it is being
@@ -439,6 +442,7 @@ impl DesktopLayer {
 
 impl Drop for DesktopLayer {
     fn drop(&mut self) {
+        crate::dragdrop::unregister(self.hwnd);
         // SAFETY: Destroys our own window.
         unsafe {
             let _ = DestroyWindow(self.hwnd);

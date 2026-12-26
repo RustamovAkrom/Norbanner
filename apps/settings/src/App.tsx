@@ -5,13 +5,15 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
-  BAR_ICON_STEPS, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
+  BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
 } from "./config";
+import { BarMonitorList } from "./BarMonitors";
 import { Card, ListEditor, Row, Segmented, Select, Slider, Stepper, SubRow, Toggle, VisualChoices } from "./controls";
 import { LANGUAGE_OPTIONS, resolveLanguage, textsFor, type Texts } from "./i18n";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
-import { AnimatedWallpaper, MusicalWallpaper, SetupCard, WallpaperFolderCard } from "./WallpaperSettings";
+import { ShareSettings } from "./ShareSettings";
+import { AnimatedWallpaper, MusicalWallpaper, ScreenWallpapers, WallpaperFolderCard } from "./WallpaperSettings";
 import { CommandShortcuts } from "./CommandShortcuts";
 import { showShortcut } from "./shortcuts";
 import { ColourEditor } from "./ColourEditor";
@@ -20,9 +22,11 @@ import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
 import norbannerLogo from "./assets/norbanner-logo.png";
 
-export type Section = "wallpaper" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "plugins" | "general" | "about";
+export type Section = "wallpaper" | "share" | "style" | "look" | "desktop" | "bar" | "panels" | "sound" | "shortcuts" | "performance" | "plugins" | "general" | "about";
+/** What the bar reads on the bare desktop when `bar.defaultTitle` is blank. */
+const DEFAULT_BAR_TITLE = "Norbanner";
 
-const SECTIONS: readonly Section[] = ["wallpaper", "style", "look", "desktop", "bar", "panels", "sound", "shortcuts", "performance", "plugins", "general", "about"];
+const SECTIONS: readonly Section[] = ["wallpaper", "share", "style", "look", "desktop", "bar", "panels", "sound", "shortcuts", "performance", "plugins", "general", "about"];
 
 type GlyphName = "search" | "moon" | "sun" | "bolt" | "sparkles" | "speed" | "balance" | "eye";
 
@@ -67,6 +71,26 @@ function FontRow({ label, value, onChange }: { label: string; value: string; onC
 }
 
 type ChangeConfig = (patch: Patch<Config>) => void;
+
+/** Text field for the bare-desktop title: keeps the draft while typing even
+ * when the saved config trims it or falls back to "Norbanner", and tidies it
+ * up again when focus leaves. */
+function TitleInput({ label, value, onChange }: { label: string; value: string; onChange: (title: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  const focused = useRef(false);
+  useEffect(() => { if (!focused.current) setDraft(value); }, [value]);
+  return <input className="text-input" value={draft} placeholder={DEFAULT_BAR_TITLE} maxLength={48}
+    aria-label={label} spellCheck={false}
+    onFocus={() => { focused.current = true; }}
+    onChange={(event) => { const next = event.target.value; setDraft(next); onChange(next); }}
+    onBlur={() => {
+      focused.current = false;
+      const trimmed = draft.trim();
+      const next = trimmed === "" ? DEFAULT_BAR_TITLE : trimmed;
+      setDraft(next);
+      if (next !== value) onChange(next);
+    }} />;
+}
 
 /** The switches people reach for most, one click from the top of the app. */
 function QuickActions({ t, config, change }: { t: Texts; config: Config; change: ChangeConfig }) {
@@ -124,6 +148,7 @@ function NavIcon({ section }: { section: Section }) {
     style: <><circle cx="12" cy="12" r="8.5" /><circle cx="8.5" cy="10" r="1.3" /><circle cx="12" cy="7.5" r="1.3" /><circle cx="15.5" cy="10" r="1.3" /><path d="M12 20.5c-1.5 0-2-1.2-1.4-2.3.7-1.3-.1-2.7-1.6-2.7H7" /></>,
     desktop: <><rect x="3.5" y="4.5" width="17" height="12" rx="3" /><path d="M9 20h6M12 16.5V20M7 8.5h3M7 11.5h3" /></>,
     wallpaper: <><rect x="3.5" y="4.5" width="17" height="15" rx="3.5" /><circle cx="9" cy="10" r="1.6" /><path d="m4 17 5-4.5 4 3.5 2.5-2 4.5 3.5" /></>,
+    share: <><path d="M8 4v12M4.5 7.5 8 4l3.5 3.5M16 20V8M12.5 16.5 16 20l3.5-3.5" /></>,
     shortcuts: <><rect x="3" y="6" width="18" height="12" rx="3" /><path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M8.5 14h7" /></>,
     sound: <><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" /><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" /></>,
     bar: <><rect x="3.5" y="3.5" width="17" height="17" rx="4" /><path d="M8.5 3.5v17" /><circle cx="6" cy="7.5" r=".6" /><circle cx="6" cy="10.5" r=".6" /></>,
@@ -139,7 +164,7 @@ function NavIcon({ section }: { section: Section }) {
 
 function sectionLabel(t: Texts, section: Section): string {
   return {
-    style: t.navStyle, look: t.navLook, desktop: t.desktop, wallpaper: t.navWallpaper, shortcuts: t.navShortcuts, bar: t.navBar, panels: t.navPanels,
+    style: t.navStyle, look: t.navLook, desktop: t.desktop, wallpaper: t.navWallpaper, share: t.navShare, shortcuts: t.navShortcuts, bar: t.navBar, panels: t.navPanels,
     sound: t.navSound, performance: t.performance,
     plugins: t.navPlugins, general: t.navGeneral, about: t.navAbout,
   }[section];
@@ -258,6 +283,8 @@ export function App() {
     }).then((unlisten) => { stop = unlisten; }).catch(() => {});
     return () => stop?.();
   }, []);
+
+  const maximized = useMaximized();
 
   // The window's own material is dark or light by Windows' mode: it follows
   // the shell's instead.
@@ -445,6 +472,8 @@ export function App() {
     { section: "bar", label: t.barSize, target: "bar-position", keywords: "bar size tamano barra" },
     { section: "bar", label: t.barCentered, target: "bar-position", keywords: "bar centered centrada" },
     { section: "bar", label: t.barIconSize, hint: t.barIconSizeHint, target: "bar-position", keywords: "bar icon size tamaño iconos barra pequeño mediano grande small large" },
+    { section: "bar", label: t.barMonitors, hint: t.barMonitorsHint, target: "bar-position", keywords: "bar monitors monitor pantalla screen principal primary selected elegir" },
+    { section: "bar", label: t.barDefaultTitle, hint: t.barDefaultTitleHint, target: "bar-elements", keywords: "bar name nombre titulo título title default defecto ventana window escritorio activa" },
     { section: "bar", label: t.barLogo, target: "bar-logo", keywords: "logo icon imagen avatar redondeado circulo rounded circle" },
     { section: "bar", label: t.barEntries, target: "bar-elements", keywords: "bar items elementos iconos" },
     { section: "bar", label: t.workspaces, target: "bar-workspaces", keywords: "workspaces escritorios spaces" },
@@ -484,7 +513,9 @@ export function App() {
     { section: "sound", label: t.brightness, target: "osd", keywords: "brightness brillo" },
     { section: "sound", label: t.mixer, hint: t.mixerHint, target: "osd", keywords: "mixer mezclador volumen apps" },
     { section: "sound", label: t.osdPosition, hint: t.osdPositionHint, target: "osd", keywords: "position posición borde edge arriba abajo top bottom" },
+    { section: "sound", label: t.volumeIconOpensMixer, hint: t.volumeIconOpensMixerHint, target: "osd", keywords: "volumen volume mixer mezclador icono icon clic click" },
     { section: "panels", label: t.session, hint: t.sessionHint, target: "session", keywords: "session sesion power apagar control centre centro wifi bluetooth temporizador timer bloquear" },
+    { section: "panels", label: t.confirmPower, hint: t.confirmPowerHint, target: "session", keywords: "confirm confirmation confirmar confirmacion apagar reiniciar shutdown restart reboot power encendido" },
     { section: "desktop", label: t.editDesktop, target: "desktop", keywords: "edit desktop editar escritorio" },
     { section: "desktop", label: t.iconSize, target: "desktop", keywords: "desktop icon size tamaño iconos escritorio" },
     { section: "desktop", label: t.folderStyle, target: "desktop", keywords: "themed glass folders carpetas tema cristal vidrio transparentes" },
@@ -523,13 +554,21 @@ export function App() {
     { section: "general", label: t.language, target: "general", keywords: "language idioma idiomas" },
     { section: "general", label: t.autostart, target: "general", keywords: "autostart inicio windows" },
     { section: "bar", label: t.replaceTaskbar, target: "bar-position", keywords: "taskbar barra tareas windows" },
+    { section: "bar", label: t.taskbarOff, hint: t.taskbarOffHint, target: "bar-position", keywords: "taskbar off disable hide barra tareas windows desactivar quitar ocultar doble" },
+    { section: "bar", label: t.hideStart, hint: t.hideStartHint, target: "bar-position", keywords: "start menu windows key ctrl esc menu inicio tecla desactivar activar" },
     { section: "bar", label: t.reserveSpace, target: "bar-position", keywords: "reserve reserve space area trabajo" },
     { section: "sound", label: t.audio, target: "audio", keywords: "audio sound sonido volumen brillo" },
     { section: "sound", label: t.maxVolume, target: "audio", keywords: "volume volumen max" },
     { section: "sound", label: t.audioStep, target: "audio", keywords: "audio step paso volumen" },
     { section: "sound", label: t.brightnessStep, target: "audio", keywords: "brightness step paso brillo" },
     { section: "wallpaper", label: t.wallpaperDir, hint: t.wallpaperDirHint, target: "wallpaper-dir", keywords: "wallpaper folder carpeta fondos" },
-    { section: "wallpaper", label: t.setup, hint: t.setupHint, target: "wallpaper-setup", keywords: "save load export import backup file share computer guardar cargar exportar importar copia archivo compartir computadora configuracion" },
+    { section: "share", label: t.setup, hint: t.setupHint, target: "share-export", keywords: "save export backup file computer guardar exportar copia respaldo archivo computadora configuracion" },
+    { section: "share", label: t.setupTheme, hint: t.setupThemeHint, target: "share-export", keywords: "theme look share export tema aspecto compartir exportar crear" },
+    { section: "share", label: t.setupImport, hint: t.setupImportHint, target: "share-import", keywords: "load import restore theme setup cargar importar restaurar tema configuracion" },
+    { section: "share", label: t.setupScreen, hint: t.setupScreenHint, target: "share-export", keywords: "screen monitor template export pantalla plantilla exportar" },
+    { section: "share", label: t.templates, hint: t.templatesHint, target: "share-templates", keywords: "templates gallery community download plantillas galeria descargar" },
+    { section: "wallpaper", label: t.screenWallpapers, hint: t.screenWallpapersHint, target: "wallpaper-screens", keywords: "monitor second screen wallpaper segundo monitor pantalla fondo distinto" },
+    { section: "desktop", label: t.desktopSpread, hint: t.desktopSpreadHint, target: "desktop", keywords: "spread screens monitors overflow repartir pantallas monitores" },
     { section: "wallpaper", label: t.wallpaperAnimated, hint: t.wallpaperAnimatedHint, target: "wallpaper-animated", keywords: "live animated video gif mp4 animado vivo fondo" },
     { section: "wallpaper", label: t.wallpaperMusic, hint: t.wallpaperMusicHint, target: "wallpaper-music", keywords: "music lyrics words song beat musica musical letra palabra cancion golpes fondo" },
     { section: "shortcuts", label: t.launcher, target: "shortcut-main", keywords: "hotkey shortcut atajo tecla windows super launcher lanzador" },
@@ -593,7 +632,7 @@ export function App() {
           }}
           onAnimated={(path) => change({ desktop: { liveWallpaper: path, musicWallpaper: false } })} />
       </div>
-      <SetupCard t={t} settle={settle} onLoaded={setupLoaded} />
+      <ScreenWallpapers t={t} config={config} change={change} shared={wallpaper} />
       <AnimatedWallpaper t={t} config={config} change={change} />
       <MusicalWallpaper t={t} config={config} change={change} />
       <WallpaperFolderCard t={t} config={config} change={change} />
@@ -811,6 +850,10 @@ export function App() {
           <Toggle label={t.desktopIcons} checked={config.desktop?.icons ?? true}
             onChange={(icons) => change({ desktop: { icons } })} />
         </SubRow>
+        <SubRow open={config.desktop?.enabled ?? true} label={t.desktopSpread} hint={t.desktopSpreadHint}>
+          <Toggle label={t.desktopSpread} checked={config.desktop?.spread ?? true}
+            onChange={(spread) => change({ desktop: { spread } })} />
+        </SubRow>
         <SubRow open={config.desktop?.enabled ?? true} label={t.iconSize} hint={t.iconSizeHint}>
           <Select<DesktopIconSize> label={t.iconSize}
             value={config.desktop?.iconSize ?? "medium"}
@@ -927,16 +970,41 @@ export function App() {
           <Slider label={t.barIconSize} min={20} max={100} value={config.bar.customIconSize ?? 50} format={String}
             onChange={(customIconSize) => change({ bar: { customIconSize } })} />
         </SubRow>
+        <Row label={t.barMonitors} hint={t.barMonitorsHint}>
+          <Select<BarMonitorMode> label={t.barMonitors} value={config.bar.monitors?.mode ?? "all"}
+            options={BAR_MONITOR_MODES.map((mode) => ({
+              value: mode,
+              label: mode === "primary" ? t.barMonitorsPrimary
+                : mode === "selected" ? t.barMonitorsSelected : t.barMonitorsAll,
+            }))}
+            onChange={(mode) => change({ bar: { monitors: { mode } } })} />
+        </Row>
+        <SubRow open={config.bar.monitors?.mode === "selected"} label={t.barMonitorsChoose}
+          hint={t.barMonitorsChooseHint} stacked>
+          <BarMonitorList t={t} config={config} change={change} />
+        </SubRow>
         <Row label={t.replaceTaskbar} hint={t.replaceTaskbarHint}>
           <Toggle label={t.replaceTaskbar} checked={config.general.replaceTaskbar}
             onChange={(replaceTaskbar) => change({ general: { replaceTaskbar } })} />
         </Row>
+        <SubRow open={config.general.replaceTaskbar} label={t.taskbarOff} hint={t.taskbarOffHint}>
+          <Toggle label={t.taskbarOff} checked={config.general.taskbarOff ?? false}
+            onChange={(taskbarOff) => change({ general: { taskbarOff } })} />
+        </SubRow>
+        <SubRow open={config.general.replaceTaskbar && config.launcher.enabled} label={t.hideStart} hint={t.hideStartHint}>
+          <Toggle label={t.hideStart} checked={config.general.hideStart ?? true}
+            onChange={(hideStart) => change({ general: { hideStart } })} />
+        </SubRow>
         <Row label={t.reserveSpace} hint={t.reserveSpaceHint}>
           <Toggle label={t.reserveSpace} checked={config.general.reserveSpace}
             onChange={(reserveSpace) => change({ general: { reserveSpace } })} />
         </Row>
       </Card>
       <Card id="bar-elements" title={t.barEntries}>
+        <Row label={t.barDefaultTitle} hint={t.barDefaultTitleHint}>
+          <TitleInput label={t.barDefaultTitle} value={config.bar.defaultTitle ?? DEFAULT_BAR_TITLE}
+            onChange={(defaultTitle) => change({ bar: { defaultTitle } })} />
+        </Row>
         {config.bar.entries.some((e) => e.id === "workspaces") && config.bar.entries.some((e) => e.id === "activeWindow") ? (
           <Row label={t.swapAppsName} hint={t.swapAppsNameHint}>
             <button type="button" className="tonal-button" onClick={() => {
@@ -1157,6 +1225,10 @@ export function App() {
         <Row label={t.enabled} hint={t.sessionHint}>
           <Toggle label={t.session} checked={config.session.enabled}
             onChange={(enabled) => change({ session: { enabled } })} />
+        </Row>
+        <Row label={t.confirmPower} hint={t.confirmPowerHint}>
+          <Toggle label={t.confirmPower} checked={config.session.confirmPower ?? true}
+            onChange={(confirmPower) => change({ session: { confirmPower } })} />
         </Row>
       </Card>
       <Card id="dashboard" title={t.dashboard}>
@@ -1441,6 +1513,10 @@ export function App() {
             ]}
             onChange={(position) => change({ osd: { position } })} />
         </Row>
+        <SubRow open={config.osd.enableMixer ?? true} label={t.volumeIconOpensMixer} hint={t.volumeIconOpensMixerHint}>
+          <Toggle label={t.volumeIconOpensMixer} checked={config.osd.volumeIconOpensMixer ?? false}
+            onChange={(volumeIconOpensMixer) => change({ osd: { volumeIconOpensMixer } })} />
+        </SubRow>
       </Card>
       <Card id="audio" title={t.audio}>
         <Row label={t.maxVolume}>
@@ -1505,6 +1581,7 @@ export function App() {
         </Row>
       </Card>
     </>,
+    share: <ShareSettings t={t} settle={settle} onLoaded={setupLoaded} />,
     general: <>
       <Card id="general">
         <Row label={t.language}>
@@ -1654,8 +1731,18 @@ export function App() {
             ) : null}
           </div>
           <span className="window-buttons">
-            <button type="button" aria-label="—" onClick={() => void getCurrentWindow().minimize()}>—</button>
-            <button type="button" aria-label="✕" onClick={() => void getCurrentWindow().close()}>✕</button>
+            <button type="button" aria-label={t.windowMinimize} title={t.windowMinimize} onClick={() => void getCurrentWindow().minimize()}>
+              <WindowGlyph><path d="M2 6h8" /></WindowGlyph>
+            </button>
+            <button type="button" aria-label={maximized ? t.windowRestore : t.windowMaximize} title={maximized ? t.windowRestore : t.windowMaximize}
+              onClick={() => void getCurrentWindow().toggleMaximize()}>
+              <WindowGlyph>{maximized
+                ? <><rect x="1.5" y="3.5" width="7" height="7" rx="1.2" /><path d="M4 3.5v-1a1 1 0 0 1 1-1h4.5a1 1 0 0 1 1 1V7a1 1 0 0 1-1 1h-1" /></>
+                : <rect x="1.8" y="1.8" width="8.4" height="8.4" rx="1.4" />}</WindowGlyph>
+            </button>
+            <button type="button" aria-label={t.windowClose} title={t.windowClose} onClick={() => void getCurrentWindow().close()}>
+              <WindowGlyph><path d="m2 2 8 8M10 2l-8 8" /></WindowGlyph>
+            </button>
           </span>
         </header>
         {update && !updateHidden ? (
@@ -1673,4 +1760,34 @@ export function App() {
       </main>
     </div>
   );
+}
+
+const WindowGlyph = ({ children }: { children: ReactNode }) =>
+  <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>;
+
+/** Whether the window fills the screen. It opens the way it was left. */
+function useMaximized() {
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    let stop: (() => void) | undefined;
+    const settings = getCurrentWindow();
+    const read = () => settings.isMaximized().then((now) => {
+      if (!alive) return;
+      setMaximized(now);
+      localStorage.setItem("maximized", String(now));
+    }).catch(() => {});
+    const start = async () => {
+      if (localStorage.getItem("maximized") === "true" && !(await settings.isMaximized())) await settings.toggleMaximize();
+      const unlisten = await settings.onResized(() => {
+        // Minimised is neither: it comes back as it was.
+        settings.isMinimized().then((hidden) => { if (!hidden) void read(); }).catch(() => {});
+      });
+      if (alive) stop = unlisten; else unlisten();
+      await read();
+    };
+    start().catch(() => {});
+    return () => { alive = false; stop?.(); };
+  }, []);
+  return maximized;
 }

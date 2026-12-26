@@ -6,6 +6,32 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.44]
+
+### English
+
+From the original Norbanner (0.2.36–0.2.39), by NobodyNot543 and contributors:
+
+- **Each screen on its own**: its wallpaper, depth and musical mode; the desktop reaches every screen, and you choose which screens show the bar.
+- **Drop files, folders and apps on the desktop**.
+- **Asks before shutting down or restarting**; it can be turned off.
+- **The volume icon can open the mixer**, and you can choose which app's media the bar controls by scrolling over the player.
+- A bigger Settings window, templates, exporting only the theme, and every tray icon of a program.
+- The clock is only the time: the date is its own widget, and every style can split hours and minutes.
+- Fixes for the Windows taskbar leaving a gap, and for Win+D after changing desktop.
+
+### Español
+
+Del Norbanner original (0.2.36–0.2.39), por NobodyNot543 y colaboradores:
+
+- **Cada pantalla por su cuenta**: su fondo, profundidad y modo musical; el escritorio llega a todas y eliges cuáles muestran la barra.
+- **Suelta archivos, carpetas y apps en el escritorio**.
+- **Pregunta antes de apagar o reiniciar**; se puede desactivar.
+- **El icono de volumen puede abrir el mezclador**, y eliges qué app controla la barra con la rueda sobre el reproductor.
+- Configuración más grande, plantillas, exportar solo el tema y todos los iconos de bandeja de un programa.
+- El reloj es solo la hora: la fecha es su propio widget y todos los estilos separan horas y minutos.
+- Arreglos del hueco que dejaba la barra de Windows y de Win+D tras cambiar de escritorio.
+
 ## [0.2.43]
 
 ### English

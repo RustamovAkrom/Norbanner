@@ -65,7 +65,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use norbanner_shell::{autostart, shell_link, taskbar, workarea};
+use norbanner_shell::{autostart, shell_link, start_menu, taskbar, workarea};
 use windows::{
     Win32::{
         Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
@@ -129,6 +129,7 @@ fn main() -> Result<()> {
         Some("--restore") => {
             workarea::restore_all();
             taskbar::give_back();
+            start_menu::give_back();
             desktop::hide_windows_icons(false);
             return Ok(());
         }

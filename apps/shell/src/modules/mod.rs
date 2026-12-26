@@ -8,6 +8,7 @@ pub mod bluetooth;
 pub mod bongo;
 pub mod categories;
 pub mod clocks;
+pub mod confirm;
 pub mod dashboard;
 pub mod depth;
 pub mod drip;

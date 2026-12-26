@@ -51,6 +51,14 @@ fn default_config() -> Config {
     Config::default()
 }
 
+/// The connected monitors, with their stable ids for `bar.monitors`.
+#[tauri::command]
+async fn list_monitors() -> Vec<norbanner_shell::monitors::Monitor> {
+    tauri::async_runtime::spawn_blocking(norbanner_shell::monitors::list)
+        .await
+        .unwrap_or_default()
+}
+
 /// Merges `patch` (nested objects merge) into `shell.json`.
 #[tauri::command]
 async fn set_config(patch: serde_json::Value) -> Result<Config, String> {
@@ -320,6 +328,20 @@ async fn wallpaper_preview() -> Option<String> {
             .iter()
             .find_map(|path| norbanner_shell::wallpaper::preview(path, 384))?;
         png_uri(image)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// A small picture of the image or video at `path`.
+#[tauri::command]
+async fn media_preview(path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+        // SAFETY: COM for this blocking worker thread only.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        png_uri(norbanner_shell::wallpaper::preview(Path::new(&path), 384)?)
     })
     .await
     .ok()
@@ -788,6 +810,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             default_config,
+            list_monitors,
             set_config,
             get_autostart,
             set_autostart,
@@ -812,8 +835,12 @@ fn main() {
             wallpapers::apply_wallpaper_file,
             wallpapers::wallpaper_engine_running,
             wallpapers::clear_wallpaper,
+            media_preview,
             setups::save_setup,
             setups::pick_setup,
+            setups::list_templates,
+            setups::template_preview,
+            setups::fetch_template,
             setups::load_setup,
             setups::can_undo_setup,
             setups::undo_setup,

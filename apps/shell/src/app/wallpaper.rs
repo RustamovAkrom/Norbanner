@@ -117,17 +117,18 @@ impl App {
             && !self.config.desktop.wallpaper
             && self.wall_setting.is_none()
             && self.live_path().is_empty()
-            && !self.music_wall()
+            && !self.musical(0)
     }
 
-    /// Whether the musical wallpaper shows.
+    /// Whether the musical wallpaper shows on any screen.
     pub(super) fn music_wall(&self) -> bool {
-        crate::ui::music_wall(&self.config, &self.state)
+        self.musical(0) || (0..self.desks.len()).any(|i| self.musical(self.desk_number(i)))
     }
 
     /// Puts the musical wallpaper on, over any other one, or takes it off:
-    /// the one there was comes back. Never over Wallpaper Engine's.
-    pub(super) fn set_music_wall(&mut self, on: bool) {
+    /// the one there was comes back. Never over Wallpaper Engine's. On screen
+    /// `target` alone, or (`None`) on the main one and those that follow it.
+    pub(super) fn set_music_wall(&mut self, target: Option<u32>, on: bool) {
         if on && !self.config.desktop.enabled {
             return self.tell(
                 Kind::Failed,
@@ -142,11 +143,24 @@ impl App {
                 word("music_wall_engine_body"),
             );
         }
-        if self.config.desktop.music_wallpaper == on {
+        let number = target.unwrap_or(0);
+        if self
+            .config
+            .desktop
+            .music_on(number, self.has_own_wall(number))
+            == on
+        {
             return;
         }
-        self.save_music_wall(on);
-        self.music_wall_changed();
+        if target.is_some() {
+            self.part_screens(number);
+        }
+        if number == 0 {
+            self.save_music_wall(on);
+            self.music_wall_changed();
+        } else {
+            self.set_screen_music(number, on);
+        }
         if on {
             self.tell(
                 Kind::Done,
@@ -182,10 +196,57 @@ impl App {
     /// The animated wallpaper, if one can show: it needs Norbanner's
     /// desktop.
     fn live_path(&self) -> &str {
-        if self.config.desktop.enabled && !self.music_wall() {
+        if self.config.desktop.enabled && !self.musical(0) {
             &self.config.desktop.live_wallpaper
         } else {
             ""
+        }
+    }
+
+    /// Puts `path` on screen `target` alone, or (`None`) on the main one and
+    /// those that follow it.
+    pub(super) fn set_wallpaper_on(&mut self, target: Option<u32>, path: PathBuf) {
+        let Some(number) = target else {
+            return self.set_wallpaper(path);
+        };
+        if number == 0 {
+            self.part_screens(0);
+            return self.set_wallpaper(path);
+        }
+        let failed = word("wall_failed");
+        if media(&path).is_none() {
+            return self.tell(Kind::Failed, failed, word("wall_unsupported_body"));
+        }
+        if !path.is_file() {
+            return self.tell(Kind::Failed, failed, word("wall_missing_body"));
+        }
+        if let Some(gallery) = &mut self.launcher.gallery {
+            gallery.applied(&path);
+        }
+        self.set_screen_wall(number, &path.to_string_lossy());
+        self.tell(Kind::Done, word("wall_applied"), "");
+    }
+
+    /// Takes the animated wallpaper off screen `target` alone, or (`None`)
+    /// off the main one and those that follow it.
+    pub(super) fn stop_live_on(&mut self, target: Option<u32>) {
+        match target {
+            Some(number) if number > 0 => self.stop_screen_live(number),
+            Some(_) => {
+                self.part_screens(0);
+                self.stop_live_wallpaper();
+            }
+            None => self.stop_live_wallpaper(),
+        }
+    }
+
+    /// Opens the gallery for screen `number`.
+    pub(super) fn open_gallery_for(&mut self, number: u32) {
+        self.open_launcher_at("wallpaper ");
+        if self.desks.len() > 1 {
+            self.wall_target = Some(number);
+            self.launcher.set_status(Status::Done(screen_name(number)));
+            self.mark_all_dirty();
         }
     }
 
@@ -310,9 +371,11 @@ impl App {
         self.save_config(|c| c.desktop.live_wallpaper = path);
     }
 
-    /// Asks for a GIF or a video, to play it.
-    pub(super) fn pick_live_wallpaper(&mut self) {
-        self.pick_apart(|| Work::LivePicked(crate::picker::animation(word("live_wallpaper"))));
+    /// Asks for a GIF or a video, to play it on `target`'s screen.
+    pub(super) fn pick_live_wallpaper(&mut self, target: Option<u32>) {
+        self.pick_apart(move || {
+            Work::LivePicked(target, crate::picker::animation(word("live_wallpaper")))
+        });
     }
 
     /// Asks for the folder the gallery lists.
@@ -322,7 +385,7 @@ impl App {
 
     /// Shows a picker on a thread of its own: the shell goes on drawing, so
     /// what was open closes behind it. One at a time.
-    fn pick_apart(&mut self, ask: impl FnOnce() -> Work + Send + 'static) {
+    pub(super) fn pick_apart(&mut self, ask: impl FnOnce() -> Work + Send + 'static) {
         if self.picking {
             return;
         }
@@ -357,7 +420,10 @@ impl App {
             .path()
             .map(wallpaper::list)
             .unwrap_or_default();
-        let now = self.wall_setting.clone().or_else(|| {
+        let target = self.wall_target;
+        let own = target.map_or("", |n| self.config.desktop.own_wallpaper(n));
+        let own = (!own.is_empty()).then(|| PathBuf::from(own));
+        let now = own.or_else(|| self.wall_setting.clone()).or_else(|| {
             if self.config.desktop.live_wallpaper.is_empty() {
                 wallpaper::current()
             } else {
@@ -365,7 +431,7 @@ impl App {
             }
         });
         match next_after(&files, now.as_deref()) {
-            Some(path) => self.set_wallpaper(path.to_path_buf()),
+            Some(path) => self.set_wallpaper_on(target, path.to_path_buf()),
             // Nothing to go to: the gallery says what is missing.
             None => self.open_launcher_at("wallpaper "),
         }
@@ -467,6 +533,11 @@ impl App {
         self.state.live = live.shown();
         changed
     }
+}
+
+/// What a screen is called: they count from 1.
+pub(super) fn screen_name(number: u32) -> String {
+    word("screen_n").replace("{}", &(number + 1).to_string())
 }
 
 /// The file after `now` in `files`, round again after the last; the first

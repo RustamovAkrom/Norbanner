@@ -147,6 +147,9 @@ pub struct DeskView {
     /// The inspector's open list, and how far it is scrolled.
     pub list: Option<DeskList>,
     pub list_scroll: f32,
+    /// This screen shows no bar: widgets may use the bar's edge too, the
+    /// way they already use the rest of the frame.
+    pub no_bar: bool,
 }
 
 /// The key of an arrangement of screens: their logical sizes, main first.
@@ -229,8 +232,19 @@ pub fn rect_of(widget: &Widget, bounds: Rect, safe: Rect) -> Rect {
 /// little room to breathe. Worked out from the settings, so it holds
 /// whether or not Windows keeps the reserved work area.
 pub fn safe_area(config: &Config, t: &crate::tokens::Tokens, bounds: Rect) -> Rect {
+    safe_area_with_bar(config, t, bounds, true)
+}
+
+/// Like [`safe_area`], for a screen that shows the bar (`has_bar`) or not:
+/// without a bar every edge only keeps the frame's border free.
+pub fn safe_area_with_bar(
+    config: &Config,
+    t: &crate::tokens::Tokens,
+    bounds: Rect,
+    has_bar: bool,
+) -> Rect {
     let border = config.border.thickness;
-    let bar = if config.bar.persistent {
+    let bar = if has_bar && config.bar.persistent {
         super::bar::width(
             t.bar_inner * config.bar.scale,
             border,
@@ -281,8 +295,13 @@ pub fn draw(
     extras: DeskExtras,
 ) -> Vec<(usize, Rect)> {
     let mut placed = Vec::new();
-    let safe = safe_area(ui.config, ui.t, bounds);
-    if let Some(brush) = &ui.state.brush {
+    let safe = safe_area_with_bar(ui.config, ui.t, bounds, !view.no_bar);
+    if let Some(brush) = ui
+        .state
+        .brush
+        .as_ref()
+        .filter(|brush| brush.screen == ui.state.screen)
+    {
         super::depth::draw(ui, bounds, safe, brush);
         return placed;
     }
@@ -292,7 +311,7 @@ pub fn draw(
     let music = crate::ui::music_wall(ui.config, ui.state);
     if music {
         super::music_wall::draw(ui, bounds);
-    } else if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
+    } else if crate::ui::paints_wallpaper(ui.config, ui.state) && !ui.state.live {
         wallpaper(ui, bounds);
     }
     // The wallpaper's subject covers the widgets in depth, and nothing else:
@@ -435,7 +454,7 @@ fn draw_placed(
     if widget.screen != view.screen {
         return;
     }
-    let safe = safe_area(ui.config, ui.t, bounds);
+    let safe = safe_area_with_bar(ui.config, ui.t, bounds, !view.no_bar);
     let r = rect_of(widget, bounds, safe);
     placed.push((i, r));
     // A clock with its time apart: the hours here, the minutes on their own.
@@ -680,6 +699,7 @@ pub fn draw_moving(
     widgets: &[Widget],
     which: &[(usize, Rect, Rect)],
     palettes: (Palette, Palette, bool),
+    view: DeskView,
 ) {
     for &(i, r, reach) in which {
         ui.p.wipe(reach);
@@ -687,13 +707,13 @@ pub fn draw_moving(
             ui.p.clip(reach);
             super::music_wall::draw(ui, bounds);
             ui.p.unclip();
-        } else if ui.config.desktop.wallpaper && !ui.state.engine && !ui.state.live {
+        } else if crate::ui::paints_wallpaper(ui.config, ui.state) && !ui.state.live {
             ui.p.clip(reach);
             wallpaper(ui, bounds);
             ui.p.unclip();
         }
         if let Some(widget) = widgets.get(i) {
-            draw_one(ui, widget, i, r, bounds, DeskView::default(), palettes);
+            draw_one(ui, widget, i, r, bounds, view, palettes);
         }
     }
 }
@@ -4790,6 +4810,33 @@ mod tests {
                     assert!(r.x >= safe.x && r.right() <= safe.right());
                     assert!(r.y >= safe.y && r.bottom() <= safe.bottom());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn widgets_use_the_bar_edge_on_a_screen_without_bar() {
+        let bounds = Rect::new(0.0, 0.0, 1366.0, 768.0);
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            let mut config = Config::default();
+            config.bar.side = side;
+            config.bar.persistent = true;
+            let t = crate::tokens::Tokens::for_scale(&config, 1.0);
+            let with = safe_area_with_bar(&config, &t, bounds, true);
+            let without = safe_area_with_bar(&config, &t, bounds, false);
+            let gap = t.padding.small;
+            let border = config.border.thickness;
+            // Without a bar only the border and the breathing room remain.
+            assert!((without.x - (border + gap)).abs() < 0.001);
+            assert!((without.y - (border + gap)).abs() < 0.001);
+            assert!((without.right() - (bounds.w - border - gap)).abs() < 0.001);
+            assert!((without.bottom() - (bounds.h - border - gap)).abs() < 0.001);
+            // With the bar on this edge, its edge is inset by the bar's width.
+            match side {
+                Side::Left => assert!(with.x > without.x),
+                Side::Right => assert!(with.right() < without.right()),
+                Side::Top => assert!(with.y > without.y),
+                Side::Bottom => assert!(with.bottom() < without.bottom()),
             }
         }
     }

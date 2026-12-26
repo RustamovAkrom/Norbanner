@@ -1367,4 +1367,57 @@ pub const WORDS: &[(&str, [&str; 2])] = &[
         ],
     ),
     ("bongo", ["Бонго-кот", "Bongo mushuk"]),
+    (
+        "spread_out",
+        ["Распределить по экранам", "Ekranlarga hozir taqsimlash"],
+    ),
+    (
+        "spread_auto",
+        [
+            "Когда один заполнен наполовину — на следующий",
+            "Bittasi yarim to‘lsa, keyingisiga o‘tish",
+        ],
+    ),
+    (
+        "move_to_screen",
+        ["Переместить на экран", "Ekranga ko‘chirish"],
+    ),
+    ("screen_n", ["Экран {}", "{}-ekran"]),
+    (
+        "screen_wall",
+        [
+            "Обои только для этого экрана…",
+            "Faqat shu ekran uchun fon…",
+        ],
+    ),
+    (
+        "screen_wall_off",
+        [
+            "Те же обои, что на остальных",
+            "Boshqalar bilan bir xil fon",
+        ],
+    ),
+    ("power_confirm_cancel", ["Отмена", "Bekor qilish"]),
+    (
+        "power_confirm_shutdown_title",
+        ["Выключить компьютер?", "Kompyuter o‘chirilsinmi?"],
+    ),
+    (
+        "power_confirm_shutdown_body",
+        [
+            "Все приложения закроются, и компьютер выключится.",
+            "Barcha ilovalar yopiladi va kompyuter o‘chadi.",
+        ],
+    ),
+    (
+        "power_confirm_restart_title",
+        ["Перезагрузить компьютер?", "Kompyuter qayta yuklansinmi?"],
+    ),
+    (
+        "power_confirm_restart_body",
+        [
+            "Все приложения закроются, и компьютер перезагрузится.",
+            "Barcha ilovalar yopiladi va kompyuter qayta yuklanadi.",
+        ],
+    ),
 ];

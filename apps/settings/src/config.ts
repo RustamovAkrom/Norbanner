@@ -16,6 +16,13 @@ export const LYRICS_SOURCES = ["auto", "lrclib", "unison", "betterLyrics", "nete
 export type LyricsSource = typeof LYRICS_SOURCES[number];
 
 export interface Entry { id: string; enabled: boolean }
+export const BAR_MONITOR_MODES = ["all", "primary", "selected"] as const;
+export type BarMonitorMode = typeof BAR_MONITOR_MODES[number];
+/** A connected monitor, as `list_monitors` reports it. */
+export interface MonitorInfo {
+  id: string; name: string; deviceName: string; primary: boolean;
+  width: number; height: number; x: number; y: number; scale: number;
+}
 export const HOVER_EFFECTS = ["lift", "glow", "tile", "none"] as const;
 export type HoverEffect = typeof HOVER_EFFECTS[number];
 export const DESKTOP_ICON_SIZES = ["small", "medium", "large", "custom"] as const;
@@ -72,6 +79,9 @@ export interface Config {
   general: {
     language: Language;
     replaceTaskbar: boolean;
+    /** Nothing of the Windows taskbar can show, even if Windows brings it up. */
+    taskbarOff?: boolean;
+    hideStart?: boolean;
     reserveSpace: boolean;
     checkUpdates: boolean;
     autoUpdate: boolean;
@@ -88,6 +98,10 @@ export interface Config {
     customIconSize?: number;
     persistent: boolean;
     scale?: number;
+    /** Which monitors show the bar, and the chosen ids in `selected` mode. */
+    monitors: { mode: BarMonitorMode; selected: string[] };
+    /** What the active-window item reads on the bare desktop; blank uses "Norbanner". */
+    defaultTitle?: string;
     /** Image file for the logo; empty uses Norbanner's. */
     logo: string;
     /** `cover` fills its square, cropping the rest; `contain` shows it whole. */
@@ -166,10 +180,16 @@ export interface Config {
     notices?: boolean;
     /** Say which song starts. */
     nowPlaying?: boolean;
+    /** Clicking the bar's volume icon opens the mixer instead of muting. */
+    volumeIconOpensMixer?: boolean;
     /** Where along the edge the sliders come out. */
     position?: "top" | "center" | "bottom";
   };
-  session: { enabled: boolean; dragThreshold: number; hotkey: string };
+  session: {
+    enabled: boolean; dragThreshold: number; hotkey: string;
+    /** Ask before shutting down or restarting, in Norbanner's own UI. */
+    confirmPower?: boolean;
+  };
   /** Minutes without input before each step; 0 for never. */
   idle?: {
     lockAfter?: number;
@@ -223,6 +243,10 @@ export interface Config {
     icons?: boolean;
     /** The GIF or video that plays as the wallpaper; empty for none. */
     liveWallpaper?: string;
+    /** What each screen has of its own, by its number ("1", "2"…). */
+    screens?: Record<string, { wallpaper?: string; music?: string }>;
+    /** What does not fit on the main screen goes to the others. */
+    spread?: boolean;
     /** The word being sung over a gradient, in place of the wallpaper. */
     musicWallpaper?: boolean;
     /** Its colours: `song`, `theme` or `own`. */
@@ -256,6 +280,8 @@ export type Palette = Record<string, string>;
 
 export const loadConfig = () => invoke<Config>("get_config");
 export const defaultConfig = () => invoke<Config>("default_config");
+/** The connected monitors, with the stable ids `bar.monitors` stores. */
+export const listMonitors = () => invoke<MonitorInfo[]>("list_monitors");
 export const saveConfig = (patch: Patch<Config>) => invoke<Config>("set_config", { patch });
 /** `live`: the animated wallpaper, whose colours count while it plays. */
 export const schemePreview = (theme: Config["theme"], live: string) => invoke<Palette>("scheme_preview", { theme, live });
@@ -265,6 +291,8 @@ export const pickLogo = (filter: string) => invoke<string | null>("pick_logo", {
  * plays those; Windows shows the others). */
 export const pickWallpaper = (filter: string) => invoke<{ path: string; moves: boolean } | null>("pick_wallpaper", { filter });
 export const pickAnimation = (filter: string) => invoke<string | null>("pick_animation", { filter });
+/** A small data URI of a picture or video on the computer. */
+export const mediaPreview = (path: string) => invoke<string | null>("media_preview", { path });
 export const pickFolder = () => invoke<string | null>("pick_folder");
 /** The folder `>wallpaper` lists: the chosen one, one that is gone, or the
  * user's pictures while none is chosen. */
@@ -285,13 +313,21 @@ export const clearWallpaper = async () => {
   wallpaperSelectionRequest = undefined;
 };
 /** What a setup file has. */
-export interface SetupInfo { path: string; wallpaper: boolean; moves: boolean; widgets: number; screens: string[] }
-/** Asks where and saves the whole setup there; null when cancelled. `engine`:
+export interface SetupInfo { path: string; theme: boolean; oneScreen: boolean; wallpaper: boolean; moves: boolean; widgets: number; screens: string[] }
+/** Asks where and saves the whole setup there, or only its look, or only one `screen`'s; null when cancelled. `engine`:
  * Wallpaper Engine's wallpaper is not in it. */
-export const saveSetup = (filter: string, name: string) => invoke<{ path: string; engine: boolean } | null>("save_setup", { filter, name });
+export const saveSetup = (filter: string, name: string, theme: boolean, screen: number | null = null) => invoke<{ path: string; engine: boolean } | null>("save_setup", { filter, name, theme, screen });
 /** Asks for a setup file and says what is in it, changing nothing. */
 export const pickSetup = (filter: string) => invoke<SetupInfo | null>("pick_setup", { filter });
-export const loadSetup = (path: string) => invoke<{ config: Config; missingFonts: string[]; leftOut: number }>("load_setup", { path });
+/** `screen`: only that one takes the wallpaper and widgets; null for everything. */
+export const loadSetup = (path: string, screen: number | null = null) => invoke<{ config: Config; missingFonts: string[]; leftOut: number }>("load_setup", { path, screen });
+/** A template in the `templates` folder of the project's repository. */
+export interface Template { file: string; name: string; size: number; preview: string | null }
+/** Reads the list from GitHub: only when the user asks. */
+export const listTemplates = () => invoke<Template[]>("list_templates");
+export const templatePreview = (file: string) => invoke<string>("template_preview", { file });
+/** Downloads a template and says what is in it, changing nothing. */
+export const fetchTemplate = (file: string) => invoke<SetupInfo>("fetch_template", { file });
 /** Whether the setup before the last one loaded can come back. */
 export const canUndoSetup = () => invoke<boolean>("can_undo_setup");
 export const undoSetup = () => invoke<Config>("undo_setup");

@@ -6,6 +6,11 @@
 //! user's folders are written as names (`<nb:desktop>`), so that a path means
 //! the same on another computer. A file may come from anyone: nothing in it
 //! is ever run, and only pictures, videos and fonts are taken out of it.
+//!
+//! A theme is the same file with only the look in it (see [`LOOKS`]), to
+//! give to others: no notes, icons, apps, shortcuts or folders. A template of
+//! one screen has less still: that screen's wallpaper and widgets, to put on
+//! any screen without touching the others.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,9 +20,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use norbanner_config::{Config, Widget};
+use norbanner_config::{Config, ScreenLook, Widget};
 use norbanner_shell::{
-    desktop_items, google_fonts, pins, shell_link, user_fonts,
+    desktop_items, google_fonts, pins, shell_link, subject, user_fonts,
     wallpaper::{self, Media},
 };
 use serde::{Deserialize, Serialize};
@@ -27,6 +32,13 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 use crate::wallpapers::{self, Shown};
 
 const FORMAT: u32 = 1;
+/// A theme's: 0.2.36 and before would take it for a whole setup, and leave
+/// the user without their apps and icons.
+const THEME_FORMAT: u32 = 2;
+/// A template of one screen's: older versions would dress every screen.
+const SCREEN_FORMAT: u32 = 3;
+/// The most screens a template can be for.
+const MOST_SCREENS: u32 = 16;
 const MANIFEST: &str = "norbanner.json";
 /// What the window shows as "made with a newer version".
 const NEWER: &str = "newer";
@@ -35,10 +47,90 @@ const MAX_TEXT: u64 = 32 * 1024 * 1024;
 const MAX_FONT: u64 = 64 * 1024 * 1024;
 const MAX_MEDIA: u64 = 8 * 1024 * 1024 * 1024;
 
+/// What a theme has of the configuration, by section. Only what is named
+/// here goes into its file, or is taken from one.
+const LOOKS: &[(&str, &[&str])] = &[
+    (
+        "theme",
+        &[
+            "source",
+            "sourceColor",
+            "customSecondary",
+            "customTertiary",
+            "customSurface",
+            "customText",
+            "mode",
+            "variant",
+            "liquidGlass",
+            "glassTint",
+            "glassFrame",
+            "frameTransparency",
+        ],
+    ),
+    (
+        "appearance",
+        &[
+            "rounding",
+            "spacing",
+            "padding",
+            "font",
+            "neonFrame",
+            "neonSpeed",
+            "neonWidth",
+            "neonHeight",
+            "neonExpand",
+            "neonIntensity",
+            "transparency",
+        ],
+    ),
+    ("border", &["thickness", "rounding", "smoothing"]),
+    (
+        "bar",
+        &[
+            "side",
+            "centered",
+            "scale",
+            "iconSize",
+            "customIconSize",
+            "logoFit",
+            "logoRounding",
+        ],
+    ),
+    (
+        "dashboard",
+        &["lyricsAnimation", "mediaStyle", "performanceStyle"],
+    ),
+    ("launcher", &["galleryStyle"]),
+    (
+        "desktop",
+        &[
+            "iconSize",
+            "customIconSize",
+            "hoverEffect",
+            "themedFolders",
+            "glassFolders",
+            "musicWallpaper",
+            "musicColor",
+            "musicLeft",
+            "musicRight",
+            "overlap",
+            "layouts",
+            "layoutKey",
+            "widgets",
+        ],
+    ),
+];
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Manifest {
     format: u32,
+    /// Only the look, and not the whole setup.
+    #[serde(default)]
+    theme: bool,
+    /// Only one screen's wallpaper and widgets, as if it were the main one.
+    #[serde(default)]
+    screen: bool,
     /// The version of Norbanner that wrote it.
     app: String,
     config: Value,
@@ -51,6 +143,9 @@ struct Manifest {
     /// The video or GIF the shell plays.
     #[serde(default)]
     live: Option<String>,
+    /// The wallpapers some screens have of their own, by their number.
+    #[serde(default)]
+    screens: BTreeMap<String, String>,
     #[serde(default)]
     logo: Option<String>,
     #[serde(default)]
@@ -81,6 +176,9 @@ struct Before {
 #[serde(rename_all = "camelCase")]
 pub struct SetupInfo {
     path: String,
+    theme: bool,
+    /// A template of one screen.
+    one_screen: bool,
     wallpaper: bool,
     moves: bool,
     widgets: usize,
@@ -189,6 +287,10 @@ fn local(config: Value, places: &[(&str, String)]) -> Result<Config, String> {
         .into_iter()
         .map(|(id, cell)| (id.to_lowercase(), cell))
         .collect();
+    desktop.icon_screens = std::mem::take(&mut desktop.icon_screens)
+        .into_iter()
+        .map(|(id, screen)| (id.to_lowercase(), screen))
+        .collect();
     desktop.icon_categories = std::mem::take(&mut desktop.icon_categories)
         .into_iter()
         .map(|(id, category)| (id.to_lowercase(), category))
@@ -251,10 +353,22 @@ fn settle(
     let known = |id: &String| id.starts_with("::") || is_here(id);
     desktop.icon_cells.retain(|id, _| known(id));
     desktop.icon_categories.retain(|id, _| known(id));
-    let taken: BTreeSet<_> = desktop.icon_cells.values().copied().collect();
+    desktop.icon_screens.retain(|id, _| known(id));
+    let screen_of = |desktop: &norbanner_config::Desktop, id: &String| {
+        desktop.icon_screens.get(id).copied().unwrap_or(0)
+    };
+    let taken: BTreeSet<_> = desktop
+        .icon_cells
+        .iter()
+        .map(|(id, cell)| (screen_of(desktop, id), *cell))
+        .collect();
     for (id, cell) in &current.desktop.icon_cells {
-        if !taken.contains(cell) {
-            desktop.icon_cells.entry(id.clone()).or_insert(*cell);
+        let screen = screen_of(&current.desktop, id);
+        if !taken.contains(&(screen, *cell)) && !desktop.icon_cells.contains_key(id) {
+            desktop.icon_cells.insert(id.clone(), *cell);
+            if screen > 0 {
+                desktop.icon_screens.insert(id.clone(), screen);
+            }
         }
     }
     for (id, category) in &current.desktop.icon_categories {
@@ -318,6 +432,159 @@ fn app_here(id: &str, apps: &[norbanner_shell::apps::App]) -> Option<String> {
     pins::keep(path, apps)
 }
 
+// A theme ------------------------------------------------------------------
+
+/// Only the look of `config`, with nothing written in its notes.
+fn look_of(config: &Value) -> Value {
+    let mut look = serde_json::Map::new();
+    for (section, keys) in LOOKS {
+        let Some(from) = config.get(section) else {
+            continue;
+        };
+        let kept: serde_json::Map<_, _> = keys
+            .iter()
+            .filter_map(|key| Some(((*key).to_string(), from.get(key)?.clone())))
+            .collect();
+        look.insert((*section).to_string(), kept.into());
+    }
+    if let Some(desktop) = look.get_mut("desktop") {
+        without_notes(desktop);
+    }
+    look.into()
+}
+
+fn without_notes(value: &mut Value) {
+    match value {
+        Value::Array(list) => list.iter_mut().for_each(without_notes),
+        Value::Object(map) => {
+            map.remove("text");
+            map.remove("note");
+            map.values_mut().for_each(without_notes);
+        }
+        _ => {}
+    }
+}
+
+/// `current` with the look of `theme`; everything else stays, and the notes
+/// it shows go to the theme's own.
+fn wear(theme: &Value, current: &Config) -> Result<Config, String> {
+    let mut config = serde_json::to_value(current).map_err(text)?;
+    if let Value::Object(sections) = look_of(theme) {
+        for (section, keys) in sections {
+            if let (Some(Value::Object(to)), Value::Object(keys)) = (config.get_mut(&section), keys)
+            {
+                to.extend(keys);
+            }
+        }
+    }
+    let config: Config = serde_json::from_value(config).map_err(text)?;
+    let mut config = config.sanitized();
+    let notes: Vec<_> = current
+        .desktop
+        .widgets
+        .iter()
+        .filter(|w| w.kind == "notes")
+        .map(|w| (w.note, w.text.clone()))
+        .collect();
+    let desktop = &mut config.desktop;
+    for widgets in std::iter::once(&mut desktop.widgets).chain(desktop.layouts.values_mut()) {
+        let empty = widgets.iter_mut().filter(|w| w.kind == "notes");
+        for (widget, (note, text)) in empty.zip(&notes) {
+            widget.note = *note;
+            widget.text.clone_from(text);
+        }
+    }
+    Ok(config)
+}
+
+// A template of one screen -------------------------------------------------
+
+/// The logical size of each screen of an arrangement (`1536x864+1920x1080`).
+fn screen_sizes(key: &str) -> Vec<(f32, f32)> {
+    key.split('+')
+        .filter_map(|size| {
+            let (w, h) = size.split_once('x')?;
+            let (w, h): (f32, f32) = (w.parse().ok()?, h.parse().ok()?);
+            (w >= 1.0 && h >= 1.0).then_some((w, h))
+        })
+        .collect()
+}
+
+/// Only screen `number` of `config`, as if it were the only one.
+fn one_screen(config: &Config, number: u32) -> Config {
+    let mut only = Config::default();
+    let from = &config.desktop;
+    only.appearance.clone_from(&config.appearance);
+    let desktop = &mut only.desktop;
+    desktop.widgets = from
+        .widgets
+        .iter()
+        .filter(|w| w.screen == number)
+        .map(|w| Widget {
+            screen: 0,
+            note: 0,
+            text: String::new(),
+            ..w.clone()
+        })
+        .collect();
+    desktop.layout_key = screen_sizes(&from.layout_key)
+        .get(number as usize)
+        .map(|(w, h)| format!("{w}x{h}"))
+        .unwrap_or_default();
+    only
+}
+
+/// Puts the main screen's widgets of `template` on screen `number` of
+/// `config`, sized for it, in place of the ones it has.
+fn dress_screen(config: &mut Config, template: &Config, number: u32) {
+    let size = |config: &Config, n: u32| {
+        screen_sizes(&config.desktop.layout_key)
+            .get(n as usize)
+            .copied()
+    };
+    let scale = match (size(template, 0), size(config, number)) {
+        (Some(from), Some(to)) => (to.0 / from.0).min(to.1 / from.1).clamp(0.5, 2.0),
+        _ => 1.0,
+    };
+    let (gone, mut widgets): (Vec<_>, Vec<_>) = std::mem::take(&mut config.desktop.widgets)
+        .into_iter()
+        .partition(|w| w.screen == number);
+    // The notes shown there go on, in the template's own.
+    let mut notes = gone
+        .into_iter()
+        .filter(|w| w.kind == "notes")
+        .map(|w| (w.note, w.text));
+    for w in template.desktop.widgets.iter().filter(|w| w.screen == 0) {
+        let (note, text) = Some(())
+            .filter(|()| w.kind == "notes")
+            .and_then(|()| notes.next())
+            .unwrap_or_default();
+        widgets.push(Widget {
+            screen: number,
+            note,
+            text,
+            width: w.width * scale,
+            height: w.height * scale,
+            minutes_w: w.minutes_w * scale,
+            minutes_h: w.minutes_h * scale,
+            ..w.clone()
+        });
+    }
+    config.desktop.widgets = widgets;
+}
+
+/// The other screens go on showing `shared`, the wallpaper there was, when
+/// only the main one changes.
+fn keep_others(config: &mut Config, shared: &str) {
+    if shared.is_empty() {
+        return;
+    }
+    let screens = screen_sizes(&config.desktop.layout_key).len() as u32;
+    for number in 1..screens.min(MOST_SCREENS) {
+        config.desktop.keep_screen(number, shared);
+    }
+}
+
 /// The font families a configuration uses.
 fn families(config: &Config) -> BTreeSet<String> {
     let mut config = config.clone();
@@ -337,11 +604,34 @@ fn depth_folder() -> PathBuf {
     norbanner_config::data_dir().join("depth")
 }
 
+/// Whether it names a front: another screen's is in a folder with that
+/// screen's number, `1/name`.
 fn is_key(name: &str) -> bool {
+    let name = match name.split_once('/') {
+        Some((screen, name)) if is_screen(screen) => name,
+        Some(_) => return false,
+        None => name,
+    };
     name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Whether it is the number of a screen that is not the main one.
+fn is_screen(number: &str) -> bool {
+    number
+        .parse::<u32>()
+        .is_ok_and(|n| (1..MOST_SCREENS).contains(&n) && n.to_string() == number)
+}
+
 fn read_depth(folder: &Path) -> BTreeMap<String, Value> {
+    let mut depth = read_fronts(folder);
+    for screen in (1..MOST_SCREENS).map(|n| n.to_string()) {
+        let own = read_fronts(&folder.join(&screen)).into_iter();
+        depth.extend(own.map(|(key, choice)| (format!("{screen}/{key}"), choice)));
+    }
+    depth
+}
+
+fn read_fronts(folder: &Path) -> BTreeMap<String, Value> {
     let Ok(entries) = fs::read_dir(folder) else {
         return BTreeMap::new();
     };
@@ -362,7 +652,12 @@ fn write_depth(folder: &Path, depth: &BTreeMap<String, Option<Value>>) -> Result
     for (key, choice) in depth.iter().filter(|(key, _)| is_key(key)) {
         let path = folder.join(format!("{key}.json"));
         match choice {
-            Some(choice) => fs::write(path, choice.to_string()).map_err(text)?,
+            Some(choice) => {
+                if let Some(folder) = path.parent() {
+                    fs::create_dir_all(folder).map_err(text)?;
+                }
+                fs::write(path, choice.to_string()).map_err(text)?;
+            }
             None => {
                 let _ = fs::remove_file(path);
             }
@@ -411,9 +706,21 @@ impl Writer {
     }
 }
 
-/// Writes `config` and everything it needs to `path`.
+/// How much of a setup a file has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum What {
+    Everything,
+    Theme,
+    /// One screen's wallpaper and widgets.
+    Screen,
+}
+
+/// Writes `config` (only its look, but for `Everything`) and all it needs
+/// to `path`.
+#[allow(clippy::too_many_arguments)]
 fn write(
     path: &Path,
+    what: What,
     mut config: Config,
     picture: Option<&Path>,
     fit: Option<i32>,
@@ -436,6 +743,15 @@ fn write(
         "animated",
     )?;
     let logo = media(Path::new(&std::mem::take(&mut config.bar.logo)), "logo")?;
+    let mut screens = BTreeMap::new();
+    for (number, look) in &mut config.desktop.screens {
+        let own = std::mem::take(&mut look.wallpaper);
+        if number.parse::<u32>().is_ok_and(|n| n < MOST_SCREENS)
+            && let Some(file) = media(Path::new(&own), &format!("screen-{number}"))?
+        {
+            screens.insert(number.clone(), file);
+        }
+    }
     let mut packed = Vec::new();
     for (n, (name, path)) in fonts.iter().enumerate() {
         let file = path.file_name().unwrap_or_default().to_string_lossy();
@@ -444,13 +760,32 @@ fn write(
             file: out.add(path, &format!("fonts/{n}/{file}"))?,
         });
     }
+    let config = portable(&config, places)?;
     let manifest = Manifest {
-        format: FORMAT,
+        format: match what {
+            What::Everything => FORMAT,
+            What::Theme => THEME_FORMAT,
+            What::Screen => SCREEN_FORMAT,
+        },
+        theme: what != What::Everything,
+        screen: what == What::Screen,
         app: env!("CARGO_PKG_VERSION").into(),
-        config: portable(&config, places)?,
+        config: match what {
+            What::Everything => config,
+            What::Theme => look_of(&config),
+            // Not what the rest looks like: nothing but the screen.
+            What::Screen => {
+                let look = look_of(&config);
+                serde_json::json!({ "desktop": {
+                    "widgets": look["desktop"]["widgets"],
+                    "layoutKey": look["desktop"]["layoutKey"],
+                } })
+            }
+        },
         wallpaper,
         fit,
         live,
+        screens,
         logo,
         fonts: packed,
         depth,
@@ -476,7 +811,7 @@ impl Reader {
             .map_err(text)?;
         let json: Value = serde_json::from_slice(&json).map_err(text)?;
         // Before anything else: a newer one may be laid out otherwise.
-        if json.get("format").and_then(Value::as_u64) > Some(u64::from(FORMAT)) {
+        if json.get("format").and_then(Value::as_u64) > Some(u64::from(SCREEN_FORMAT)) {
             return Err(NEWER.into());
         }
         Ok((Self(archive), serde_json::from_value(json).map_err(text)?))
@@ -535,9 +870,54 @@ fn before_file() -> PathBuf {
     loaded_folder().join("before.json")
 }
 
-fn save_to(path: &Path) -> Result<Saved, String> {
-    let config = crate::get_config()?;
-    let wanted = families(&config);
+/// What was chosen as the front of `picture`, and of no other.
+fn depth_of(picture: Option<&Path>, screen: u32) -> BTreeMap<String, Value> {
+    let mut depth = read_depth(&depth_folder());
+    let name = picture
+        .and_then(|path| wallpaper::full(path, 1920))
+        .and_then(|image| subject::choice_name(&image, screen));
+    depth.retain(|key, _| Some(key) == name.as_ref());
+    // It goes with the picture, whichever screen it was on.
+    let plain = |key: String| key.rsplit('/').next().unwrap_or_default().to_string();
+    depth
+        .into_iter()
+        .map(|(key, choice)| (plain(key), choice))
+        .collect()
+}
+
+/// Saves everything to `path`, or only the look, or only screen `screen`'s.
+fn save_to(path: &Path, what: What, screen: u32) -> Result<Saved, String> {
+    let mut config = crate::get_config()?;
+    let mut picture = wallpaper::current();
+    let mut shared = true;
+    if what == What::Screen {
+        let mut only = one_screen(&config, screen);
+        let own = PathBuf::from(config.desktop.own_wallpaper(screen));
+        shared = !own.is_file();
+        if shared {
+            only.desktop.live_wallpaper = config.desktop.live_wallpaper;
+        } else if wallpaper::media(&own).is_some_and(Media::moves) {
+            only.desktop.live_wallpaper = own.to_string_lossy().into_owned();
+            picture = None;
+        } else {
+            picture = Some(own);
+        }
+        config = only;
+    }
+    let theme = what != What::Everything;
+    let depth = if theme {
+        depth_of(picture.as_deref(), if shared { 0 } else { screen })
+    } else {
+        read_depth(&depth_folder())
+    };
+    let wanted = if theme {
+        families(&wear(
+            &serde_json::to_value(&config).map_err(text)?,
+            &Config::default(),
+        )?)
+    } else {
+        families(&config)
+    };
     let fonts: Vec<_> = user_fonts::files()
         .into_iter()
         .filter(|font| wanted.iter().any(|w| w.eq_ignore_ascii_case(&font.family)))
@@ -547,11 +927,12 @@ fn save_to(path: &Path) -> Result<Saved, String> {
     let part = path.with_extension("norbanner-part");
     let written = write(
         &part,
+        what,
         config,
-        wallpaper::current().as_deref(),
+        picture.as_deref(),
         wallpapers::fit(),
         &fonts,
-        read_depth(&depth_folder()),
+        depth,
         &places(),
     )
     .and_then(|()| fs::rename(&part, path).map_err(text));
@@ -561,18 +942,24 @@ fn save_to(path: &Path) -> Result<Saved, String> {
     written?;
     Ok(Saved {
         path: path.to_string_lossy().into_owned(),
-        engine: wallpaper::engine_showing().is_some(),
+        engine: shared && wallpaper::engine_showing().is_some(),
     })
 }
 
 fn look_at(path: &str) -> Result<SetupInfo, String> {
     let (_, manifest) = Reader::open(Path::new(path))?;
-    let config = local(manifest.config, &[])?;
+    let config = if manifest.theme {
+        wear(&manifest.config, &Config::default())?
+    } else {
+        local(manifest.config, &[])?
+    };
     let mut screens: BTreeSet<_> = config.desktop.layouts.into_keys().collect();
     screens.insert(config.desktop.layout_key);
     screens.remove("");
     Ok(SetupInfo {
         path: path.into(),
+        theme: manifest.theme,
+        one_screen: manifest.screen,
         wallpaper: manifest.wallpaper.is_some() || manifest.live.is_some(),
         moves: manifest.live.is_some(),
         widgets: config.desktop.widgets.len(),
@@ -599,13 +986,35 @@ fn install_fonts(reader: &mut Reader, fonts: &[Font]) {
     google_fonts::tell_fonts_changed();
 }
 
-/// Puts the setup at `path` in place; `show` sets the wallpaper.
-fn load_from(path: &str, show: impl Fn(&Shown) -> Result<(), String>) -> Result<Loaded, String> {
+/// Puts the setup at `path` in place, or, for one `screen`, only its main
+/// screen's wallpaper and widgets on that one; `show` sets the wallpaper.
+fn load_from(
+    path: &str,
+    screen: Option<u32>,
+    show: impl Fn(&Shown) -> Result<(), String>,
+) -> Result<Loaded, String> {
     let (mut reader, manifest) = Reader::open(Path::new(path))?;
     let current = crate::get_config()?;
     let folder = loaded_folder();
+    let screen = screen.or(manifest.screen.then_some(0));
+    if screen.is_some_and(|n| n >= MOST_SCREENS) {
+        return Err("no such screen".into());
+    }
     // First everything that can go wrong, with nothing changed yet.
-    let mut config = local(manifest.config, &places())?;
+    let mut config = if let Some(number) = screen {
+        let template = if manifest.theme {
+            wear(&manifest.config, &Config::default())?
+        } else {
+            local(manifest.config, &places())?
+        };
+        let mut config = current.clone();
+        dress_screen(&mut config, &template, number);
+        config
+    } else if manifest.theme {
+        wear(&manifest.config, &current)?
+    } else {
+        local(manifest.config, &places())?
+    };
     let mut take = |name: &Option<String>, start: &str, fits: fn(Media) -> bool| {
         name.as_ref()
             .filter(|name| is_kind(name, fits))
@@ -615,21 +1024,80 @@ fn load_from(path: &str, show: impl Fn(&Shown) -> Result<(), String>) -> Result<
     let picture = take(&manifest.wallpaper, "wallpaper", |m| m == Media::Image)?;
     let live = take(&manifest.live, "animated", Media::moves)?;
     let logo = take(&manifest.logo, "logo", |m| m != Media::Video)?;
+    // What else those screens had comes in the settings, unless only the look
+    // is here.
+    let mut screens = if screen.is_none() && !manifest.theme {
+        std::mem::take(&mut config.desktop.screens)
+    } else {
+        BTreeMap::new()
+    };
+    if screen.is_none() {
+        for (number, name) in &manifest.screens {
+            let fits = number.parse::<u32>().is_ok_and(|n| n < MOST_SCREENS);
+            if fits && let Some(path) = take(&Some(name.clone()), "wallpaper", |_| true)? {
+                let look: &mut ScreenLook = screens.entry(number.clone()).or_default();
+                look.wallpaper = path.to_string_lossy().into_owned();
+            }
+        }
+    }
     let as_text = |path: Option<PathBuf>| {
         path.map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default()
     };
-    config.desktop.live_wallpaper = as_text(live);
-    config.bar.logo = as_text(logo);
-    let apps = norbanner_shell::apps::list();
-    let left_out = settle(&mut config, &current, &notes(), &|id| app_here(id, &apps));
+    let before_shown = wallpapers::shown(&folder)?;
+    // What Windows is to show; nothing changes there for another screen.
+    let mut to_show = Some(as_text(picture.clone()));
+    match screen {
+        Some(0) => {
+            if live.is_some() || picture.is_some() {
+                let shared = if current.desktop.live_wallpaper.is_empty() {
+                    &before_shown.all
+                } else {
+                    &current.desktop.live_wallpaper
+                };
+                keep_others(&mut config, shared);
+                config.desktop.music_wallpaper = false;
+                config.desktop.live_wallpaper = as_text(live);
+            }
+            if picture.is_none() {
+                to_show = None;
+            }
+        }
+        Some(number) => {
+            to_show = None;
+            if let Some(own) = live.or(picture.clone()) {
+                let look = config.desktop.screens.entry(number.to_string());
+                let look = look.or_default();
+                look.wallpaper = as_text(Some(own));
+                look.music.clear();
+            }
+        }
+        None => {
+            config.desktop.live_wallpaper = as_text(live);
+            config.bar.logo = as_text(logo);
+            config.desktop.screens = screens;
+        }
+    }
+    let left_out = if manifest.theme || screen.is_some() {
+        keep_notes(&mut config, &notes());
+        0
+    } else {
+        let apps = norbanner_shell::apps::list();
+        settle(&mut config, &current, &notes(), &|id| app_here(id, &apps))
+    };
 
+    // On another screen, what was painted there; the main one's stays.
+    let depth: BTreeMap<String, Value> = match screen {
+        Some(number) if number > 0 => (manifest.depth.into_iter())
+            .map(|(key, choice)| (format!("{number}/{key}"), choice))
+            .collect(),
+        _ => manifest.depth,
+    };
     let here = read_depth(&depth_folder());
     let before = Before {
         config: current,
-        shown: wallpapers::shown(&folder)?,
-        depth: manifest
-            .depth
+        shown: before_shown,
+        depth: depth
             .keys()
             .map(|key| (key.clone(), here.get(key).cloned()))
             .collect(),
@@ -638,14 +1106,16 @@ fn load_from(path: &str, show: impl Fn(&Shown) -> Result<(), String>) -> Result<
     fs::write(before_file(), serde_json::to_vec(&before).map_err(text)?).map_err(text)?;
 
     install_fonts(&mut reader, &manifest.fonts);
-    let depth = manifest.depth.into_iter().map(|(k, v)| (k, Some(v)));
+    let depth = depth.into_iter().map(|(k, v)| (k, Some(v)));
     write_depth(&depth_folder(), &depth.collect())?;
     let shown = Shown {
-        all: as_text(picture.clone()),
+        all: to_show.clone().unwrap_or_default(),
         screens: Vec::new(),
         fit: manifest.fit,
     };
-    show(&shown)?;
+    if to_show.is_some() {
+        show(&shown)?;
+    }
     norbanner_config::save(&norbanner_config::default_path(), &config).map_err(text)?;
     shell_link::notify_config_changed();
     forget_unused(&folder, &config, &shown, &before);
@@ -669,7 +1139,12 @@ fn load_from(path: &str, show: impl Fn(&Shown) -> Result<(), String>) -> Result<
 fn forget_unused(folder: &Path, config: &Config, shown: &Shown, before: &Before) {
     let used: BTreeSet<_> = [config, &before.config]
         .into_iter()
-        .flat_map(|c| [&c.desktop.live_wallpaper, &c.bar.logo])
+        .flat_map(|c| {
+            let screens = c.desktop.screens.values().map(|look| &look.wallpaper);
+            [&c.desktop.live_wallpaper, &c.bar.logo]
+                .into_iter()
+                .chain(screens)
+        })
         .chain([&shown.all, &before.shown.all])
         .chain(before.shown.screens.iter().map(|(_, path)| path))
         .map(|path| path.to_lowercase())
@@ -712,15 +1187,25 @@ async fn alone<T: Send + 'static>(
     .map_err(text)?
 }
 
-/// Asks where, and saves everything there; `None` when cancelled.
+/// Asks where, and saves everything there, or only the look for a `theme`,
+/// or only one `screen`'s; `None` when cancelled.
 #[tauri::command]
 pub async fn save_setup(
     window: tauri::WebviewWindow,
     filter: String,
     name: String,
+    theme: bool,
+    screen: Option<u32>,
 ) -> Result<Option<Saved>, String> {
+    let what = match (screen, theme) {
+        (Some(_), _) => What::Screen,
+        (None, true) => What::Theme,
+        (None, false) => What::Everything,
+    };
     match crate::pick_new(window, filter, "norbanner", name).await {
-        Some(path) => alone(move || save_to(Path::new(&path))).await.map(Some),
+        Some(path) => alone(move || save_to(Path::new(&path), what, screen.unwrap_or(0)))
+            .await
+            .map(Some),
         None => Ok(None),
     }
 }
@@ -737,9 +1222,130 @@ pub async fn pick_setup(
     }
 }
 
+/// Loads it, or only what its main screen has, on one `screen`.
 #[tauri::command]
-pub async fn load_setup(path: String) -> Result<Loaded, String> {
-    alone(move || load_from(&path, wallpapers::show)).await
+pub async fn load_setup(path: String, screen: Option<u32>) -> Result<Loaded, String> {
+    alone(move || load_from(&path, screen, wallpapers::show)).await
+}
+
+// Templates of the repository ----------------------------------------------
+
+const RAW: &str = "raw.githubusercontent.com";
+const TEMPLATES: &str = "/NobodyNot543/Norbanner/main/templates";
+/// GitHub takes no larger file.
+const MAX_TEMPLATE: usize = 100 * 1024 * 1024;
+const MAX_PREVIEW: usize = 4 * 1024 * 1024;
+const PREVIEWS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+/// A template in the repository's `templates` folder.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Template {
+    file: String,
+    name: String,
+    size: u64,
+    /// The picture beside it, with the same name.
+    preview: Option<String>,
+}
+
+/// The templates in GitHub's list of the folder's files.
+fn templates_in(list: &Value) -> Vec<Template> {
+    let files: Vec<(&str, u64)> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|file| file["type"] == "file")
+        .filter_map(|file| Some((file["name"].as_str()?, file["size"].as_u64().unwrap_or(0))))
+        .collect();
+    files
+        .iter()
+        .filter_map(|(file, size)| {
+            let stem = file.strip_suffix(".norbanner")?;
+            let preview = PREVIEWS
+                .iter()
+                .map(|extension| format!("{stem}.{extension}"))
+                .find(|picture| files.iter().any(|(name, _)| name == picture));
+            Some(Template {
+                file: (*file).into(),
+                name: stem.replace(['-', '_'], " "),
+                size: *size,
+                preview,
+            })
+        })
+        .collect()
+}
+
+/// Where a file of the folder is, if its name is only a name.
+fn template_path(file: &str) -> Option<String> {
+    if file.is_empty() || file.contains(['/', '\\']) || file.starts_with('.') {
+        return None;
+    }
+    let mut path = format!("{TEMPLATES}/");
+    for byte in file.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            path.push(byte as char);
+        } else {
+            path.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Some(path)
+}
+
+/// What the repository's `templates` folder has. Only when the user asks.
+#[tauri::command]
+pub async fn list_templates() -> Result<Vec<Template>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let list = google_fonts::get(
+            "api.github.com",
+            "/repos/NobodyNot543/Norbanner/contents/templates",
+            MAX_PREVIEW,
+        )?;
+        Ok(templates_in(&serde_json::from_slice(&list).map_err(text)?))
+    })
+    .await
+    .map_err(text)?
+}
+
+/// A template's picture, as a data URI.
+#[tauri::command]
+pub async fn template_preview(file: String) -> Result<String, String> {
+    use base64::Engine;
+    let kind = match file.rsplit('.').next() {
+        Some("png") => "png",
+        Some("webp") => "webp",
+        Some("jpg" | "jpeg") => "jpeg",
+        _ => return Err("not a picture".into()),
+    };
+    let path = template_path(&file).ok_or("not a file's name")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = google_fonts::get(RAW, &path, MAX_PREVIEW)?;
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(format!("data:image/{kind};base64,{data}"))
+    })
+    .await
+    .map_err(text)?
+}
+
+/// Brings a template and says what is in it, changing nothing else.
+#[tauri::command]
+pub async fn fetch_template(file: String) -> Result<SetupInfo, String> {
+    let path = template_path(&file)
+        .filter(|path| path.ends_with(".norbanner"))
+        .ok_or("not a template")?;
+    alone(move || {
+        let bytes = google_fonts::get(RAW, &path, MAX_TEMPLATE)?;
+        let folder = loaded_folder();
+        fs::create_dir_all(&folder).map_err(text)?;
+        let here = folder.join("template.norbanner");
+        fs::write(&here, bytes).map_err(text)?;
+        let info = look_at(&here.to_string_lossy())?;
+        // A whole setup starts apps and has shortcuts: not from strangers.
+        if info.theme {
+            Ok(info)
+        } else {
+            Err("not a template".into())
+        }
+    })
+    .await
 }
 
 /// Whether there is something to go back to.
@@ -757,6 +1363,115 @@ pub async fn undo_setup() -> Result<Config, String> {
 mod tests {
     use super::*;
     use norbanner_config::{BarFolder, DesktopTheme};
+
+    #[test]
+    fn a_template_of_a_screen_dresses_only_that_one() -> Result<(), String> {
+        let folder = folder("screen");
+        let own = folder.join("second.png");
+        fs::write(&own, b"\x89PNG second").map_err(text)?;
+        let widget = |kind: &str, screen: u32| Widget {
+            kind: kind.into(),
+            screen,
+            width: 300.0,
+            text: "secret".into(),
+            note: 7,
+            ..Widget::default()
+        };
+        let mut config = lived_in();
+        config.desktop.layout_key = "1920x1080+960x540".into();
+        config.desktop.widgets = vec![widget("clock", 0), widget("notes", 1)];
+        let only = one_screen(&config, 1);
+        let file = folder.join("one.norbanner");
+        write(
+            &file,
+            What::Screen,
+            only,
+            Some(&own),
+            None,
+            &[],
+            BTreeMap::new(),
+            &[],
+        )?;
+        let info = look_at(&file.to_string_lossy())?;
+        assert!(info.one_screen && info.wallpaper && info.widgets == 1);
+        assert_eq!(info.screens, ["960x540"]);
+        let (_, manifest) = Reader::open(&file)?;
+        assert_eq!(manifest.format, SCREEN_FORMAT);
+        assert!(!manifest.config.to_string().contains("secret"));
+        assert!(manifest.config.get("theme").is_none());
+
+        // On the main screen, twice as large; the other one stays.
+        let template = wear(&manifest.config, &Config::default())?;
+        dress_screen(&mut config, &template, 0);
+        let seen: Vec<_> = config
+            .desktop
+            .widgets
+            .iter()
+            .map(|w| (w.kind.as_str(), w.screen, w.width))
+            .collect();
+        assert_eq!(seen, [("notes", 1, 300.0), ("notes", 0, 600.0)]);
+        keep_others(&mut config, "C:\\old.jpg");
+        assert_eq!(config.desktop.own_wallpaper(1), "C:\\old.jpg");
+        assert_eq!(config.desktop.screens.len(), 1);
+        fs::remove_dir_all(folder).map_err(text)
+    }
+
+    #[test]
+    fn every_template_of_the_repository_loads() -> Result<(), String> {
+        let folder = folder("templates");
+        let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../templates");
+        let mut seen = 0;
+        for entry in fs::read_dir(templates).map_err(text)? {
+            let path = entry.map_err(text)?.path();
+            if extension(&path) != "norbanner" {
+                continue;
+            }
+            seen += 1;
+            let name = path.display();
+            assert!(
+                fs::metadata(&path).map_err(text)?.len() < MAX_TEMPLATE as u64,
+                "{name}: too large"
+            );
+            let info = look_at(&path.to_string_lossy()).map_err(|e| format!("{name}: {e}"))?;
+            assert!(info.theme, "{name}: a whole setup, with its owner's notes");
+            assert!(info.wallpaper || info.widgets > 0, "{name}: empty");
+            let (mut reader, manifest) = Reader::open(&path)?;
+            for file in [&manifest.wallpaper, &manifest.live, &manifest.logo]
+                .into_iter()
+                .flatten()
+                .chain(manifest.screens.values())
+            {
+                assert!(is_kind(file, |_| true), "{name}: {file}");
+                reader.take(file, &folder, "wallpaper")?;
+            }
+        }
+        assert!(seen > 0);
+        fs::remove_dir_all(folder).map_err(text)
+    }
+
+    #[test]
+    fn the_repositorys_templates_come_with_their_picture() {
+        let list = serde_json::json!([
+            {"type": "file", "name": "README.md", "size": 9},
+            {"type": "file", "name": "blue-night.norbanner", "size": 5},
+            {"type": "file", "name": "blue-night.png", "size": 3},
+            {"type": "file", "name": "plain.norbanner", "size": 4},
+            {"type": "dir", "name": "old.norbanner", "size": 0},
+        ]);
+        let found = templates_in(&list);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].name, "blue night");
+        assert_eq!(found[0].preview.as_deref(), Some("blue-night.png"));
+        assert_eq!(found[1].preview, None);
+        assert!(templates_in(&serde_json::json!({"message": "no"})).is_empty());
+        assert_eq!(
+            template_path("año 1.norbanner").as_deref(),
+            Some("/NobodyNot543/Norbanner/main/templates/a%C3%B1o%201.norbanner")
+        );
+        for bad in ["", "../x", "a/b", "a\\b", ".git"] {
+            assert_eq!(template_path(bad), None, "{bad}");
+        }
+    }
 
     fn folder(name: &str) -> PathBuf {
         let folder = env::temp_dir().join(format!("norbanner-setup-{name}-{}", std::process::id()));
@@ -824,6 +1539,7 @@ mod tests {
         let setup = folder.join("mine.norbanner");
         write(
             &setup,
+            What::Everything,
             config.clone(),
             Some(&picture),
             Some(4),
@@ -833,7 +1549,7 @@ mod tests {
         )?;
 
         let info = look_at(&setup.to_string_lossy())?;
-        assert!(info.wallpaper && info.moves);
+        assert!(info.wallpaper && info.moves && !info.theme);
         assert_eq!(info.screens, ["1280x720", "1920x1080"]);
 
         let (mut reader, manifest) = Reader::open(&setup)?;
@@ -857,6 +1573,87 @@ mod tests {
         fs::remove_dir_all(folder).map_err(text)
     }
 
+    /// A configuration with something of the user's in every place.
+    fn lived_in() -> Config {
+        let mut config = Config::default();
+        config.theme.source_color = "#123456".into();
+        config.bar.pins = Some(vec!["C:\\secret\\app.exe".into()]);
+        config.bar.folders = vec![BarFolder {
+            name: "secret".into(),
+            apps: vec!["secret".into()],
+        }];
+        config.launcher.shortcuts = BTreeMap::from([("secret".into(), "ctrl+k".into())]);
+        config.services.weather_location = "secret".into();
+        config.paths.wallpaper_dir = "C:\\secret".into();
+        let desktop = &mut config.desktop;
+        desktop.icon_cells.insert("c:\\secret.lnk".into(), [1, 1]);
+        desktop
+            .icon_categories
+            .insert("c:\\secret.lnk".into(), "secret".into());
+        desktop.themes = vec![DesktopTheme {
+            name: "secret".into(),
+            ..DesktopTheme::default()
+        }];
+        desktop.widgets[0].kind = "notes".into();
+        desktop.widgets[0].text = "secret".into();
+        desktop.widgets[0].note = 987_654;
+        desktop.widgets[0].x = 0.5;
+        desktop.layout_key = "1920x1080".into();
+        let widgets = desktop.widgets.clone();
+        desktop.layouts.insert("1920x1080".into(), widgets);
+        config
+    }
+
+    #[test]
+    fn a_theme_has_the_look_and_nothing_of_the_user() -> Result<(), String> {
+        let folder = folder("theme");
+        let path = folder.join("look.norbanner");
+        let none = BTreeMap::new();
+        write(&path, What::Theme, lived_in(), None, None, &[], none, &[])?;
+        let info = look_at(&path.to_string_lossy())?;
+        assert!(info.theme);
+        assert_eq!((info.widgets, info.screens), (2, vec!["1920x1080".into()]));
+        let (reader, manifest) = Reader::open(&path)?;
+        assert_eq!(manifest.format, THEME_FORMAT);
+        let written = manifest.config.to_string();
+        assert!(!written.contains("secret") && !written.contains("987654"));
+        assert!(written.contains("#123456"));
+        // Every name in the list is one the configuration has.
+        let whole = serde_json::to_value(Config::default()).map_err(text)?;
+        for (section, keys) in LOOKS {
+            for key in *keys {
+                assert!(whole[section].get(key).is_some(), "{section}.{key}");
+            }
+        }
+        drop(reader);
+        fs::remove_dir_all(folder).map_err(text)
+    }
+
+    #[test]
+    fn a_theme_leaves_what_is_the_users() -> Result<(), String> {
+        let own = lived_in();
+        let mut theme = Config::default();
+        theme.theme.source_color = "#abcdef".into();
+        theme.bar.pins = Some(vec!["theirs".into()]);
+        theme.general.auto_update = !own.general.auto_update;
+        theme.desktop.widgets[1].kind = "notes".into();
+        theme.desktop.widgets[1].text = "theirs".into();
+        // Even one written by hand, with more than a theme has.
+        let file = serde_json::to_value(&theme).map_err(text)?;
+        let worn = wear(&file, &own)?;
+        assert_eq!(worn.theme.source_color, "#abcdef");
+        assert_eq!(worn.bar.pins, own.bar.pins);
+        assert_eq!(worn.bar.folders, own.bar.folders);
+        assert_eq!(worn.launcher, own.launcher);
+        assert_eq!((&worn.general, &worn.paths), (&own.general, &own.paths));
+        assert_eq!(worn.desktop.icon_cells, own.desktop.icon_cells);
+        assert_eq!(worn.desktop.themes, own.desktop.themes);
+        // The user's note, where the theme has one.
+        let note = &worn.desktop.widgets[1];
+        assert_eq!((note.text.as_str(), note.note), ("secret", 987_654));
+        Ok(())
+    }
+
     #[test]
     fn other_files_are_refused() -> Result<(), String> {
         let folder = folder("refused");
@@ -865,13 +1662,18 @@ mod tests {
         assert!(Reader::open(&path).is_err());
         let mut out = Writer(ZipWriter::new(File::create(&path).map_err(text)?));
         out.start(MANIFEST)?;
-        out.0.write_all(br#"{"format": 2}"#).map_err(text)?;
+        out.0.write_all(br#"{"format": 4}"#).map_err(text)?;
         out.0.finish().map_err(text)?;
         assert_eq!(Reader::open(&path).err().as_deref(), Some(NEWER));
         // A program is not a wallpaper, whatever it is said to be.
         assert!(!is_kind("files/wallpaper.exe", |_| true));
         assert!(!is_kind("files/loop.mp4", |m| m == Media::Image));
         assert!(!is_key("..\\..\\shell"));
+        let name = "a".repeat(64);
+        assert!(is_key(&name) && is_key(&format!("1/{name}")));
+        for bad in ["..", "0", "01", "16", "C:", "1/2", ""] {
+            assert!(!is_key(&format!("{bad}/{name}")), "{bad}");
+        }
         fs::remove_dir_all(folder).map_err(text)
     }
 
@@ -946,7 +1748,9 @@ mod tests {
         let own = crate::get_config()?;
         let fronts = read_depth(&depth_folder());
         let setup = Path::new(&root).join("mine.norbanner");
-        save_to(&setup)?;
+        save_to(&setup, What::Everything, 0)?;
+        let theme = Path::new(&root).join("look.norbanner");
+        save_to(&theme, What::Theme, 0)?;
 
         // Another look, with fronts of its own.
         let mut other = Config::default();
@@ -964,7 +1768,7 @@ mod tests {
             Ok(())
         };
 
-        let loaded = load_from(&setup.to_string_lossy(), show)?;
+        let loaded = load_from(&setup.to_string_lossy(), None, show)?;
         println!(
             "{} left out, no {:?}",
             loaded.left_out, loaded.missing_fonts
@@ -994,6 +1798,52 @@ mod tests {
                 .all(|v| *v == serde_json::json!({}))
         );
         assert_eq!(Path::new(&shown.borrow()[1].0), current);
+
+        // Only the look, and back.
+        let worn = load_from(&theme.to_string_lossy(), None, show)?.config;
+        assert_eq!(worn, crate::get_config()?);
+        assert_eq!((&worn.theme, &worn.border), (&own.theme, &own.border));
+        assert_eq!(worn.desktop.widgets.len(), own.desktop.widgets.len());
+        assert_eq!(worn.bar.pins, other.bar.pins);
+        assert_eq!(worn.desktop.icon_cells, other.desktop.icon_cells);
+        assert_eq!(go_back(show)?, other);
+
+        // A template of the repository on the second screen: Windows' own
+        // wallpaper and the main screen stay.
+        let template =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../templates/aurora-night.norbanner");
+        let template = template.to_string_lossy();
+        let mut two = other.clone();
+        two.desktop.layout_key = "1920x1080+1280x720".into();
+        norbanner_config::save(&norbanner_config::default_path(), &two).map_err(text)?;
+        let two = crate::get_config()?;
+        let count = shown.borrow().len();
+        let second = load_from(&template, Some(1), show)?.config;
+        assert_eq!(shown.borrow().len(), count);
+        assert!(Path::new(second.desktop.own_wallpaper(1)).is_file());
+        let on = |config: &Config, n: u32| {
+            let widgets = config.desktop.widgets.iter();
+            widgets
+                .filter(|w| w.screen == n)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(on(&second, 1).len(), 3);
+        assert_eq!(on(&second, 0), on(&two, 0));
+        assert_eq!(second.theme, two.theme);
+        assert_eq!(go_back(show)?, two);
+
+        // On the main one: the second goes on with the wallpaper there was.
+        let main = load_from(&template, None, show)?.config;
+        assert_eq!(on(&main, 0).len(), 3);
+        assert_eq!(on(&main, 1), on(&two, 1));
+        let kept = read(Path::new(main.desktop.own_wallpaper(1)))?;
+        assert_eq!(kept, read(&current)?);
+        assert_ne!(
+            read(Path::new(&shown.borrow().last().ok_or("not shown")?.0))?,
+            kept
+        );
+        assert_eq!(go_back(show)?, two);
         Ok(())
     }
 
@@ -1005,7 +1855,7 @@ mod tests {
         let _apartment = wallpapers::Apartment::new()?;
         let folder = folder("real");
         let path = folder.join("real.norbanner");
-        save_to(&path)?;
+        save_to(&path, What::Everything, 0)?;
         let info = look_at(&path.to_string_lossy())?;
         let (reader, manifest) = Reader::open(&path)?;
         let names: Vec<_> = reader.0.file_names().filter_map(Result::ok).collect();

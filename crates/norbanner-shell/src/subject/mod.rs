@@ -50,20 +50,30 @@ pub struct Subject {
     cut: Mutex<Option<IconImage>>,
 }
 
-/// What the user chose for `image`; by default, what is found in it.
+/// What the user chose for `image` on screen `screen` (0 = main); by default,
+/// what was chosen for it on the main one, or what is found in it.
 #[must_use]
-pub fn choice(image: &IconImage) -> Choice {
+pub fn choice(image: &IconImage, screen: u32) -> Choice {
     if whole(image) {
-        kept::choice(Key::of(&Guide::of(image)))
+        kept::choice(Key::of(&Guide::of(image)), screen)
     } else {
         Choice::default()
     }
 }
 
-/// Keeps it for the next time `image` is the wallpaper.
-pub fn keep_choice(image: &IconImage, choice: &Choice) -> std::io::Result<()> {
+/// The name (with no extension) of the file that choice is in, if the user
+/// made one. Another screen's is in a folder with its number: `1/name`.
+#[must_use]
+pub fn choice_name(image: &IconImage, screen: u32) -> Option<String> {
+    whole(image)
+        .then(|| kept::choice_name(Key::of(&Guide::of(image)), screen))
+        .flatten()
+}
+
+/// Keeps it for the next time `image` is that screen's wallpaper.
+pub fn keep_choice(image: &IconImage, choice: &Choice, screen: u32) -> std::io::Result<()> {
     if whole(image) {
-        kept::keep_choice(Key::of(&Guide::of(image)), choice)
+        kept::keep_choice(Key::of(&Guide::of(image)), choice, screen)
     } else {
         Ok(())
     }

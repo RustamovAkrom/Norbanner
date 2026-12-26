@@ -288,7 +288,7 @@ fn rows(
             .enumerate()
         {
             let r = Rect::new(x + n as f32 * (half + 6.0), y, half, ROW);
-            let action = Action::Desk(Desk::DepthByHand(by_hand));
+            let action = Action::Desk(Desk::DepthByHand(by_hand, ui.state.screen));
             chip(ui, r, word(name), custom == by_hand, action);
         }
         y += STEP;

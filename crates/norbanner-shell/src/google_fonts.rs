@@ -72,7 +72,7 @@ impl Drop for Handle {
 
 /// The body of `https://host/path`, if it answers 200 with no more than
 /// `max` bytes.
-pub(crate) fn get(host: &str, path: &str, max: usize) -> Result<Vec<u8>, String> {
+pub fn get(host: &str, path: &str, max: usize) -> Result<Vec<u8>, String> {
     let fail = || format!("could not reach {host}");
     // SAFETY: Plain WinHTTP calls on handles owned by this function; each
     // buffer outlives the call that fills it.
