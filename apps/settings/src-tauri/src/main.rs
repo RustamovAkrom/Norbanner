@@ -802,10 +802,14 @@ fn main() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::Focused(used) = event {
-                spare_memory(window, *used);
+        .on_window_event(|window, event| match event {
+            WindowEvent::Focused(used) => spare_memory(window, *used),
+            // Closing would cut a download: the window only hides until it ends.
+            WindowEvent::CloseRequested { api, .. } if plugins::downloading() => {
+                api.prevent_close();
+                let _ = window.hide();
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
@@ -852,6 +856,7 @@ fn main() {
             plugins::add_plugin_repository,
             plugins::add_plugin_program,
             plugins::install_plugin,
+            plugins::plugin_downloads,
             plugins::remove_plugin,
             plugins::open_plugin,
             plugins::open_plugin_page

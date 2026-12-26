@@ -16,10 +16,10 @@ use windows::{
         Graphics::Gdi::AddFontResourceW,
         Networking::WinHttp::{
             INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
-            WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle,
-            WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-            WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-            WinHttpSetTimeouts,
+            WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+            WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+            WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
+            WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
         },
         System::Registry::{
             HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegOpenKeyExW,
@@ -73,6 +73,17 @@ impl Drop for Handle {
 /// The body of `https://host/path`, if it answers 200 with no more than
 /// `max` bytes.
 pub fn get(host: &str, path: &str, max: usize) -> Result<Vec<u8>, String> {
+    download(host, path, max, &mut |_, _| {})
+}
+
+/// [`get`] that says how far it is: the bytes received and, when the server
+/// says it, how many there will be. A body cut short is an error.
+pub(crate) fn download(
+    host: &str,
+    path: &str,
+    max: usize,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<Vec<u8>, String> {
     let fail = || format!("could not reach {host}");
     // SAFETY: Plain WinHTTP calls on handles owned by this function; each
     // buffer outlives the call that fills it.
@@ -121,6 +132,18 @@ pub fn get(host: &str, path: &str, max: usize) -> Result<Vec<u8>, String> {
         if status != 200 {
             return Err(format!("{host} answered {status}"));
         }
+        let mut length = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let total = WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some((&raw mut length).cast()),
+            &raw mut size,
+            std::ptr::null_mut(),
+        )
+        .ok()
+        .map(|()| u64::from(length));
         let mut body = Vec::new();
         loop {
             let mut available = 0u32;
@@ -142,6 +165,10 @@ pub fn get(host: &str, path: &str, max: usize) -> Result<Vec<u8>, String> {
             )
             .map_err(|_| fail())?;
             body.truncate(start + read as usize);
+            progress(body.len() as u64, total);
+        }
+        if total.is_some_and(|total| total != body.len() as u64) {
+            return Err(fail());
         }
         Ok(body)
     }

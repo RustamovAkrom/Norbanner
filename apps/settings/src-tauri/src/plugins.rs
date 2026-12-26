@@ -1,7 +1,14 @@
 //! The Plugins page: programs from GitHub or the computer that the launcher
 //! opens too (see `norbanner_shell::plugins`).
 
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use serde::Serialize;
+use tauri::Manager;
 
 use norbanner_shell::{
     launcher,
@@ -55,14 +62,71 @@ pub async fn add_plugin_program(
     .await
 }
 
+/// A download, kept here and not in the page: it goes on, and is shown
+/// again, whatever the window does meanwhile.
+#[derive(Clone, Default, Serialize)]
+pub struct Download {
+    received: u64,
+    total: Option<u64>,
+    /// Why it stopped, until it is tried again.
+    error: Option<String>,
+}
+
+static DOWNLOADS: Mutex<BTreeMap<String, Download>> = Mutex::new(BTreeMap::new());
+
+fn downloads() -> MutexGuard<'static, BTreeMap<String, Download>> {
+    DOWNLOADS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether something is still coming down.
+pub fn downloading() -> bool {
+    downloads().values().any(|d| d.error.is_none())
+}
+
 #[tauri::command]
-pub async fn install_plugin(id: String) -> Result<Plugin, String> {
-    work(move || {
-        let plugin = plugins::install(&id)?;
+pub fn plugin_downloads() -> BTreeMap<String, Download> {
+    downloads().clone()
+}
+
+#[tauri::command]
+pub async fn install_plugin(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    {
+        let mut all = downloads();
+        if all.get(&id).is_some_and(|d| d.error.is_none()) {
+            return Ok(());
+        }
+        all.insert(id.clone(), Download::default());
+    }
+    let key = id.clone();
+    let result = work(move || {
+        plugins::install(&key, &mut |received, total| {
+            if let Some(download) = downloads().get_mut(&key) {
+                download.received = received;
+                download.total = total;
+            }
+        })?;
         tell_shell();
-        Ok(plugin)
+        Ok(())
     })
-    .await
+    .await;
+    match &result {
+        Ok(()) => {
+            downloads().remove(&id);
+        }
+        Err(error) => {
+            if let Some(download) = downloads().get_mut(&id) {
+                download.error = Some(error.clone());
+            }
+        }
+    }
+    // The window was closed meanwhile: nothing left to stay for.
+    let hidden = app
+        .get_webview_window("main")
+        .is_some_and(|window| !window.is_visible().unwrap_or(true));
+    if hidden && !downloading() {
+        app.exit(0);
+    }
+    result
 }
 
 #[tauri::command]

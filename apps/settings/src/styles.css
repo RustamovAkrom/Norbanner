@@ -761,6 +761,10 @@ page::before {
 .plugin-text { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .plugin-text em { margin-left: 8px; font-style: normal; font-weight: 500; font-size: 12px; opacity: .65; }
 .plugin-text small { font-size: 12px; color: var(--m3-on-surface-variant); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plugin-progress { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.plugin-progress progress { flex: 1; min-width: 0; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--m3-surface-container-highest, rgba(127,127,127,.25)); }
+.plugin-progress progress::-webkit-progress-bar { background: transparent; }
+.plugin-progress progress::-webkit-progress-value { background: var(--m3-primary); border-radius: 3px; }
 .plugin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .text-button.plain { color: var(--m3-on-surface-variant); }
 
