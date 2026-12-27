@@ -37,6 +37,9 @@ const ITEM: f32 = 28.0;
 /// The darkest the slider goes: in full black the hue would be lost.
 const DARKEST: f32 = 0.08;
 
+/// Added to a widget's number on the controls of its second colour.
+pub const SECOND: usize = 1 << 20;
+
 /// Cards a widget can have behind it.
 const BACKGROUNDS: [&str; 4] = ["glass", "liquid", "solid", "none"];
 
@@ -240,6 +243,7 @@ fn kind_title(kind: &str) -> (String, char) {
         "visualizer" => (word("visualizer").into(), icons::GRAPHIC_EQ),
         "bongo" => (word("bongo").into(), icons::MOOD),
         "date" => (word("w_date").into(), icons::APPS),
+        "text" => (word("w_text").into(), icons::EDIT),
         _ => (kind.into(), icons::APPS),
     }
 }
@@ -262,11 +266,15 @@ fn rows(
             open = Some(r);
         }
     };
+    if widget.kind == "text" {
+        written(ui, x, y, index, widget, view.note == Some(index));
+        y += STEP;
+    }
     if styles(&widget.kind).len() > 1 {
         select_row(ui, y, word("menu_style"), DeskList::Style);
         y += STEP;
     }
-    if matches!(widget.kind.as_str(), "clock" | "lyrics" | "date") {
+    if matches!(widget.kind.as_str(), "clock" | "lyrics" | "date" | "text") {
         select_row(ui, y, word("menu_font"), DeskList::Font);
         y += STEP;
     }
@@ -307,7 +315,14 @@ fn rows(
         switch(ui, x, y, word("clock_split"), widget.split, action);
         y += STEP;
     }
-    y = colour(ui, x, y + 3.0, index, widget) + 10.0;
+    if widget.kind == "text" && widget.style == "duotone" {
+        y = section(ui, x, y + 3.0, word("color_from"));
+        y = colour(ui, x, y, index, &widget.color) + 12.0;
+        y = section(ui, x, y, word("color_to"));
+        y = colour(ui, x, y, index + SECOND, &widget.color2) + 10.0;
+    } else {
+        y = colour(ui, x, y + 3.0, index, &widget.color) + 10.0;
+    }
     y = section(ui, x, y, word("menu_tilt"));
     let ways: [(&str, [i32; 5], f32, Turn); 2] = [
         ("tilt_x", [-26, -14, 0, 14, 26], widget.tilt, Desk::SetTilt),
@@ -375,6 +390,37 @@ fn section(ui: &mut Ui, x: f32, y: f32, name: &str) -> f32 {
         ui.pal.on_surface_variant,
     );
     y + 20.0
+}
+
+/// What a text widget says; a press starts writing it.
+fn written(ui: &mut Ui, x: f32, y: f32, index: usize, widget: &Widget, writing: bool) {
+    let p = *ui.pal;
+    let radius = 10.0 * ui.config.appearance.rounding.scale;
+    label(ui, x, y, word("w_text"));
+    let r = Rect::new(x + NAMES, y, INNER - NAMES, ROW);
+    ui.p.rect(r, radius, p.on_surface.with_alpha(0.09));
+    if writing {
+        ui.p.outline(r, radius, 1.4, p.primary);
+    }
+    ui.button(
+        r,
+        radius,
+        p.on_surface,
+        Action::Desk(Desk::WriteNote(index)),
+    );
+    let (shown, ink) = if widget.text.is_empty() {
+        (word("text_write").to_string(), p.on_surface_variant)
+    } else {
+        (widget.text.replace('\n', " "), p.on_surface)
+    };
+    ui.p.text(
+        &shown,
+        Rect::new(r.x + 11.0, r.y, r.w - 38.0, r.h),
+        TextStyle::new(12.5).weight(600.0),
+        ink,
+    );
+    let (cx, cy) = (r.right() - 15.0, r.y + r.h / 2.0);
+    ui.p.icon(icons::EDIT, cx, cy, 15.0, 0.0, p.on_surface_variant);
 }
 
 /// A named control showing the chosen one of a list, which a press opens.
@@ -506,19 +552,19 @@ fn ends(ui: &mut Ui, x: f32, y: f32, index: usize) -> f32 {
 // ---- colour --------------------------------------------------------------
 
 /// The wheel of every colour, with the theme's own and the brightness beside
-/// it. Returns the y below.
-fn colour(ui: &mut Ui, x: f32, y: f32, index: usize, widget: &Widget) -> f32 {
+/// it, for `chosen` as widgets keep it. Returns the y below.
+fn colour(ui: &mut Ui, x: f32, y: f32, index: usize, chosen: &str) -> f32 {
     let p = *ui.pal;
     let roles = [
         ("primary", p.primary),
         ("secondary", p.secondary),
         ("tertiary", p.tertiary),
     ];
-    let now = norbanner_config::parse_hex(&widget.color).map_or_else(
+    let now = norbanner_config::parse_hex(chosen).map_or_else(
         || {
             roles
                 .iter()
-                .find(|(key, _)| widget.color == *key)
+                .find(|(key, _)| chosen == *key)
                 .map_or(p.primary, |(_, c)| *c)
         },
         Color::from_u32,
@@ -534,7 +580,7 @@ fn colour(ui: &mut Ui, x: f32, y: f32, index: usize, widget: &Widget) -> f32 {
     for (n, (key, c)) in roles.into_iter().enumerate() {
         let r = Rect::new(left + 2.0 + n as f32 * 35.0, y + 21.0, 26.0, 26.0);
         let (dx, dy) = r.center();
-        if widget.color == key {
+        if chosen == key {
             ui.p.circle(dx, dy, 15.5, p.on_surface);
         }
         ui.p.circle(dx, dy, 13.0, c);

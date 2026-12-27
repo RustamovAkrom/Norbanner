@@ -229,6 +229,12 @@ fn neon(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         .weight(500.0)
         .center()
         .face(&widget.font);
+    neon_text(ui, &time, at, style, main);
+}
+
+/// `text` as a neon tube lit in `main`.
+pub fn neon_text(ui: &mut Ui, text: &str, at: Rect, style: TextStyle, main: Color) {
+    let size = style.size;
     // The glow: the words again, faint, all around them.
     for (reach, alpha) in [
         (size * 0.09, 0.07),
@@ -238,14 +244,14 @@ fn neon(ui: &mut Ui, widget: &Widget, r: Rect, main: Color) {
         for k in 0..8 {
             let a = k as f32 / 8.0 * TAU;
             ui.p.text(
-                &time,
+                text,
                 at.offset(a.cos() * reach, a.sin() * reach),
                 style,
                 main.with_alpha(alpha),
             );
         }
     }
-    ui.p.text(&time, at, style, mix(main, white(1.0), 0.72));
+    ui.p.text(text, at, style, mix(main, white(1.0), 0.72));
 }
 
 // ---- words ---------------------------------------------------------------
@@ -729,6 +735,11 @@ pub fn liquid(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
     let size = (r.h * 0.86).min(r.w * 96.0 / wide.max(1.0));
     let height = size * 1.15;
     let at = Rect::new(r.x, r.y + (r.h - height) / 2.0, r.w, height);
+    glass_text(ui, &time, at, style(size), bounds);
+}
+
+/// `text` in letters of clear glass over the wallpaper, which fills `bounds`.
+pub fn glass_text(ui: &mut Ui, text: &str, at: Rect, style: TextStyle, bounds: Rect) {
     // Seen through a lens: slightly larger, about the middle.
     let (cx, cy) = at.center();
     let zoom = 1.08;
@@ -745,7 +756,7 @@ pub fn liquid(ui: &mut Ui, widget: &Widget, r: Rect, bounds: Rect) {
         let key = crate::state::image_key(&format!("desk-wallpaper:{number}"));
         (key, &**image, seen)
     });
-    ui.p.text_glass(&time, at, style(size), size, wall);
+    ui.p.text_glass(text, at, style, style.size, wall);
 }
 
 // ---- depth ---------------------------------------------------------------

@@ -1827,13 +1827,27 @@ impl<'a> Painter<'a> {
         from: Color,
         to: Color,
     ) {
+        self.text_gradient_within(text, rect, style, (rect.y, rect.bottom()), from, to);
+    }
+
+    /// Text filled with a gradient from `from` at `top` to `to` at `bottom`,
+    /// which may be only part of `rect`.
+    pub fn text_gradient_within(
+        &mut self,
+        text: &str,
+        rect: Rect,
+        style: TextStyle,
+        (top, bottom): (f32, f32),
+        from: Color,
+        to: Color,
+    ) {
         if text.is_empty() {
             return;
         }
         let Some(layout) = self.layout(text, style, rect.w, rect.h) else {
             return;
         };
-        let Some(brush) = self.gradient((rect.x, rect.y), (rect.x, rect.bottom()), from, to) else {
+        let Some(brush) = self.gradient((rect.x, top), (rect.x, bottom), from, to) else {
             return;
         };
         let brush: ID2D1Brush = brush.into();

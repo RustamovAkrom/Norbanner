@@ -92,7 +92,8 @@ front of the wallpaper. Turn it on in Settings → *Desktop*.
   while a full-screen app is in front.
 - **Widgets.** Clock (digital, analog, stacked), music (crystal, wave,
   vinyl, poster, pill, with shuffle, repeat and the cover's colours),
-  lyrics, calendar, notes, system meters and your Claude Code usage (read
+  lyrics, calendar, notes, your own text in any font, size and colour (or a
+  two-colour gradient), system meters and your Claude Code usage (read
   locally from `~/.claude`, nothing is sent).
 - **Beautiful lyrics.** Synced lyrics that glide like Apple Music: each word
   fills with light as it is sung, the lines around blur, three dots breathe
@@ -109,7 +110,7 @@ front of the wallpaper. Turn it on in Settings → *Desktop*.
   Zen, Retro, Cyber, Studio) that lay out and style the widgets in one click.
   Folders can take the theme's colours.
 - **Settings.** A modern window with quick actions and a Ctrl+K search that
-  jumps straight to any option, neon-frame controls (rhythm, width, height,
+  jumps straight to any option, neon-frame controls (colour, rhythm, width, height,
   beat expansion, brightness) and a dedicated Performance page.
 
 ## Screenshots

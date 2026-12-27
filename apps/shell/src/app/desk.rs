@@ -68,6 +68,7 @@ const WIDGET_GLYPHS: [char; widgets::KINDS.len()] = [
     crate::icons::GRAPHIC_EQ,
     crate::icons::MOOD,
     crate::icons::APPS,
+    crate::icons::EDIT,
 ];
 
 /// Vertical tilt presets of the widget menu: degrees and their words.
@@ -1736,6 +1737,13 @@ impl App {
         let parts = widget_parts(&widget.kind, &widget.style);
         let visuals = Visual::of(&widget.kind, &widget.style);
         let mut entries = Vec::new();
+        if widget.kind == "text" {
+            entries.push(Entry::Icon(
+                11,
+                word("text_write").into(),
+                crate::icons::EDIT,
+            ));
+        }
         if styles.len() > 1 {
             entries.push(Entry::SubIcon(
                 word("menu_style").into(),
@@ -1813,7 +1821,7 @@ impl App {
                 .map(|(n, b)| Entry::Check(400 + n as u32, word(b).into(), widget.background == *b))
                 .collect(),
         ));
-        if matches!(widget.kind.as_str(), "clock" | "lyrics" | "date") {
+        if matches!(widget.kind.as_str(), "clock" | "lyrics" | "date" | "text") {
             let mut fonts = vec![Entry::Check(
                 600,
                 word("font_theme").into(),
@@ -1947,6 +1955,7 @@ impl App {
             4 => self.perform(Action::Desk(Desk::NotesFolder)),
             5 => self.perform(Action::Desk(Desk::ToggleDepth(index))),
             10 => self.perform(Action::Desk(Desk::ToggleSplit(index))),
+            11 => self.perform(Action::Desk(Desk::WriteNote(index))),
             9 => self.perform(Action::Desk(Desk::DepthByHand(true, self.desk_number(i)))),
             7 | 8 => {
                 // Just over (or under) every widget it touches.
@@ -1982,11 +1991,7 @@ impl App {
                 match n / 100 {
                     1 => {
                         if let Some(style) = styles.get(k) {
-                            w.style = (*style).to_string();
-                            // Each style has its own designed size.
-                            let (width, height) = widget_size(&w.kind, style);
-                            w.width = width;
-                            w.height = height;
+                            wear_style(w, style);
                         }
                     }
                     2 => {
@@ -2074,6 +2079,7 @@ impl App {
             word("visualizer"),
             word("bongo"),
             word("w_date"),
+            word("w_text"),
         ];
         let entries = vec![
             Entry::SubIcon(
@@ -2411,10 +2417,10 @@ impl App {
             desktop.set_music_look(number, "own", &left, &right);
             return self.mark_desks_dirty();
         }
-        if let Some(w) = self.config.desktop.widgets.get_mut(drag.widget)
-            && w.color != colour
+        if let Some(now) = colour_of(&mut self.config.desktop.widgets, drag.widget)
+            && *now != colour
         {
-            w.color = colour;
+            *now = colour;
             self.desks[i].dirty = true;
         }
     }
@@ -2484,6 +2490,8 @@ impl App {
                 }
             }
             Desk::Add(kind, screen) => {
+                self.finish_note();
+                let writes = kind == "text";
                 let style = WIDGET_STYLES
                     .iter()
                     .find(|(k, _)| *k == kind)
@@ -2510,6 +2518,10 @@ impl App {
                     height,
                     ..Widget::default()
                 };
+                if writes {
+                    // Only its letters, on the wallpaper.
+                    widget.background = "none".into();
+                }
                 // Never on top of another widget.
                 if let Some(i) = (0..self.desks.len()).find(|&i| self.desk_number(i) == screen) {
                     let (bounds, safe) = self.widget_space(&self.desks[i]);
@@ -2530,8 +2542,17 @@ impl App {
                 }
                 self.config.desktop.widgets.push(widget);
                 self.save_desktop();
+                if writes {
+                    // Nothing in it yet: it is written straight away.
+                    let index = self.config.desktop.widgets.len() - 1;
+                    if self.desk_editing {
+                        self.focus_widget(Some(index));
+                    }
+                    self.perform(Action::Desk(Desk::WriteNote(index)));
+                }
             }
             Desk::Remove(index) => {
+                self.finish_note();
                 if index < self.config.desktop.widgets.len() {
                     // Its note stays kept: any notes widget can open it.
                     self.keep_note(index);
@@ -2548,18 +2569,15 @@ impl App {
             }
             Desk::SetStyle(index, style) => {
                 if let Some(w) = self.config.desktop.widgets.get_mut(index) {
-                    let (width, height) = widget_size(&w.kind, &style);
-                    w.style = style;
-                    w.width = width;
-                    w.height = height;
+                    wear_style(w, &style);
                     self.settle_on_screen(index);
                     self.save_desktop();
                     self.sync_lyrics();
                 }
             }
             Desk::SetColor(index, color) => {
-                if let Some(w) = self.config.desktop.widgets.get_mut(index) {
-                    w.color = color;
+                if let Some(now) = colour_of(&mut self.config.desktop.widgets, index) {
+                    *now = color;
                     self.save_desktop();
                 }
             }
@@ -2720,6 +2738,12 @@ impl App {
             self.desk_note = None;
             return false;
         };
+        // How many more fit: a note takes whatever is pasted.
+        let room = if widget.kind == "text" {
+            crate::modules::text::MOST.saturating_sub(widget.text.chars().count())
+        } else {
+            usize::MAX
+        };
         match vk {
             VK_ESCAPE => {
                 self.finish_note();
@@ -2737,10 +2761,11 @@ impl App {
                     widget.text.pop();
                 }
             }
-            VK_RETURN => widget.text.push('\n'),
+            VK_RETURN if room > 0 => widget.text.push('\n'),
             VK_V if ctrl => {
                 if let Some(pasted) = super::clipboard_text(self.control) {
-                    widget.text.push_str(&pasted.replace("\r\n", "\n"));
+                    let pasted = pasted.replace("\r\n", "\n");
+                    widget.text.extend(pasted.chars().take(room));
                 }
             }
             _ => return true,
@@ -2759,7 +2784,7 @@ impl App {
             return true;
         }
         if let Some(widget) = self.config.desktop.widgets.get_mut(index)
-            && widget.text.chars().count() < 4000
+            && widget.text.chars().count() < most_letters(widget)
         {
             widget.text.push(c);
         }
@@ -2844,6 +2869,35 @@ impl App {
     pub(super) fn save_desktop(&mut self) {
         let widgets = self.config.desktop.widgets.clone();
         self.save_config(|c| c.desktop.widgets = widgets);
+    }
+}
+
+/// The most letters that can be written in `widget`.
+fn most_letters(widget: &Widget) -> usize {
+    if widget.kind == "text" {
+        crate::modules::text::MOST
+    } else {
+        4000
+    }
+}
+
+/// Gives `widget` this style, at the size it is designed at; a text, whose
+/// styles are all the same letters, stays as large as the user made it.
+fn wear_style(widget: &mut Widget, style: &str) {
+    if widget.kind != "text" {
+        (widget.width, widget.height) = widget_size(&widget.kind, style);
+    }
+    widget.style = style.to_string();
+}
+
+/// The colour the inspector's controls numbered `index` choose: a widget's,
+/// or its second one.
+fn colour_of(widgets: &mut [Widget], index: usize) -> Option<&mut String> {
+    use crate::modules::inspector::SECOND;
+    if index >= SECOND {
+        widgets.get_mut(index - SECOND).map(|w| &mut w.color2)
+    } else {
+        widgets.get_mut(index).map(|w| &mut w.color)
     }
 }
 

@@ -130,18 +130,22 @@ type Props = {
   t: Texts;
   config: Config;
   change: (patch: Patch<Config>) => void;
+  /** Keeps how the desktop is, to go back to it, before the theme `name` replaces it. */
+  remember: (name: string) => Promise<void>;
 };
 
 /** Desktop themes: arrangements of widgets to apply in one click, the
  * ones that ship and the user's own. */
-export function DesktopThemes({ t, config, change }: Props) {
+export function DesktopThemes({ t, config, change, remember }: Props) {
   const saved = config.desktop?.themes ?? [];
   const [name, setName] = useState("");
-  const apply = (theme: Omit<DeskTheme, "name">, variant?: VariantId) =>
+  const apply = async (theme: Omit<DeskTheme, "name">, label: string, variant?: VariantId) => {
+    await remember(label);
     change({
       desktop: { widgets: theme.widgets, arrange: theme.arrange, hoverEffect: theme.hoverEffect },
       ...(variant ? { theme: { variant } } : {}),
     });
+  };
   const saveCurrent = () => {
     const label = name.trim() || `${t.themeMine} ${saved.length + 1}`;
     const theme: DeskTheme = {
@@ -163,7 +167,7 @@ export function DesktopThemes({ t, config, change }: Props) {
             <div key={preset.id} className="theme-card">
               <Preview widgets={preset.theme.widgets} />
               <div className="theme-text"><strong>{title}</strong><span>{hint}</span></div>
-              <button type="button" className="tonal-button" onClick={() => apply(preset.theme, preset.variant)}>{t.applyTheme}</button>
+              <button type="button" className="tonal-button" onClick={() => void apply(preset.theme, title, preset.variant)}>{t.applyTheme}</button>
             </div>
           );
         })}
@@ -172,7 +176,7 @@ export function DesktopThemes({ t, config, change }: Props) {
             <Preview widgets={theme.widgets} />
             <div className="theme-text"><strong>{theme.name}</strong><span>{t.themeMineHint}</span></div>
             <div className="theme-actions">
-              <button type="button" className="tonal-button" onClick={() => apply(theme)}>{t.applyTheme}</button>
+              <button type="button" className="tonal-button" onClick={() => void apply(theme, theme.name)}>{t.applyTheme}</button>
               <button type="button" className="text-link" onClick={() => remove(theme.name)}>{t.deleteTheme}</button>
             </div>
           </div>

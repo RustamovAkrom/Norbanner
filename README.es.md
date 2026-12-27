@@ -97,7 +97,8 @@ la GPU justo delante del fondo de pantalla. Actívalo en Configuración →
   completa delante.
 - **Widgets.** Reloj (digital, analógico, apilado), música (cristal, onda,
   vinilo, póster, píldora, con aleatorio, repetir y los colores de la
-  carátula), letra, calendario, notas, medidores del sistema y tu uso de
+  carátula), letra, calendario, notas, tu propio texto con la fuente, el tamaño
+  y el color que quieras (o un degradado de 2 colores), medidores del sistema y tu uso de
   Claude Code (leído en local desde `~/.claude`, no se envía nada).
 - **Letras Beautiful.** Letras sincronizadas que se deslizan como en Apple
   Music: cada palabra se llena de luz al cantarla, las líneas de alrededor se
@@ -115,7 +116,7 @@ la GPU justo delante del fondo de pantalla. Actívalo en Configuración →
   un clic. Las carpetas pueden tomar los colores del tema.
 - **Configuración.** Una ventana moderna con acciones rápidas y búsqueda con
   Ctrl+K que lleva directo a cualquier opción, controles del marco neón
-  (ritmo, ancho, altura, expansión con el ritmo e intensidad) y una página
+  (color, ritmo, ancho, altura, expansión con el ritmo e intensidad) y una página
   propia de Rendimiento.
 
 ## Capturas

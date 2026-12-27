@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// Kinds the toolbar can add, in its order.
-pub const KINDS: [&str; 10] = [
+pub const KINDS: [&str; 11] = [
     "clock",
     "music",
     "lyrics",
@@ -36,6 +36,7 @@ pub const KINDS: [&str; 10] = [
     "visualizer",
     "bongo",
     "date",
+    "text",
 ];
 
 /// Size of an icon's cell on the desktop, in logical pixels.
@@ -267,9 +268,15 @@ pub fn safe_area_with_bar(
 
 /// The theme colour a widget is drawn in, and the one on top of it.
 pub(super) fn accent(ui: &Ui, widget: &Widget) -> (Color, Color, Color) {
+    accent_of(ui, &widget.color)
+}
+
+/// Like [`accent`], for a colour as widgets keep it: a role of the theme's
+/// or `#rrggbb`.
+pub(super) fn accent_of(ui: &Ui, color: &str) -> (Color, Color, Color) {
     let p = ui.pal;
     // A colour of the user's own: dark or light text on it, as it reads.
-    if let Some(rgb) = norbanner_config::parse_hex(&widget.color) {
+    if let Some(rgb) = norbanner_config::parse_hex(color) {
         let main = Color::from_u32(rgb);
         let on = if luma(main) > 0.55 {
             Color::rgba(0.08, 0.08, 0.1, 1.0)
@@ -278,7 +285,7 @@ pub(super) fn accent(ui: &Ui, widget: &Widget) -> (Color, Color, Color) {
         };
         return (main, on, main.with_alpha(0.3));
     }
-    match widget.color.as_str() {
+    match color {
         "secondary" => (p.secondary, p.on_secondary, p.secondary_container),
         "tertiary" => (p.tertiary, p.on_tertiary, p.tertiary_container),
         _ => (p.primary, p.on_primary, p.primary_container),
@@ -598,6 +605,7 @@ fn draw_one(
             let (ink, _, _) = accent(&w_ui, widget);
             crate::modules::clocks::date_widget(&mut w_ui, widget, inner, ink);
         }
+        "text" => super::text::draw(&mut w_ui, widget, r, bounds, i, view),
         _ => {}
     }
     w_ui.p.end_tilt(tilt);
@@ -4363,6 +4371,7 @@ fn toolbar(ui: &mut Ui, bounds: Rect, safe: Rect, screen: u32) -> Rect {
         (crate::strings::word("visualizer"), icons::GRAPHIC_EQ),
         (crate::strings::word("bongo"), icons::MOOD),
         (crate::strings::word("w_date"), icons::APPS),
+        (crate::strings::word("w_text"), icons::EDIT),
     ];
     let style = TextStyle::new(13.0).weight(600.0);
     let chip_h = 40.0;

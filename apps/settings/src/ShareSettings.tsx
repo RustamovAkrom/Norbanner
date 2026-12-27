@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Card, Row, Segmented } from "./controls";
-import { canUndoSetup, fetchTemplate, listTemplates, loadSetup, pickSetup, saveSetup, templatePreview, undoSetup, type Config, type SetupInfo, type Template } from "./config";
+import { fetchTemplate, keepMoment, listHistory, listTemplates, loadSetup, pickSetup, returnTo, saveSetup, templatePreview, type Config, type Moment, type SetupInfo, type Template } from "./config";
 import { useScreens } from "./monitors";
 import type { Texts } from "./i18n";
 
@@ -12,14 +12,14 @@ interface Props {
   onLoaded: (config: Config) => void;
 }
 
-type Side = "export" | "import" | "templates";
+type Side = "export" | "import" | "history" | "templates";
 
 /** The whole setup, its look or one screen's, to a file and back: to keep it, take it
  * to another computer or give it to someone. */
 export function ShareSettings({ t, settle, onLoaded }: Props) {
   const [busy, setBusy] = useState<Side | null>(null);
   const [found, setFound] = useState<SetupInfo | null>(null);
-  const [undo, setUndo] = useState(false);
+  const [moments, setMoments] = useState<Moment[]>([]);
   const [templates, setTemplates] = useState<Template[] | null>(null);
   /** The screen to export. */
   const [from, setFrom] = useState(0);
@@ -28,7 +28,8 @@ export function ShareSettings({ t, settle, onLoaded }: Props) {
   const screens = useScreens();
   const importCard = useRef<HTMLDivElement>(null);
   const [said, setSaid] = useState<{ side: Side; text: string; failed?: boolean } | null>(null);
-  useEffect(() => { canUndoSetup().then(setUndo).catch(() => {}); }, []);
+  const recall = () => listHistory().then(setMoments).catch(() => {});
+  useEffect(() => { void recall(); }, []);
 
   const run = async (side: Side, action: () => Promise<string>) => {
     setBusy(side);
@@ -38,6 +39,7 @@ export function ShareSettings({ t, settle, onLoaded }: Props) {
     } catch (e) {
       setSaid({ side, failed: true, text: String(e) === "newer" ? t.setupNewer : t.setupError.replace("{error}", String(e)) });
     } finally {
+      if (side === "import" || side === "history") void recall();
       setBusy(null);
     }
   };
@@ -67,22 +69,33 @@ export function ShareSettings({ t, settle, onLoaded }: Props) {
   });
   const load = ({ path }: SetupInfo) => run("import", async () => {
     await settle();
-    const { config, missingFonts, leftOut } = await loadSetup(path, onto === "all" ? null : Number(onto));
+    const { config, missingFonts } = await loadSetup(path, onto === "all" ? null : Number(onto));
     setFound(null);
-    setUndo(true);
     onLoaded(config);
     return [
       t.setupLoaded,
-      leftOut ? t.setupLeftOut.replace("{count}", String(leftOut)) : "",
       missingFonts.length ? t.setupFonts.replace("{fonts}", missingFonts.join(", ")) : "",
     ].join(" ");
   });
-  const goBack = () => run("import", async () => {
+  const goBack = ({ when }: Moment) => run("history", async () => {
     await settle();
-    onLoaded(await undoSetup());
-    setUndo(false);
-    return t.setupUndone;
+    const { config, pictureGone } = await returnTo(when);
+    setFound(null);
+    onLoaded(config);
+    return [t.historyDone, pictureGone ? t.historyNoPicture : ""].join(" ");
   });
+  const keep = () => run("history", async () => {
+    await settle();
+    await keepMoment();
+    return t.historyKept;
+  });
+  const reason = ({ why, name }: Moment) => ({
+    import: t.historyImport.replace("{name}", name),
+    template: t.historyTemplate,
+    theme: t.historyTheme.replace("{name}", name),
+    back: t.historyBack,
+    manual: t.historyManual,
+  })[why];
 
   const summary = found && [
     fileName(found.path),
@@ -132,9 +145,23 @@ export function ShareSettings({ t, settle, onLoaded }: Props) {
           <button type="button" className="text-link" disabled={waiting} onClick={() => { setFound(null); setSaid(null); }}>{t.setupCancel}</button>
           <button type="button" className="tonal-button" disabled={waiting} onClick={() => void load(found)}>{t.setupImport}</button>
         </> : <>
-          {undo ? <button type="button" className="text-link" disabled={waiting} onClick={() => void goBack()}>{t.setupUndo}</button> : null}
           <button type="button" className="tonal-button" disabled={waiting} onClick={() => void choose()}>{t.setupChoose}</button>
         </>}
+      </div>
+    </Card>
+    <Card id="share-history" title={t.history} hint={t.historyHint}>
+      {moments.length ? <div className="history-list">
+        {moments.map((moment) => {
+          const date = new Date(moment.when).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+          return <Row key={moment.when} label={reason(moment)} hint={date}>
+            <button type="button" className="tonal-button" disabled={waiting} aria-label={`${t.historyReturn}: ${reason(moment)}, ${date}`}
+              onClick={() => void goBack(moment)}>{t.historyReturn}</button>
+          </Row>;
+        })}
+      </div> : null}
+      <div className="folder-status" data-kind={failed("history")} role="status">{status("history") || (moments.length ? "" : t.historyNone)}</div>
+      <div className="folder-actions">
+        <button type="button" className="tonal-button" disabled={waiting} onClick={() => void keep()}>{t.historyKeep}</button>
       </div>
     </Card>
     <Card id="share-templates" title={t.templates} hint={t.templatesHint}>
