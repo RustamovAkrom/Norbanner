@@ -1,4 +1,5 @@
-//! Native screen-region selector used by the Screen Recorder.
+//! Native screen-region selector used by the Screen Recorder: drag over the
+//! part to record and let go. Escape or the right button cancels.
 //!
 //! Coordinates are physical virtual-screen pixels. A selection is constrained
 //! to the monitor on which the drag begins, because one WGC item represents
@@ -17,16 +18,17 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{
                 ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-                VK_ESCAPE, VK_RETURN,
+                VK_ESCAPE,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
                 GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, IDC_CROSS,
-                LWA_ALPHA, LoadCursorW, RegisterClassW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, SetCursor, SetForegroundWindow,
-                SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, WM_DESTROY, WM_KEYDOWN,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR,
-                WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                LWA_ALPHA, LWA_COLORKEY, LoadCursorW, RegisterClassW, SM_CXVIRTUALSCREEN,
+                SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, SetCursor,
+                SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow,
+                WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+                WM_RBUTTONDOWN, WM_SETCURSOR, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -34,6 +36,10 @@ use windows::{
 };
 
 const MIN_SELECTION: f32 = 8.0;
+/// How much the screen around the selection dims (of 255).
+const DIM: u8 = 100;
+/// Painted where the screen shows through untouched: the selection.
+const CLEAR: COLORREF = COLORREF(0x00FF_00FF);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RegionSelection {
@@ -45,20 +51,11 @@ pub struct RegionSelection {
     pub rect: Rect,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Grab {
-    None,
-    Create,
-    Move(f32, f32),
-    Resize,
-}
-
 struct PickerState {
     hwnd: HWND,
     virtual_screen: RECT,
     selection: Rect,
     drag_start: Option<(f32, f32)>,
-    grab: Grab,
     previous_front: HWND,
     capture_monitor: Option<(HMONITOR, RECT)>,
     running: bool,
@@ -104,14 +101,13 @@ impl PickerState {
                 None,
             )?
         };
-        unsafe { SetLayeredWindowAttributes(hwnd, Default::default(), 155, LWA_ALPHA)? };
+        unsafe { SetLayeredWindowAttributes(hwnd, CLEAR, DIM, LWA_ALPHA | LWA_COLORKEY)? };
 
         Ok(Self {
             hwnd,
             virtual_screen,
             selection: Rect::default(),
             drag_start: None,
-            grab: Grab::None,
             previous_front: unsafe {
                 windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
             },
@@ -159,90 +155,36 @@ impl PickerState {
             self.capture_monitor = Some((monitor, info.rcMonitor));
         }
 
-        let too_small = self.selection.w < MIN_SELECTION || self.selection.h < MIN_SELECTION;
-        let near_edge = (x - self.selection.x).abs() <= 14.0
-            || (x - self.selection.right()).abs() <= 14.0
-            || (y - self.selection.y).abs() <= 14.0
-            || (y - self.selection.bottom()).abs() <= 14.0;
-        self.grab = if too_small {
-            Grab::Create
-        } else if near_edge {
-            Grab::Resize
-        } else if self.selection.contains(x, y) {
-            Grab::Move(x - self.selection.x, y - self.selection.y)
-        } else {
-            Grab::Create
-        };
+        self.selection = Rect::default();
         self.drag_start = Some((x, y));
-    }
-
-    fn clamp_to_monitor(&mut self) {
-        let bounds = self.bounds();
-        let left = bounds.left as f32;
-        let top = bounds.top as f32;
-        let width = (bounds.right - bounds.left).max(1) as f32;
-        let height = (bounds.bottom - bounds.top).max(1) as f32;
-        self.selection.w = self.selection.w.clamp(0.0, width);
-        self.selection.h = self.selection.h.clamp(0.0, height);
-        self.selection.x = self
-            .selection
-            .x
-            .clamp(left, left + width - self.selection.w);
-        self.selection.y = self.selection.y.clamp(top, top + height - self.selection.h);
     }
 
     fn drag_to(&mut self, x: f32, y: f32) {
         let Some((start_x, start_y)) = self.drag_start else {
             return;
         };
-        match self.grab {
-            Grab::Create => {
-                let bounds = self.bounds();
-                let x2 = x.clamp(bounds.left as f32, bounds.right as f32);
-                let y2 = y.clamp(bounds.top as f32, bounds.bottom as f32);
-                let sx = start_x.clamp(bounds.left as f32, bounds.right as f32);
-                let sy = start_y.clamp(bounds.top as f32, bounds.bottom as f32);
-                self.selection =
-                    Rect::new(sx.min(x2), sy.min(y2), (x2 - sx).abs(), (y2 - sy).abs());
-            }
-            Grab::Move(offset_x, offset_y) => {
-                self.selection.x = x - offset_x;
-                self.selection.y = y - offset_y;
-                self.clamp_to_monitor();
-            }
-            Grab::Resize => {
-                let old = self.selection;
-                let bounds = self.bounds();
-                let x = x.clamp(bounds.left as f32, bounds.right as f32);
-                let y = y.clamp(bounds.top as f32, bounds.bottom as f32);
-                let near_left = (start_x - old.x).abs() <= 14.0;
-                let near_right = (start_x - old.right()).abs() <= 14.0;
-                let near_top = (start_y - old.y).abs() <= 14.0;
-                let near_bottom = (start_y - old.bottom()).abs() <= 14.0;
-                let mut left = old.x;
-                let mut top = old.y;
-                let mut right = old.right();
-                let mut bottom = old.bottom();
-                if near_left {
-                    left = x.min(right - MIN_SELECTION);
-                } else if near_right {
-                    right = x.max(left + MIN_SELECTION);
-                }
-                if near_top {
-                    top = y.min(bottom - MIN_SELECTION);
-                } else if near_bottom {
-                    bottom = y.max(top + MIN_SELECTION);
-                }
-                self.selection = Rect::new(left, top, right - left, bottom - top);
-                self.clamp_to_monitor();
-            }
-            Grab::None => {}
-        }
+        let bounds = self.bounds();
+        let inside = |x: f32, y: f32| {
+            (
+                x.clamp(bounds.left as f32, bounds.right as f32),
+                y.clamp(bounds.top as f32, bounds.bottom as f32),
+            )
+        };
+        let (sx, sy) = inside(start_x, start_y);
+        let (x, y) = inside(x, y);
+        self.selection = Rect::new(sx.min(x), sy.min(y), (x - sx).abs(), (y - sy).abs());
     }
 
+    /// Lets go of the drag: a selection starts the recording, a mere click
+    /// waits for another try.
     fn finish_drag(&mut self) {
         self.drag_start = None;
-        self.grab = Grab::None;
+        self.confirm();
+        if !self.confirmed {
+            self.selection = Rect::default();
+            self.capture_monitor = None;
+            self.running = true;
+        }
     }
 
     fn confirm(&mut self) {
@@ -258,26 +200,49 @@ impl PickerState {
     }
 
     fn paint(&self, dc: HDC) {
-        let bounds = RECT {
-            left: 0,
-            top: 0,
-            right: self.virtual_screen.right - self.virtual_screen.left,
-            bottom: self.virtual_screen.bottom - self.virtual_screen.top,
+        let width = self.virtual_screen.right - self.virtual_screen.left;
+        let height = self.virtual_screen.bottom - self.virtual_screen.top;
+        let shown = self.selection.w >= 1.0 && self.selection.h >= 1.0;
+        let hole = if shown {
+            let left = self.virtual_screen.left as f32;
+            let top = self.virtual_screen.top as f32;
+            RECT {
+                left: (self.selection.x - left) as i32,
+                top: (self.selection.y - top) as i32,
+                right: (self.selection.right() - left) as i32,
+                bottom: (self.selection.bottom() - top) as i32,
+            }
+        } else {
+            RECT::default()
         };
+        // Around the hole, never over it: nothing flickers while dragging.
+        let band = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let around = [
+            band(0, 0, width, hole.top),
+            band(0, hole.bottom, width, height),
+            band(0, hole.top, hole.left, hole.bottom),
+            band(hole.right, hole.top, width, hole.bottom),
+        ];
         unsafe {
-            let background = CreateSolidBrush(COLORREF(0x00202024));
-            let _ = FillRect(dc, &bounds, background);
-            let _ = DeleteObject(background.into());
+            let dim = CreateSolidBrush(COLORREF(0x0020_2024));
+            for rect in &around {
+                let _ = FillRect(dc, rect, dim);
+            }
+            let _ = DeleteObject(dim.into());
 
-            if self.selection.w >= 1.0 && self.selection.h >= 1.0 {
-                let selected = RECT {
-                    left: (self.selection.x - self.virtual_screen.left as f32) as i32,
-                    top: (self.selection.y - self.virtual_screen.top as f32) as i32,
-                    right: (self.selection.right() - self.virtual_screen.left as f32) as i32,
-                    bottom: (self.selection.bottom() - self.virtual_screen.top as f32) as i32,
-                };
-                let outline = CreateSolidBrush(COLORREF(0x00E7C56A));
-                let _ = FrameRect(dc, &selected, outline);
+            if shown {
+                let clear = CreateSolidBrush(CLEAR);
+                let _ = FillRect(dc, &hole, clear);
+                let _ = DeleteObject(clear.into());
+                let outline = CreateSolidBrush(COLORREF(0x00E7_C56A));
+                let _ = FrameRect(dc, &hole, outline);
+                let inner = band(hole.left + 1, hole.top + 1, hole.right - 1, hole.bottom - 1);
+                let _ = FrameRect(dc, &inner, outline);
                 let _ = DeleteObject(outline.into());
             }
         }
@@ -383,7 +348,11 @@ impl PickerState {
                     state.finish_drag();
                     unsafe {
                         let _ = ReleaseCapture();
-                        let _ = InvalidateRect(Some(hwnd), None, false);
+                        if state.running {
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                        } else {
+                            let _ = DestroyWindow(hwnd);
+                        }
                     }
                 }
                 LRESULT(0)
@@ -397,13 +366,6 @@ impl PickerState {
             }
             WM_KEYDOWN if wparam.0 as u32 == VK_ESCAPE.0 as u32 => {
                 state.cancel();
-                unsafe {
-                    let _ = DestroyWindow(hwnd);
-                }
-                LRESULT(0)
-            }
-            WM_KEYDOWN if wparam.0 as u32 == VK_RETURN.0 as u32 => {
-                state.confirm();
                 unsafe {
                     let _ = DestroyWindow(hwnd);
                 }
@@ -444,7 +406,7 @@ impl Drop for PickerState {
     }
 }
 
-/// Opens the native area selector. Enter confirms; Escape or right-click cancels.
+/// Opens the native area selector; `None` when cancelled.
 pub fn select_region() -> Result<Option<RegionSelection>, windows::core::Error> {
     PickerState::new()?.run()
 }
