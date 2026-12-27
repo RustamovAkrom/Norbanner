@@ -24,6 +24,7 @@ mod actions;
 mod app;
 mod backdrop;
 mod bluetooth;
+mod crash;
 mod desktop;
 mod draft;
 mod dragdrop;
@@ -234,6 +235,7 @@ fn run(recovered: Option<u32>) -> Result<()> {
     // GUI launches without a console simply keep running if registration fails.
     let console_handler: PHANDLER_ROUTINE = Some(console_control);
     let handler_registered = unsafe { SetConsoleCtrlHandler(console_handler, true) }.is_ok();
+    crash::watch();
     let mut app = app::App::new(recovered.is_some())?;
     loop {
         // Handle everything pending (input included) before each frame.
@@ -276,12 +278,17 @@ fn run(recovered: Option<u32>) -> Result<()> {
         let _ = unsafe { SetConsoleCtrlHandler(console_handler, false) };
     }
     SHELL_THREAD_ID.store(0, Ordering::Relaxed);
+    // Exit crashes come after the farewell, where the guard no longer
+    // looks: these lines say how far closing got.
+    norbanner_shell::log::line("shell closing");
+    norbanner_shell::log::flush();
     if !app.gpu_lost
         && let Some(guard) = &guard
     {
         guard.say_farewell();
     }
     drop(app);
+    norbanner_shell::log::line("shell closed");
     norbanner_shell::log::flush();
     Ok(())
 }
