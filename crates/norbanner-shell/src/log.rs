@@ -7,7 +7,7 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         OnceLock,
         mpsc::{self, SyncSender},
@@ -36,8 +36,7 @@ pub fn line(text: &str) {
         thread::Builder::new()
             .name("norbanner-log".into())
             .spawn(move || {
-                let path = env::var_os("LOCALAPPDATA")
-                    .map(|folder| Path::new(&folder).join("Norbanner").join("norbanner.log"));
+                let path = path();
                 for message in receiver {
                     match message {
                         Message::Line(now, text) => {
@@ -60,6 +59,31 @@ pub fn line(text: &str) {
         // SAFETY: Read-only clock query; timestamps reflect the event time.
         let now = unsafe { GetLocalTime() };
         let _ = writer.try_send(Message::Line(now, text[..end].to_owned()));
+    }
+}
+
+/// The log's file. None for a test program (cargo names those with a hash):
+/// what tests stage must not read as the installed shell's history.
+fn path() -> Option<PathBuf> {
+    let tests = env::current_exe().is_ok_and(|exe| is_test_program(&exe));
+    let folder = env::var_os("LOCALAPPDATA").filter(|_| !tests)?;
+    Some(Path::new(&folder).join("Norbanner").join("norbanner.log"))
+}
+
+fn is_test_program(exe: &Path) -> bool {
+    exe.file_stem()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.rsplit_once('-'))
+        .is_some_and(|(_, hash)| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Writes on the calling thread, for a process about to die: the writer
+/// thread may never get its turn.
+pub fn line_now(text: &str) {
+    if let Some(path) = path() {
+        // SAFETY: Read-only clock query.
+        let now = unsafe { GetLocalTime() };
+        let _ = write_record(&path, now, text);
     }
 }
 
@@ -96,6 +120,14 @@ fn write_record(path: &Path, now: SYSTEMTIME, text: &str) -> std::io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tests_leave_the_real_log_alone() {
+        assert_eq!(path(), None);
+        let installed = r"C:\Programs\Norbanner\norbanner.exe";
+        assert!(!is_test_program(Path::new(installed)));
+        assert!(!is_test_program(Path::new("norbanner-settings.exe")));
+    }
 
     #[test]
     fn rotation_replaces_the_previous_backup_and_bounds_both_files() -> std::io::Result<()> {

@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.47]
+
+### English
+
+- **Crash diagnostics**: the log now says when the shell closes, and which modules were running if the graphics system ends it (error 0x87A).
+
+### Español
+
+- **Diagnóstico de fallos**: el registro indica ahora cuándo se cierra el shell y qué módulos estaban en marcha si el sistema gráfico lo detiene (error 0x87A).
+
 ## [0.2.46]
 
 ### English
