@@ -1420,4 +1420,14 @@ pub const WORDS: &[(&str, [&str; 2])] = &[
             "Barcha ilovalar yopiladi va kompyuter qayta yuklanadi.",
         ],
     ),
+    ("w_text", ["Текст", "Matn"]),
+    ("text_write", ["Написать текст", "Matn yozish"]),
+    ("text_hint", ["Ваш текст", "Matningiz"]),
+    ("plain", ["Сплошной", "Bir xil"]),
+    (
+        "duotone",
+        ["Градиент из двух цветов", "Ikki rangli gradient"],
+    ),
+    ("color_from", ["Первый цвет", "Birinchi rang"]),
+    ("color_to", ["Второй цвет", "Ikkinchi rang"]),
 ];

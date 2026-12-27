@@ -113,6 +113,9 @@ pub const WM_LYRICS: u32 = WM_APP + 20;
 const WM_SYSTEM_OSD: u32 = WM_APP + 21;
 /// Windows' language switcher came up and was hidden.
 const WM_LANGUAGE: u32 = WM_APP + 43;
+/// The built-in panel's brightness jumped (a brightness key, not the light
+/// sensor's small steps).
+const WM_BRIGHTNESS: u32 = WM_APP + 44;
 
 const TIMER_POLL: usize = 1;
 const TIMER_SECOND: usize = 2;
@@ -1266,6 +1269,10 @@ pub struct App {
     banners_hidden: Option<bool>,
     audio: Option<AudioWatch>,
     _network: Option<NetworkWatch>,
+    _brightness: Option<norbanner_shell::power::BrightnessWatch>,
+    /// When a brightness key may have been pressed: the sliders come out on
+    /// the screen whose brightness turns out to have changed.
+    brightness_key: Option<Instant>,
     bluetooth: Option<bluetooth::Monitor>,
     media: Option<media::Watch>,
     lyrics: Option<crate::lyrics::Fetcher>,
@@ -1538,6 +1545,11 @@ impl App {
             )?,
             audio: AudioWatch::new(control.0 as isize, WM_AUDIO),
             _network: NetworkWatch::new(control.0 as isize, WM_NETWORK),
+            _brightness: norbanner_shell::power::BrightnessWatch::new(
+                control.0 as isize,
+                WM_BRIGHTNESS,
+            ),
+            brightness_key: None,
             bluetooth: bluetooth::Monitor::new(control.0 as isize, WM_BLUETOOTH).ok(),
             media: media::Watch::start(control, WM_MEDIA),
             lyrics: crate::lyrics::Fetcher::start(control, WM_LYRICS),
@@ -5236,14 +5248,28 @@ impl App {
         }
     }
 
+    /// Asks for every screen's brightness, which arrives as work.
+    fn read_brightness(&self) {
+        if let Some(tx) = &self.brightness_tx {
+            for screen in &self.screens {
+                let _ = tx.send((screen.monitor, None));
+            }
+        }
+    }
+
+    /// Brings the sliders out on the pointer's screen, over a full-screen app
+    /// too.
     fn show_osd(&mut self) {
+        if let Some(i) = self.pointer_screen() {
+            self.show_osd_on(i);
+        }
+    }
+
+    fn show_osd_on(&mut self, i: usize) {
         // The control centre has the same sliders.
         if !self.config.osd.enabled || self.screens.iter().any(|s| s.session.wanted) {
             return;
         }
-        let Some(i) = self.pointer_screen() else {
-            return;
-        };
         let now = Instant::now();
         let delay = Duration::from_millis(u64::from(self.config.osd.hide_delay));
         let scale = self.config.appearance.anim();
@@ -7757,12 +7783,17 @@ impl App {
             WM_SYSTEM_OSD => {
                 // The brightness keys change it behind the shell's back:
                 // read it again (the volume has its own notification).
-                if let Some(tx) = &self.brightness_tx {
-                    for screen in &self.screens {
-                        let _ = tx.send((screen.monitor, None));
-                    }
-                }
+                self.brightness_key = Some(Instant::now());
+                self.read_brightness();
                 self.show_osd();
+            }
+            // Over a full-screen app Windows may not bring its indicator up,
+            // which is what tells of the brightness keys elsewhere.
+            WM_BRIGHTNESS => {
+                if self.screens.iter().any(|s| s.is_fullscreen) {
+                    self.brightness_key = Some(Instant::now());
+                    self.read_brightness();
+                }
             }
             WM_CONFIG => {
                 self.reload_config();
@@ -8413,7 +8444,22 @@ impl App {
                     self.mark_all_dirty();
                 }
                 Work::Brightness(monitor, value) => {
-                    self.state.brightness.insert(monitor, value);
+                    let before = self.state.brightness.insert(monitor, value);
+                    if before != Some(value) {
+                        for screen in &mut self.screens {
+                            screen.dirty |= screen.osd.wanted || screen.session.wanted;
+                        }
+                    }
+                    // The keys change the built-in panel, which may not be
+                    // the screen with the pointer.
+                    if before.is_some_and(|before| (before - value).abs() > 0.02)
+                        && self
+                            .brightness_key
+                            .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+                        && let Some(i) = self.screens.iter().position(|s| s.monitor == monitor)
+                    {
+                        self.show_osd_on(i);
+                    }
                 }
                 Work::Weather(result) => {
                     self.state.weather.loading = false;
@@ -8882,6 +8928,13 @@ impl App {
             let bar_edge = Edge::from(config.bar.side);
             let p = screen.placements;
             if screen.is_fullscreen {
+                // Only the sliders come out, for a moment, when the volume or
+                // the brightness changes: the pointer is the app's.
+                let timed = screen.osd_state.until.is_some_and(|until| now < until);
+                if screen.osd.wanted && !timed {
+                    screen.osd.set(false, scale, now);
+                    screen.dirty = true;
+                }
                 continue;
             }
             // A section's tab opens its section once the pointer rests on it,
@@ -9543,7 +9596,7 @@ impl App {
             if moving {
                 self.rest_at = Some(now + REST_AFTER);
             }
-            if !(screen.dirty || screen.tick || moving) {
+            if !(screen.dirty || screen.tick || moving || screen.lingers(&self.state, now)) {
                 continue;
             }
             let tokens = Tokens::for_scale(&self.config, screen.scale);

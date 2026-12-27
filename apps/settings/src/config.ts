@@ -31,7 +31,7 @@ export type DesktopIconSize = typeof DESKTOP_ICON_SIZES[number];
 export const BAR_ICON_STEPS = { small: 35, medium: 50, large: 75 } as const;
 /** A widget on the desktop, as `shell.json` keeps it. */
 export interface DeskWidget {
-  kind: string; style: string; color: string; background: string; screen: number;
+  kind: string; style: string; color: string; color2?: string; background: string; screen: number;
   x: number; y: number; width: number; height: number;
   text: string; parts: string[]; font: string; tilt: number; tiltY?: number; depth?: boolean; dateFree?: boolean; dateX?: number; dateY?: number; dateSize?: number; drip?: string; note?: number;
   bars?: number; flow?: string; grow?: string; sense?: string; tone?: string; look?: string; blend?: string;
@@ -56,6 +56,8 @@ export interface Config {
     startupAnimation: boolean;
     shutdownAnimation: boolean;
     neonFrame?: boolean;
+    /** `#rrggbb`; empty follows the song's cover. */
+    neonColor?: string;
     /** Neon wave speed, tube width, glow reach, beat expansion and brightness. */
     neonSpeed?: number;
     neonWidth?: number;
@@ -320,7 +322,7 @@ export const saveSetup = (filter: string, name: string, theme: boolean, screen: 
 /** Asks for a setup file and says what is in it, changing nothing. */
 export const pickSetup = (filter: string) => invoke<SetupInfo | null>("pick_setup", { filter });
 /** `screen`: only that one takes the wallpaper and widgets; null for everything. */
-export const loadSetup = (path: string, screen: number | null = null) => invoke<{ config: Config; missingFonts: string[]; leftOut: number }>("load_setup", { path, screen });
+export const loadSetup = (path: string, screen: number | null = null) => invoke<{ config: Config; missingFonts: string[] }>("load_setup", { path, screen });
 /** A template in the `templates` folder of the project's repository. */
 export interface Template { file: string; name: string; size: number; preview: string | null }
 /** Reads the list from GitHub: only when the user asks. */
@@ -328,9 +330,14 @@ export const listTemplates = () => invoke<Template[]>("list_templates");
 export const templatePreview = (file: string) => invoke<string>("template_preview", { file });
 /** Downloads a template and says what is in it, changing nothing. */
 export const fetchTemplate = (file: string) => invoke<SetupInfo>("fetch_template", { file });
-/** Whether the setup before the last one loaded can come back. */
-export const canUndoSetup = () => invoke<boolean>("can_undo_setup");
-export const undoSetup = () => invoke<Config>("undo_setup");
+/** How everything was before a large change (`why`), at `when` (milliseconds). */
+export interface Moment { when: number; why: "import" | "template" | "theme" | "back" | "manual"; name: string }
+/** The moments to go back to, the last one first. */
+export const listHistory = () => invoke<Moment[]>("list_history");
+/** Keeps how everything is now: on request, or before a desktop `theme` is put on. */
+export const keepMoment = (theme: string | null = null) => invoke<void>("keep_moment", { theme });
+/** Puts everything as it was then. `pictureGone`: its wallpaper is not on this computer any more. */
+export const returnTo = (when: number) => invoke<{ config: Config; pictureGone: boolean }>("return_to", { when });
 /** The font families installed on the computer. */
 export const listFonts = () => invoke<string[]>("list_fonts");
 /** A data URI preview of the image at `path`, or null if it cannot be shown. */

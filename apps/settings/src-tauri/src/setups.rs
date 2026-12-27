@@ -22,14 +22,17 @@ use std::{
 
 use norbanner_config::{Config, ScreenLook, Widget};
 use norbanner_shell::{
-    desktop_items, google_fonts, pins, shell_link, subject, user_fonts,
+    desktop_items, google_fonts, shell_link, subject, user_fonts,
     wallpaper::{self, Media},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-use crate::wallpapers::{self, Shown};
+use crate::{
+    history::{self, Moment, Point, Why},
+    wallpapers::{self, Shown},
+};
 
 const FORMAT: u32 = 1;
 /// A theme's: 0.2.36 and before would take it for a whole setup, and leave
@@ -75,6 +78,7 @@ const LOOKS: &[(&str, &[&str])] = &[
             "padding",
             "font",
             "neonFrame",
+            "neonColor",
             "neonSpeed",
             "neonWidth",
             "neonHeight",
@@ -162,15 +166,6 @@ struct Font {
     file: String,
 }
 
-/// How things were before a setup was loaded, to go back to it.
-#[derive(Serialize, Deserialize)]
-struct Before {
-    config: Config,
-    shown: Shown,
-    /// The choices the setup replaced; `None` where there was none.
-    depth: BTreeMap<String, Option<Value>>,
-}
-
 /// What a file has, for the user to decide.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,8 +195,15 @@ pub struct Loaded {
     config: Config,
     /// Fonts it uses that neither it nor this computer has.
     missing_fonts: Vec<String>,
-    /// Apps of the bar that are not on this computer.
-    left_out: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Returned {
+    config: Config,
+    /// The wallpaper it had is no longer on this computer: the present one
+    /// stays.
+    picture_gone: bool,
 }
 
 fn text(error: impl std::fmt::Display) -> String {
@@ -321,13 +323,8 @@ fn every_widget(config: &mut Config) -> impl Iterator<Item = &mut Widget> {
 }
 
 /// Makes `config`, brought from a file, right for this computer, whose own
-/// is `current`. Returns how many apps of the bar are not here.
-fn settle(
-    config: &mut Config,
-    current: &Config,
-    notes: &BTreeMap<u64, String>,
-    app: &dyn Fn(&str) -> Option<String>,
-) -> usize {
+/// is `current`.
+fn settle(config: &mut Config, current: &Config, notes: &BTreeMap<u64, String>) {
     // How this computer updates is not part of how it looks.
     config.general.check_updates = current.general.check_updates;
     config.general.auto_update = current.general.auto_update;
@@ -336,17 +333,10 @@ fn settle(
     if !is_here(folder) {
         folder.clone_from(&current.paths.wallpaper_dir);
     }
-    let mut left_out = 0;
-    let lists = config
-        .bar
-        .pins
-        .iter_mut()
-        .chain(config.bar.folders.iter_mut().map(|folder| &mut folder.apps));
-    for list in lists {
-        let before = list.len();
-        *list = list.iter().filter_map(|id| app(id)).collect();
-        left_out += before - list.len();
-    }
+    // The bar comes with its looks and its order, not with someone's apps:
+    // the pinned ones and the folders are those of here.
+    config.bar.pins.clone_from(&current.bar.pins);
+    config.bar.folders.clone_from(&current.bar.folders);
     // The items this desktop has: those of the file first, then its own
     // where they do not fall on them.
     let desktop = &mut config.desktop;
@@ -381,7 +371,6 @@ fn settle(
         }
     }
     keep_notes(config, notes);
-    left_out
 }
 
 /// A note that says something else here now becomes a new one: the shell
@@ -410,28 +399,6 @@ fn notes() -> BTreeMap<u64, String> {
         .collect()
 }
 
-/// What opens the app `id` here, if it is on this computer. Requires COM.
-fn app_here(id: &str, apps: &[norbanner_shell::apps::App]) -> Option<String> {
-    const APPS: &str = "shell:AppsFolder\\";
-    let path = id
-        .get(..APPS.len())
-        .filter(|start| start.eq_ignore_ascii_case(APPS))
-        .map_or(id, |_| &id[APPS.len()..]);
-    if path.starts_with("\\\\") || path.starts_with("//") {
-        return None;
-    }
-    if !on_a_drive(path) {
-        // An app's own name: the shell opens it, or finds nothing to open.
-        return (path.len() < id.len()).then(|| id.to_string());
-    }
-    if is_here(path) {
-        return Some(id.to_string());
-    }
-    // A shortcut that did not come along: the same one on this desktop, or
-    // the app of that name.
-    pins::keep(path, apps)
-}
-
 // A theme ------------------------------------------------------------------
 
 /// Only the look of `config`, with nothing written in its notes.
@@ -453,11 +420,14 @@ fn look_of(config: &Value) -> Value {
     look.into()
 }
 
+/// What a text widget says is part of the look, and stays.
 fn without_notes(value: &mut Value) {
     match value {
         Value::Array(list) => list.iter_mut().for_each(without_notes),
         Value::Object(map) => {
-            map.remove("text");
+            if map.get("kind").and_then(Value::as_str) != Some("text") {
+                map.remove("text");
+            }
             map.remove("note");
             map.values_mut().for_each(without_notes);
         }
@@ -523,7 +493,11 @@ fn one_screen(config: &Config, number: u32) -> Config {
         .map(|w| Widget {
             screen: 0,
             note: 0,
-            text: String::new(),
+            text: if w.kind == "text" {
+                w.text.clone()
+            } else {
+                String::new()
+            },
             ..w.clone()
         })
         .collect();
@@ -555,10 +529,11 @@ fn dress_screen(config: &mut Config, template: &Config, number: u32) {
         .filter(|w| w.kind == "notes")
         .map(|w| (w.note, w.text));
     for w in template.desktop.widgets.iter().filter(|w| w.screen == 0) {
-        let (note, text) = Some(())
-            .filter(|()| w.kind == "notes")
-            .and_then(|()| notes.next())
-            .unwrap_or_default();
+        let (note, text) = match w.kind.as_str() {
+            "notes" => notes.next().unwrap_or_default(),
+            "text" => (0, w.text.clone()),
+            _ => Default::default(),
+        };
         widgets.push(Widget {
             screen: number,
             note,
@@ -866,8 +841,40 @@ fn loaded_folder() -> PathBuf {
     norbanner_config::data_dir().join("setups")
 }
 
-fn before_file() -> PathBuf {
-    loaded_folder().join("before.json")
+fn history_folder() -> PathBuf {
+    loaded_folder().join("history")
+}
+
+/// The moments there are to go back to, the last one first.
+fn points() -> Vec<Point> {
+    let folder = history_folder();
+    history::adopt(&folder, &loaded_folder().join("before.json"));
+    history::read(&folder)
+}
+
+/// Keeps how everything is, before `why`; `coming` are the fronts that it
+/// brings.
+fn remember(
+    why: Why,
+    name: &str,
+    config: &Config,
+    shown: Shown,
+    coming: impl Iterator<Item = String>,
+) -> Result<(), String> {
+    let mut depth: BTreeMap<_, _> = coming.map(|key| (key, None)).collect();
+    let here = read_depth(&depth_folder()).into_iter();
+    depth.extend(here.map(|(key, choice)| (key, Some(choice))));
+    // The one an older version left goes before it.
+    points();
+    let point = Point {
+        when: 0,
+        why,
+        name: name.into(),
+        config: config.clone(),
+        shown,
+        depth,
+    };
+    history::keep(&history_folder(), point).map_err(text)
 }
 
 /// What was chosen as the front of `picture`, and of no other.
@@ -888,6 +895,9 @@ fn depth_of(picture: Option<&Path>, screen: u32) -> BTreeMap<String, Value> {
 /// Saves everything to `path`, or only the look, or only screen `screen`'s.
 fn save_to(path: &Path, what: What, screen: u32) -> Result<Saved, String> {
     let mut config = crate::get_config()?;
+    // The apps are this computer's: loading it would not bring them.
+    config.bar.pins = None;
+    config.bar.folders.clear();
     let mut picture = wallpaper::current();
     let mut shared = true;
     if what == What::Screen {
@@ -1078,13 +1088,11 @@ fn load_from(
             config.desktop.screens = screens;
         }
     }
-    let left_out = if manifest.theme || screen.is_some() {
+    if manifest.theme || screen.is_some() {
         keep_notes(&mut config, &notes());
-        0
     } else {
-        let apps = norbanner_shell::apps::list();
-        settle(&mut config, &current, &notes(), &|id| app_here(id, &apps))
-    };
+        settle(&mut config, &current, &notes());
+    }
 
     // On another screen, what was painted there; the main one's stays.
     let depth: BTreeMap<String, Value> = match screen {
@@ -1093,17 +1101,13 @@ fn load_from(
             .collect(),
         _ => manifest.depth,
     };
-    let here = read_depth(&depth_folder());
-    let before = Before {
-        config: current,
-        shown: before_shown,
-        depth: depth
-            .keys()
-            .map(|key| (key.clone(), here.get(key).cloned()))
-            .collect(),
+    let (why, name) = if Path::new(path) == template_file() {
+        (Why::Template, String::new())
+    } else {
+        let name = Path::new(path).file_stem().unwrap_or_default();
+        (Why::Import, name.to_string_lossy().into_owned())
     };
-    fs::create_dir_all(&folder).map_err(text)?;
-    fs::write(before_file(), serde_json::to_vec(&before).map_err(text)?).map_err(text)?;
+    remember(why, &name, &current, before_shown, depth.keys().cloned())?;
 
     install_fonts(&mut reader, &manifest.fonts);
     let depth = depth.into_iter().map(|(k, v)| (k, Some(v)));
@@ -1118,7 +1122,7 @@ fn load_from(
     }
     norbanner_config::save(&norbanner_config::default_path(), &config).map_err(text)?;
     shell_link::notify_config_changed();
-    forget_unused(&folder, &config, &shown, &before);
+    forget_unused(&folder, &config, &shown, &points());
 
     let fonts = user_fonts::all_installed();
     let missing_fonts = families(&config)
@@ -1131,22 +1135,23 @@ fn load_from(
     Ok(Loaded {
         config,
         missing_fonts,
-        left_out,
     })
 }
 
-/// Deletes the pictures of setups loaded before that nothing shows now.
-fn forget_unused(folder: &Path, config: &Config, shown: &Shown, before: &Before) {
-    let used: BTreeSet<_> = [config, &before.config]
-        .into_iter()
+/// Deletes the pictures of setups loaded before that nothing shows now and
+/// no moment to go back to needs.
+fn forget_unused(folder: &Path, config: &Config, shown: &Shown, points: &[Point]) {
+    let showns = || std::iter::once(shown).chain(points.iter().map(|p| &p.shown));
+    let used: BTreeSet<_> = std::iter::once(config)
+        .chain(points.iter().map(|p| &p.config))
         .flat_map(|c| {
             let screens = c.desktop.screens.values().map(|look| &look.wallpaper);
             [&c.desktop.live_wallpaper, &c.bar.logo]
                 .into_iter()
                 .chain(screens)
         })
-        .chain([&shown.all, &before.shown.all])
-        .chain(before.shown.screens.iter().map(|(_, path)| path))
+        .chain(showns().map(|s| &s.all))
+        .chain(showns().flat_map(|s| s.screens.iter().map(|(_, path)| path)))
         .map(|path| path.to_lowercase())
         .collect();
     let ours = ["wallpaper-", "animated-", "logo-", "before-"];
@@ -1159,17 +1164,32 @@ fn forget_unused(folder: &Path, config: &Config, shown: &Shown, before: &Before)
     }
 }
 
-fn go_back(show: impl Fn(&Shown) -> Result<(), String>) -> Result<Config, String> {
-    let file = before_file();
-    let mut before: Before =
-        serde_json::from_slice(&fs::read(&file).map_err(text)?).map_err(text)?;
-    keep_notes(&mut before.config, &notes());
-    write_depth(&depth_folder(), &before.depth)?;
-    show(&before.shown)?;
-    norbanner_config::save(&norbanner_config::default_path(), &before.config).map_err(text)?;
+/// Puts everything as it was at `when`, keeping how it is now first.
+fn go_back(when: u64, show: impl Fn(&Shown) -> Result<(), String>) -> Result<Returned, String> {
+    let folder = loaded_folder();
+    let points = points();
+    let at = points.iter().position(|p| p.when == when);
+    let fronts = history::fronts_at(&points, when);
+    let mut point = at
+        .and_then(|at| points.into_iter().nth(at))
+        .ok_or("no such moment")?;
+    let current = crate::get_config()?;
+    let now = wallpapers::shown(&folder)?;
+    remember(Why::Back, "", &current, now, fronts.keys().cloned())?;
+
+    keep_notes(&mut point.config, &notes());
+    let picture_gone = !point.shown.all.is_empty() && !Path::new(&point.shown.all).is_file();
+    if !picture_gone {
+        show(&point.shown)?;
+    }
+    write_depth(&depth_folder(), &fronts)?;
+    norbanner_config::save(&norbanner_config::default_path(), &point.config).map_err(text)?;
     shell_link::notify_config_changed();
-    let _ = fs::remove_file(file);
-    Ok(before.config)
+    forget_unused(&folder, &point.config, &point.shown, &self::points());
+    Ok(Returned {
+        config: point.config,
+        picture_gone,
+    })
 }
 
 /// Runs `work` off the window's thread, with COM and with no other change of
@@ -1325,6 +1345,11 @@ pub async fn template_preview(file: String) -> Result<String, String> {
     .map_err(text)?
 }
 
+/// Where the template brought last is.
+fn template_file() -> PathBuf {
+    loaded_folder().join("template.norbanner")
+}
+
 /// Brings a template and says what is in it, changing nothing else.
 #[tauri::command]
 pub async fn fetch_template(file: String) -> Result<SetupInfo, String> {
@@ -1333,9 +1358,8 @@ pub async fn fetch_template(file: String) -> Result<SetupInfo, String> {
         .ok_or("not a template")?;
     alone(move || {
         let bytes = google_fonts::get(RAW, &path, MAX_TEMPLATE)?;
-        let folder = loaded_folder();
-        fs::create_dir_all(&folder).map_err(text)?;
-        let here = folder.join("template.norbanner");
+        fs::create_dir_all(loaded_folder()).map_err(text)?;
+        let here = template_file();
         fs::write(&here, bytes).map_err(text)?;
         let info = look_at(&here.to_string_lossy())?;
         // A whole setup starts apps and has shortcuts: not from strangers.
@@ -1348,15 +1372,31 @@ pub async fn fetch_template(file: String) -> Result<SetupInfo, String> {
     .await
 }
 
-/// Whether there is something to go back to.
+// The moments to go back to -------------------------------------------------
+
 #[tauri::command]
-pub fn can_undo_setup() -> bool {
-    before_file().is_file()
+pub async fn list_history() -> Result<Vec<Moment>, String> {
+    tauri::async_runtime::spawn_blocking(|| points().iter().map(Moment::from).collect())
+        .await
+        .map_err(text)
+}
+
+/// Keeps how everything is now: because the user asked, or before the
+/// desktop's theme `name` is put on.
+#[tauri::command]
+pub async fn keep_moment(theme: Option<String>) -> Result<(), String> {
+    alone(move || {
+        let shown = wallpapers::shown(&loaded_folder())?;
+        let why = theme.as_ref().map_or(Why::Manual, |_| Why::Theme);
+        let name = theme.unwrap_or_default();
+        remember(why, &name, &crate::get_config()?, shown, std::iter::empty())
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn undo_setup() -> Result<Config, String> {
-    alone(|| go_back(wallpapers::show)).await
+pub async fn return_to(when: u64) -> Result<Returned, String> {
+    alone(move || go_back(when, wallpapers::show)).await
 }
 
 #[cfg(test)]
@@ -1630,6 +1670,30 @@ mod tests {
     }
 
     #[test]
+    fn a_text_goes_with_the_look_and_a_note_does_not() -> Result<(), String> {
+        let written = |kind: &str| Widget {
+            kind: kind.into(),
+            text: format!("in {kind}"),
+            ..Widget::default()
+        };
+        let mut config = Config::default();
+        config.desktop.widgets = vec![written("text"), written("notes")];
+        let texts = |config: &Config| -> Vec<String> {
+            let widgets = config.desktop.widgets.iter();
+            widgets.map(|w| w.text.clone()).collect()
+        };
+        let look = look_of(&serde_json::to_value(&config).map_err(text)?);
+        assert_eq!(texts(&wear(&look, &Config::default())?), ["in text", ""]);
+        let only = one_screen(&config, 0);
+        assert_eq!(texts(&only), ["in text", ""]);
+        let mut dressed = Config::default();
+        dressed.desktop.widgets.clear();
+        dress_screen(&mut dressed, &only, 0);
+        assert_eq!(texts(&dressed), ["in text", ""]);
+        Ok(())
+    }
+
+    #[test]
     fn a_theme_leaves_what_is_the_users() -> Result<(), String> {
         let own = lived_in();
         let mut theme = Config::default();
@@ -1688,6 +1752,11 @@ mod tests {
             ..DesktopTheme::default()
         };
         current.desktop.themes = vec![named("home")];
+        current.bar.pins = Some(vec!["mine".into()]);
+        current.bar.folders = vec![BarFolder {
+            name: "Games".into(),
+            apps: vec!["mine".into()],
+        }];
         let cells = &mut current.desktop.icon_cells;
         cells.insert("own".into(), [0, 1]);
         cells.insert("covered".into(), [0, 0]);
@@ -1696,11 +1765,14 @@ mod tests {
         config.general.auto_update = true;
         config.paths.wallpaper_dir = "\\\\elsewhere\\share".into();
         config.desktop.themes = vec![named("work")];
-        config.bar.pins = Some(vec!["here".into(), "gone".into()]);
+        config.bar.pins = Some(vec!["theirs".into()]);
         config.bar.folders = vec![BarFolder {
-            name: "Games".into(),
-            apps: vec!["gone".into(), "here".into()],
+            name: "Theirs".into(),
+            apps: vec!["theirs".into()],
         }];
+        config.bar.scale = 1.3;
+        config.bar.entries.reverse();
+        let bar = config.bar.clone();
         let cells = &mut config.desktop.icon_cells;
         cells.insert(here.clone(), [0, 0]);
         cells.insert("c:\\not\\here.lnk".into(), [5, 5]);
@@ -1710,12 +1782,14 @@ mod tests {
         config.desktop.widgets[1].text = "same".into();
 
         let notes = BTreeMap::from([(7, "new".to_string()), (8, "same".to_string())]);
-        let app = |id: &str| (id == "here").then(|| id.to_string());
-        assert_eq!(settle(&mut config, &current, &notes, &app), 2);
+        settle(&mut config, &current, &notes);
         assert!(!config.general.auto_update);
         assert_eq!(config.paths.wallpaper_dir, "D:\\Mine");
-        assert_eq!(config.bar.pins, Some(vec!["here".into()]));
-        assert_eq!(config.bar.folders[0].apps, ["here"]);
+        // Their bar, with the apps and the folders of here.
+        assert_eq!(config.bar.pins, current.bar.pins);
+        assert_eq!(config.bar.folders, current.bar.folders);
+        assert_eq!(config.bar.scale, 1.3);
+        assert_eq!(config.bar.entries, bar.entries);
         let names: Vec<_> = config.desktop.themes.iter().map(|t| &t.name).collect();
         assert_eq!(names, ["work", "home"]);
         assert_eq!(
@@ -1725,16 +1799,6 @@ mod tests {
         // What the note says now is not lost to what it said then.
         assert_eq!(config.desktop.widgets[0].note, 0);
         assert_eq!(config.desktop.widgets[1].note, 8);
-    }
-
-    #[test]
-    fn apps_on_the_network_are_never_asked_for() {
-        assert_eq!(app_here("\\\\evil\\share\\app.exe", &[]), None);
-        assert_eq!(app_here("shell:AppsFolder\\\\\\evil\\a.exe", &[]), None);
-        assert_eq!(app_here("cmd", &[]), None);
-        let store = "shell:AppsFolder\\Some.App_123!App";
-        assert_eq!(app_here(store, &[]).as_deref(), Some(store));
-        assert!(!is_here("\\\\evil\\share"));
     }
 
     /// Saves, changes, loads and goes back, with `APPDATA` at a copy of the
@@ -1769,10 +1833,7 @@ mod tests {
         };
 
         let loaded = load_from(&setup.to_string_lossy(), None, show)?;
-        println!(
-            "{} left out, no {:?}",
-            loaded.left_out, loaded.missing_fonts
-        );
+        println!("no {:?}", loaded.missing_fonts);
         let now = crate::get_config()?;
         assert_eq!(now, loaded.config);
         assert_eq!(now.desktop.widgets.len(), own.desktop.widgets.len());
@@ -1782,16 +1843,21 @@ mod tests {
         assert_eq!(now.general.auto_update, other.general.auto_update);
         assert_eq!(read_depth(&depth_folder()), fronts);
         assert!(own.bar.logo.is_empty() || Path::new(&now.bar.logo).is_file());
-        assert!(can_undo_setup());
+        assert_eq!(now.bar.pins, other.bar.pins);
+        // Back to how it was just before the last change.
+        let undo = || -> Result<Config, String> {
+            let last = points().first().map(|p| p.when).ok_or("nothing kept")?;
+            Ok(go_back(last, show)?.config)
+        };
         // The same picture, from its own place.
         let (picture, _) = shown.borrow()[0].clone();
         let current = wallpaper::current().ok_or("no wallpaper")?;
         let read = |path: &Path| fs::read(path).map_err(text);
         assert_eq!(read(Path::new(&picture))?, read(&current)?);
 
-        assert_eq!(go_back(show)?, other);
+        assert_eq!(undo()?, other);
         assert_eq!(crate::get_config()?, other);
-        assert!(!can_undo_setup());
+        assert_eq!(points()[0].why, Why::Back);
         assert!(
             read_depth(&depth_folder())
                 .values()
@@ -1806,7 +1872,7 @@ mod tests {
         assert_eq!(worn.desktop.widgets.len(), own.desktop.widgets.len());
         assert_eq!(worn.bar.pins, other.bar.pins);
         assert_eq!(worn.desktop.icon_cells, other.desktop.icon_cells);
-        assert_eq!(go_back(show)?, other);
+        assert_eq!(undo()?, other);
 
         // A template of the repository on the second screen: Windows' own
         // wallpaper and the main screen stay.
@@ -1831,7 +1897,7 @@ mod tests {
         assert_eq!(on(&second, 1).len(), 3);
         assert_eq!(on(&second, 0), on(&two, 0));
         assert_eq!(second.theme, two.theme);
-        assert_eq!(go_back(show)?, two);
+        assert_eq!(undo()?, two);
 
         // On the main one: the second goes on with the wallpaper there was.
         let main = load_from(&template, None, show)?.config;
@@ -1843,7 +1909,7 @@ mod tests {
             read(Path::new(&shown.borrow().last().ok_or("not shown")?.0))?,
             kept
         );
-        assert_eq!(go_back(show)?, two);
+        assert_eq!(undo()?, two);
         Ok(())
     }
 
@@ -1870,14 +1936,7 @@ mod tests {
         own.desktop.live_wallpaper.clear();
         own.bar.logo.clear();
         assert_eq!(config.desktop, own.desktop);
-        assert_eq!(config.bar.folders.len(), own.bar.folders.len());
-        let apps = norbanner_shell::apps::list();
-        let all = own.bar.pins.iter().flatten();
-        for id in all.chain(own.bar.folders.iter().flat_map(|f| &f.apps)) {
-            // One whose file is gone has nothing to open here either.
-            let gone = on_a_drive(id) && !is_here(id);
-            assert!(gone || app_here(id, &apps).as_ref() == Some(id), "{id}");
-        }
+        assert!(config.bar.pins.is_none() && config.bar.folders.is_empty());
         drop(reader);
         fs::remove_dir_all(folder).map_err(text)
     }

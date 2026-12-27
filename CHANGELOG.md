@@ -6,6 +6,26 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.48]
+
+### English
+
+- **A text widget**: write anything on the desktop, as big or small as you like, with the fonts, colours, backgrounds and tilt of the other widgets. Five styles: plain, a two-colour gradient, neon, outline and liquid.
+- **Volume and brightness over full screen**: the sliders come out for a moment over a full-screen app or video when either changes, without taking the pointer or the keyboard from it. Games in exclusive full screen cannot be drawn over.
+- **Your own colour for the neon frame**: choose any colour instead of the song's cover. It beats with the music and stays lit, still, when nothing plays.
+- **Importing keeps your apps**: a setup, template or theme from someone else brings the bar's style and layout, and your pinned apps and app folders stay.
+- **A history to go back to**: Settings keeps a point before every import, template, theme or return, and you can save one yourself. Go back to any of them under *Export and import*, even without having exported anything.
+- Fixed: with several screens, changing the laptop's brightness now shows its sliders on the laptop's screen, with its real level.
+
+### Español
+
+- **Un widget de texto**: escribe lo que quieras en el escritorio, tan grande o pequeño como quieras, con las fuentes, colores, fondos e inclinación de los demás widgets. Cinco estilos: simple, degradado de dos colores, neón, contorno y líquido.
+- **Volumen y brillo en pantalla completa**: los deslizadores salen un momento sobre una app o un video en pantalla completa cuando cambia cualquiera de los dos, sin quitarle el puntero ni el teclado. Sobre los juegos en pantalla completa exclusiva no se puede dibujar.
+- **Tu propio color para el marco neón**: elige cualquier color en lugar del de la portada de la canción. Late con la música y se queda encendido, quieto, cuando no suena nada.
+- **Importar conserva tus apps**: la configuración, plantilla o tema de otra persona trae el estilo y la distribución de la barra, y tus apps fijadas y tus carpetas de apps se quedan.
+- **Un historial para volver atrás**: Configuración guarda un punto antes de cada importación, plantilla, tema o regreso, y puedes guardar uno tú. Vuelve a cualquiera en *Exportar e importar*, aunque no hayas exportado nada.
+- Arreglado: con varias pantallas, al cambiar el brillo del portátil sus deslizadores salen en la pantalla del portátil, con su nivel real.
+
 ## [0.2.47]
 
 ### English

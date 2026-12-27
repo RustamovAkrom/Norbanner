@@ -11,11 +11,11 @@
 use std::{
     ffi::c_void,
     mem::size_of,
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicU8, AtomicU32, Ordering},
 };
 use windows::Win32::System::{
     ProcessStatus::{EmptyWorkingSet, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
-    SystemServices::GUID_POWER_SAVING_STATUS,
+    SystemServices::{GUID_POWER_SAVING_STATUS, GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS},
     Threading::{
         GetCurrentProcess, GetCurrentThread, IDLE_PRIORITY_CLASS, MEMORY_PRIORITY_INFORMATION,
         MEMORY_PRIORITY_LOW, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
@@ -80,12 +80,12 @@ pub(crate) fn notified_saver_state() -> Option<bool> {
 /// Its pointed-to POWERBROADCAST_SETTING must remain valid during this call.
 pub unsafe fn power_setting_changed(data: windows::Win32::Foundation::LPARAM) {
     // SAFETY: This function's caller guarantees the notification's lifetime.
-    if let Some((setting, value)) = unsafe { saver_notification(data) } {
+    if let Some((setting, value)) = unsafe { setting_notification(data) } {
         SAVER.update(setting, value);
     }
 }
 
-unsafe fn saver_notification(data: windows::Win32::Foundation::LPARAM) -> Option<(GUID, u32)> {
+unsafe fn setting_notification(data: windows::Win32::Foundation::LPARAM) -> Option<(GUID, u32)> {
     use windows::Win32::System::Power::POWERBROADCAST_SETTING;
     if data.0 == 0 {
         return None;
@@ -242,7 +242,7 @@ unsafe extern "system" fn saver_changed(
     };
     if kind == PBT_POWERSETTINGCHANGE {
         // SAFETY: Windows supplies the setting payload for this callback only.
-        if let Some((setting, value)) = unsafe { saver_notification(LPARAM(data as isize)) } {
+        if let Some((setting, value)) = unsafe { setting_notification(LPARAM(data as isize)) } {
             SAVER.update(setting, value);
             if !context.is_null() {
                 // Context is an HWND value, never a pointer into a window or
@@ -335,9 +335,138 @@ impl Drop for SaverWatch {
     }
 }
 
+/// A smaller change of brightness (percent) is the light sensor's, which goes
+/// little by little; the keys go in larger steps.
+const BRIGHTNESS_JUMP: u32 = 4;
+const NO_BRIGHTNESS: u32 = u32::MAX;
+
+/// Posts a message to a window when the built-in panel's brightness jumps,
+/// whoever changed it. Windows calls back: nothing is polled.
+pub struct BrightnessWatch {
+    handle: windows::Win32::System::Power::HPOWERNOTIFY,
+    /// What the callback reads; freed once it is unregistered.
+    target: *mut BrightnessTarget,
+}
+
+struct BrightnessTarget {
+    hwnd: isize,
+    message: u32,
+    last: AtomicU32,
+}
+
+/// Whether going from `last` to `value` is a jump. The first value known, told
+/// at registration, is none.
+fn brightness_jumped(last: u32, value: u32) -> bool {
+    last != NO_BRIGHTNESS && last.abs_diff(value) >= BRIGHTNESS_JUMP
+}
+
+unsafe extern "system" fn brightness_changed(
+    context: *const c_void,
+    kind: u32,
+    data: *const c_void,
+) -> u32 {
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{PBT_POWERSETTINGCHANGE, PostMessageW},
+    };
+    if kind != PBT_POWERSETTINGCHANGE || context.is_null() {
+        return 0;
+    }
+    // SAFETY: Windows supplies the setting for this call; the context is the
+    // target, which outlives the registration.
+    unsafe {
+        let Some((GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS, value)) =
+            setting_notification(LPARAM(data as isize))
+        else {
+            return 0;
+        };
+        let target = &*context.cast::<BrightnessTarget>();
+        if brightness_jumped(target.last.swap(value, Ordering::Relaxed), value) {
+            let _ = PostMessageW(
+                Some(HWND(target.hwnd as *mut c_void)),
+                target.message,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
+    0
+}
+
+impl BrightnessWatch {
+    #[must_use]
+    pub fn new(hwnd: isize, message: u32) -> Option<Self> {
+        use windows::Win32::{
+            Foundation::{ERROR_SUCCESS, HANDLE},
+            System::Power::{
+                DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY, PowerSettingRegisterNotification,
+            },
+            UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK,
+        };
+        let target = Box::into_raw(Box::new(BrightnessTarget {
+            hwnd,
+            message,
+            last: AtomicU32::new(NO_BRIGHTNESS),
+        }));
+        let subscription = DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
+            Callback: Some(brightness_changed),
+            Context: target.cast(),
+        };
+        let mut handle = std::ptr::null_mut();
+        // SAFETY: Windows copies the subscription; the target stays allocated
+        // until `drop` unregisters it, or is freed here if it was refused.
+        unsafe {
+            if PowerSettingRegisterNotification(
+                &GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS,
+                DEVICE_NOTIFY_CALLBACK,
+                HANDLE((&raw const subscription).cast_mut().cast()),
+                &mut handle,
+            ) != ERROR_SUCCESS
+            {
+                drop(Box::from_raw(target));
+                return None;
+            }
+        }
+        Some(Self {
+            handle: HPOWERNOTIFY(handle as isize),
+            target,
+        })
+    }
+}
+
+impl Drop for BrightnessWatch {
+    fn drop(&mut self) {
+        use windows::Win32::{
+            Foundation::ERROR_SUCCESS, System::Power::PowerSettingUnregisterNotification,
+        };
+        // SAFETY: Registered in `new` and released once. Still registered, the
+        // target is left: a callback may read it.
+        unsafe {
+            if PowerSettingUnregisterNotification(self.handle) == ERROR_SUCCESS {
+                drop(Box::from_raw(self.target));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_brightness_key_is_told_from_the_light_sensor() {
+        assert!(!brightness_jumped(NO_BRIGHTNESS, 70));
+        assert!(!brightness_jumped(70, 71));
+        assert!(!brightness_jumped(70, 70));
+        assert!(brightness_jumped(70, 80));
+        assert!(brightness_jumped(5, 0));
+    }
+
+    #[test]
+    fn the_brightness_is_watched_and_let_go() {
+        // No window: nothing is posted. Registering tells the value at once.
+        drop(BrightnessWatch::new(0, 0));
+    }
 
     #[test]
     fn ram_that_is_not_used_goes_back() {
@@ -523,7 +652,7 @@ mod tests {
         let data = LPARAM((&raw const message).cast::<POWERBROADCAST_SETTING>() as isize);
         // SAFETY: The fixture includes the complete header and DWORD payload.
         assert_eq!(
-            unsafe { saver_notification(data) },
+            unsafe { setting_notification(data) },
             Some((GUID_ENERGY_SAVER_STATUS, 2))
         );
         let short = Message {
@@ -532,8 +661,8 @@ mod tests {
         };
         let data = LPARAM((&raw const short).cast::<POWERBROADCAST_SETTING>() as isize);
         // SAFETY: The fixture remains live and contains the complete header.
-        assert_eq!(unsafe { saver_notification(data) }, None);
+        assert_eq!(unsafe { setting_notification(data) }, None);
         // SAFETY: Null is explicitly accepted as an absent notification.
-        assert_eq!(unsafe { saver_notification(LPARAM(0)) }, None);
+        assert_eq!(unsafe { setting_notification(LPARAM(0)) }, None);
     }
 }

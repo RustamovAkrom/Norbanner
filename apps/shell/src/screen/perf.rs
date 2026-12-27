@@ -164,6 +164,34 @@ fn frame_cost() -> Result<()> {
             );
         });
     }
+    // The neon in the user's own colour; then under a full-screen app, with
+    // nothing to show and with the sliders out.
+    let mut own = config.clone();
+    own.appearance.neon_frame = true;
+    own.appearance.neon_color = "#ff2bd6".into();
+    own.appearance.anim_scale = 0.0;
+    for (name, full, sliders) in [
+        ("bar, own neon", false, false),
+        ("full screen, nothing", true, false),
+        ("full screen, sliders", true, true),
+    ] {
+        screen.set_fullscreen(full, 0.0, Instant::now());
+        screen.osd.set(sliders, 0.0, Instant::now());
+        cost(&gpu, name, |_| {
+            let _ = screen.draw(
+                &gpu,
+                &own,
+                &tokens,
+                &palette,
+                &state,
+                &launcher,
+                &session,
+                Instant::now(),
+            );
+        });
+    }
+    screen.osd.set(false, 0.0, Instant::now());
+    screen.set_fullscreen(false, 0.0, Instant::now());
     // Looking whether Wallpaper Engine runs, as every few seconds.
     let before = mega_cycles();
     for _ in 0..100 {

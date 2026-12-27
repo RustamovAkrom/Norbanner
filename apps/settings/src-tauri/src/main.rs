@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod fonts;
+mod history;
 mod plugins;
 mod setups;
 mod wallpapers;
@@ -846,8 +847,9 @@ fn main() {
             setups::template_preview,
             setups::fetch_template,
             setups::load_setup,
-            setups::can_undo_setup,
-            setups::undo_setup,
+            setups::list_history,
+            setups::keep_moment,
+            setups::return_to,
             fonts::list_fonts,
             fonts::search_google_fonts,
             fonts::install_google_font,

@@ -1405,6 +1405,228 @@ fn star_play() -> Result<()> {
     Ok(())
 }
 
+/// Text widgets in every style, and the editor on one, over `wall.png`:
+/// written as `text.bgra` and `text-edit.bgra`, 1366×768.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn text_widgets() -> Result<()> {
+    use crate::modules::widgets;
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let Some(wall) = wallpaper::full(&folder.join("wall.png"), 1920) else {
+        anyhow::bail!("wall.png is needed");
+    };
+    let state = SystemState {
+        wallpaper: Some((1, Arc::new(wall))),
+        ..Default::default()
+    };
+    let mut config = norbanner_config::Config::default();
+    config.desktop.wallpaper = true;
+    let palette = Theme::from_source(0x00e0_4060, true, Variant::Fidelity).palette;
+    let text =
+        |style: &str, words: &str, [x, y, width, height]: [f32; 4]| norbanner_config::Widget {
+            kind: "text".into(),
+            style: style.into(),
+            text: words.into(),
+            background: "none".into(),
+            x: x / 1366.0,
+            y: y / 768.0,
+            width,
+            height,
+            ..Default::default()
+        };
+    let list = [
+        norbanner_config::Widget {
+            color: "#ff3d81".into(),
+            color2: "#38b6ff".into(),
+            ..text("duotone", "Hola mundo", [80.0, 40.0, 620.0, 150.0])
+        },
+        text(
+            "plain",
+            "Un texto grande\nen dos líneas",
+            [80.0, 210.0, 420.0, 170.0],
+        ),
+        text("neon", "Neón", [80.0, 400.0, 300.0, 130.0]),
+        text("outline", "Contorno", [400.0, 400.0, 340.0, 130.0]),
+        text("liquid", "Vidrio", [80.0, 550.0, 340.0, 150.0]),
+        norbanner_config::Widget {
+            font: "Georgia".into(),
+            background: "glass".into(),
+            tilt: 26.0,
+            ..text("duotone", "Con tarjeta", [460.0, 560.0, 300.0, 100.0])
+        },
+        text("plain", "pequeño", [540.0, 260.0, 80.0, 32.0]),
+        text("plain", "", [540.0, 310.0, 200.0, 60.0]),
+    ];
+    let editor = widgets::DeskView {
+        editing: true,
+        focus: Some(0),
+        note: Some(0),
+        caret: true,
+        ..Default::default()
+    };
+    let (w, h) = (1366, 768);
+    for (name, view) in [
+        ("text", widgets::DeskView::default()),
+        ("text-edit", editor),
+    ] {
+        let rect = RECT {
+            left: -20_000,
+            top: 0,
+            right: -20_000 + w,
+            bottom: h,
+        };
+        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+        let tokens = Tokens::for_scale(&config, 1.0);
+        let mut hits = Vec::new();
+        gpu.frame_clear(&mut screen.surface, 96.0, |p| {
+            let mut ui = Ui {
+                p,
+                pal: &palette,
+                t: &tokens,
+                config: &config,
+                state: &state,
+                hits: &mut hits,
+                pointer: None,
+                pressed: false,
+                now: Instant::now(),
+                layer: palette.surface_container,
+            };
+            let extras = widgets::DeskExtras {
+                icons: &[],
+                fences: &[],
+                band: None,
+                dragged: None,
+                hover: None,
+                hover_left: None,
+                slots: &[],
+                targets: &[],
+                drop_fence: None,
+                drop_fade: 0.0,
+                palettes: (palette, palette, true),
+            };
+            let bounds = Rect::new(0.0, 0.0, w as f32, h as f32);
+            widgets::draw(&mut ui, bounds, &list, view, extras);
+        })?;
+        // The frame drawn is the other buffer now.
+        gpu.frame_parts(&mut screen.surface, 96.0, &[], |_| {})?;
+        std::fs::write(
+            folder.join(format!("{name}.bgra")),
+            &screen.surface.pixels(&gpu)?.bgra,
+        )?;
+    }
+    Ok(())
+}
+
+/// The sliders over a full-screen app, alone on a clear screen and gone when
+/// done (`over-*.bgra`), and the neon frame in a colour of the user's with no
+/// music (`neon-*.bgra`), 1920×1080.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn sliders_over_full_screen_and_own_neon() -> Result<()> {
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let (w, h) = (1920, 1080);
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + w,
+        bottom: h,
+    };
+    let monitor = 1;
+    let mut state = SystemState {
+        clock: Clock::now(),
+        volume: Some(norbanner_shell::status::Volume {
+            level: 3,
+            percent: 62,
+            muted: false,
+        }),
+        ..Default::default()
+    };
+    state.brightness.insert(monitor, 0.35);
+    let (launcher, session) = (LauncherState::default(), SessionState::default());
+    for (name, glass) in [("plain", false), ("glass", true)] {
+        let mut config = norbanner_config::Config::default();
+        config.theme.liquid_glass = glass;
+        config.appearance.neon_color = "#ff2bd6".into();
+        config.appearance.anim_scale = 0.0;
+        let mut palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+        if glass {
+            palette = palette.liquid(true);
+        }
+        let tokens = Tokens::for_scale(&config, 1.0);
+        let mut screen = Screen::new(&gpu, monitor, rect, 1.0)?;
+        let draw = |screen: &mut Screen| {
+            screen.dirty = true;
+            let now = Instant::now();
+            screen.draw(
+                &gpu, &config, &tokens, &palette, &state, &launcher, &session, now,
+            )
+        };
+        for _ in 0..3 {
+            draw(&mut screen)?;
+        }
+        let image = screen.surface.pixels(&gpu)?;
+        std::fs::write(folder.join(format!("neon-{name}.bgra")), &image.bgra)?;
+
+        // A full-screen app comes in front: nothing of the shell is up.
+        screen.set_fullscreen(true, 0.0, Instant::now());
+        assert!(screen.lingers(&state, Instant::now()));
+        draw(&mut screen)?;
+        assert!(screen.hidden && !screen.lingers(&state, Instant::now()));
+        // The volume changes.
+        screen.osd.set(true, 0.0, Instant::now());
+        for _ in 0..3 {
+            draw(&mut screen)?;
+        }
+        assert!(!screen.hidden);
+        let image = screen.surface.pixels(&gpu)?;
+        std::fs::write(folder.join(format!("over-{name}.bgra")), &image.bgra)?;
+        let open = screen.placements.osd_open;
+        // Its shadow and the round joints reach a little further.
+        let near = open.inset(-60.0);
+        let lit = |inside: bool| {
+            image
+                .bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .filter(|(i, px)| {
+                    let (x, y) = ((i % w as usize) as f32, (i / w as usize) as f32);
+                    px[3] > 2 && near.contains(x, y) == inside
+                })
+                .count()
+        };
+        assert!(lit(true) > 5_000, "the sliders do not show");
+        assert_eq!(lit(false), 0, "something else shows over the app");
+        // The pointer stays the app's.
+        let (x, y) = open.center();
+        assert!(!screen.owns(x, y) && screen.transparent);
+        // And away.
+        screen.osd.set(false, 0.0, Instant::now());
+        assert!(screen.lingers(&state, Instant::now()));
+        draw(&mut screen)?;
+        assert!(screen.hidden);
+    }
+    Ok(())
+}
+
 /// The Control Center and the Notification Center, in every appearance and
 /// their main states, written as `panels-*.bgra`.
 #[test]

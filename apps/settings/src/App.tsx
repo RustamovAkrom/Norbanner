@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
+  checkUpdate, claudeStatusCommand, defaultConfig, forgetWallpaperPreview, getAutostart, installUpdate, keepMoment, loadConfig, loadWallpaperPreview, listFonts, logoPreview, merge,
   editDesktop, openReleaseNotes, openRepository, pickLogo, saveConfig, schemePreview, setAutostart,
   BAR_ICON_STEPS, BAR_MONITOR_MODES, DESKTOP_ICON_SIZES, HOVER_EFFECTS, LYRICS_ANIMATIONS, LYRICS_SOURCES, VARIANTS, type BarMonitorMode, type Config, type DesktopIconSize, type HoverEffect, type LogoFit, type LyricsAnimation, type LyricsSource, type Palette, type Patch, type UpdateInfo,
 } from "./config";
@@ -16,7 +16,7 @@ import { ShareSettings } from "./ShareSettings";
 import { AnimatedWallpaper, MusicalWallpaper, ScreenWallpapers, WallpaperFolderCard } from "./WallpaperSettings";
 import { CommandShortcuts } from "./CommandShortcuts";
 import { showShortcut } from "./shortcuts";
-import { ColourEditor } from "./ColourEditor";
+import { ColourEditor, ColourPicker } from "./ColourEditor";
 import { DesktopThemes } from "./DesktopThemes";
 import { FONTS_CHANGED, GoogleFonts } from "./GoogleFonts";
 import { Plugins } from "./Plugins";
@@ -249,6 +249,8 @@ export function App() {
   const [setups, setSetups] = useState(0);
   const [customLogo, setCustomLogo] = useState<string | null>(null);
   const [claudeCommand, setClaudeCommand] = useState("");
+  /** The neon frame's own colour, kept while it follows the song. */
+  const lastNeon = useRef("#00e5ff");
   const pending = useRef<Patch<Config>>({});
   const timer = useRef<number | undefined>(undefined);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
@@ -414,6 +416,12 @@ export function App() {
     loadWallpaperPreview().then(setWallpaper);
   }, []);
 
+  /** Before a desktop theme: a moment to go back to. One that cannot be kept does not stop it. */
+  const rememberDesktop = useCallback(async (name: string) => {
+    await settle();
+    await keepMoment(name).catch(() => {});
+  }, [settle]);
+
   const jumpTo = useCallback((next: Section, target?: string) => {
     setSearchOpen(false);
     setSearch("");
@@ -533,6 +541,7 @@ export function App() {
     { section: "style", label: t.scalePadding, target: "scale", keywords: "scale padding escala relleno" },
     { section: "style", label: t.scaleFont, target: "scale", keywords: "font size text tamano fuente" },
     { section: "look", label: t.neonFrame, hint: t.neonFrameHint, target: "neon", keywords: "neon neon frame marco neon" },
+    { section: "look", label: t.neonColour, hint: t.neonColourHint, target: "neon", keywords: "neon colour color static fixed fijo estatico" },
     { section: "look", label: t.neonSpeed, hint: t.neonSpeedHint, target: "neon", keywords: "neon speed rhythm ritmo onda wave" },
     { section: "look", label: t.neonWidth, hint: t.neonWidthHint, target: "neon", keywords: "neon width ancho grosor tube" },
     { section: "look", label: t.neonHeight, hint: t.neonHeightHint, target: "neon", keywords: "neon height altura reach glow brillo" },
@@ -565,6 +574,7 @@ export function App() {
     { section: "share", label: t.setup, hint: t.setupHint, target: "share-export", keywords: "save export backup file computer guardar exportar copia respaldo archivo computadora configuracion" },
     { section: "share", label: t.setupTheme, hint: t.setupThemeHint, target: "share-export", keywords: "theme look share export tema aspecto compartir exportar crear" },
     { section: "share", label: t.setupImport, hint: t.setupImportHint, target: "share-import", keywords: "load import restore theme setup cargar importar restaurar tema configuracion" },
+    { section: "share", label: t.history, hint: t.historyHint, target: "share-history", keywords: "history undo restore point back historial deshacer restaurar punto volver cambios" },
     { section: "share", label: t.setupScreen, hint: t.setupScreenHint, target: "share-export", keywords: "screen monitor template export pantalla plantilla exportar" },
     { section: "share", label: t.templates, hint: t.templatesHint, target: "share-templates", keywords: "templates gallery community download plantillas galeria descargar" },
     { section: "wallpaper", label: t.screenWallpapers, hint: t.screenWallpapersHint, target: "wallpaper-screens", keywords: "monitor second screen wallpaper segundo monitor pantalla fondo distinto" },
@@ -801,6 +811,18 @@ export function App() {
             onChange={(neonFrame) => change({ appearance: { neonFrame } })} />
         </Row>
         {(config.appearance.neonFrame ?? true) ? <>
+          <Row id="neon-colour" label={t.neonColour} hint={t.neonColourHint}>
+            <Segmented label={t.neonColour} value={config.appearance.neonColor ? "own" : "song"}
+              options={[{ value: "song", label: t.neonColourSong }, { value: "own", label: t.neonColourOwn }]}
+              onChange={(source) => {
+                if (config.appearance.neonColor) lastNeon.current = config.appearance.neonColor;
+                change({ appearance: { neonColor: source === "own" ? lastNeon.current : "" } });
+              }} />
+          </Row>
+          {config.appearance.neonColor ? <div className="gradient-editor">
+            <ColourPicker t={t} label={t.neonColour} value={config.appearance.neonColor.toLowerCase()}
+              onChange={(neonColor) => change({ appearance: { neonColor } })} />
+          </div> : null}
           <Row id="neon-speed" label={t.neonSpeed} hint={t.neonSpeedHint}>
             <Slider label={t.neonSpeed} min={25} max={400} value={Math.round((config.appearance.neonSpeed ?? 1) * 100)}
               format={(v) => `${(v / 100).toFixed(2)}×`}
@@ -901,7 +923,7 @@ export function App() {
       {(config.desktop?.enabled ?? true) && (
         <Card id="desktop-themes" title={t.desktopThemes}>
           <Row label={t.desktopThemes} hint={t.desktopThemesHint} stacked>
-            <DesktopThemes t={t} config={config} change={change} />
+            <DesktopThemes remember={rememberDesktop} t={t} config={config} change={change} />
           </Row>
         </Card>
       )}

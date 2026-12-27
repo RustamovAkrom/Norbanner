@@ -2732,6 +2732,48 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     ("w_date", ["Date", "Fecha", "Date", "Data"]),
+    ("w_text", ["Text", "Texto", "Texte", "Texto"]),
+    (
+        "text_write",
+        [
+            "Write the text",
+            "Escribir el texto",
+            "Écrire le texte",
+            "Escrever o texto",
+        ],
+    ),
+    (
+        "text_hint",
+        ["Your text", "Tu texto", "Votre texte", "Seu texto"],
+    ),
+    ("plain", ["Plain", "Liso", "Uni", "Liso"]),
+    (
+        "duotone",
+        [
+            "Two-colour gradient",
+            "Degradado de 2 colores",
+            "Dégradé 2 couleurs",
+            "Degradê de 2 cores",
+        ],
+    ),
+    (
+        "color_from",
+        [
+            "First colour",
+            "Primer color",
+            "Première couleur",
+            "Primeira cor",
+        ],
+    ),
+    (
+        "color_to",
+        [
+            "Second colour",
+            "Segundo color",
+            "Deuxième couleur",
+            "Segunda cor",
+        ],
+    ),
     (
         "depth_auto",
         ["Automatic", "Automática", "Automatique", "Automática"],

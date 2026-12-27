@@ -793,6 +793,7 @@ page::before {
 .folder-status[data-kind="missing"] { color: var(--m3-error); }
 .share-status { padding-bottom: 14px; }
 .share-status:empty { display: none; }
+.history-list { max-height: 340px; overflow: hidden auto; }
 .folder-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; }
 
 /* Every page fits the list in a small window. */

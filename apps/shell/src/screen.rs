@@ -29,12 +29,13 @@ use windows::{
                 CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
                 GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA,
                 LoadCursorW, MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE,
-                SWP_NOACTIVATE, SetLayeredWindowAttributes, SetPropW, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE,
-                WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
-                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
-                WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
+                SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
+                WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP,
+                WM_SYSKEYDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+                WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+                WS_POPUP,
             },
         },
     },
@@ -807,6 +808,16 @@ impl Screen {
         .any(|drawer| drawer.wanted)
     }
 
+    /// Whether the window is still up over a full-screen app with nothing left
+    /// to show: one more draw hides it, and the app is presented directly.
+    pub fn lingers(&self, state: &SystemState, now: Instant) -> bool {
+        self.is_fullscreen
+            && !self.hidden
+            && !self.osd.wanted
+            && state.confirm_power.is_none()
+            && !self.animating(now)
+    }
+
     pub fn animating(&self, now: Instant) -> bool {
         self.dashboard.animating(now)
             || self.launcher.animating(now)
@@ -1471,7 +1482,10 @@ impl Screen {
 
         let fs = self.fullscreen.value(now);
         let power_confirm = state.confirm_power.is_some();
-        if self.is_fullscreen && fs >= 0.999 && !self.animating(now) && !power_confirm {
+        // What shows over a full-screen app too: the power confirmation, and
+        // the sliders while the volume or the brightness changes.
+        let over = power_confirm || self.osd.wanted;
+        if self.is_fullscreen && fs >= 0.999 && !self.animating(now) && !over {
             if !self.hidden {
                 // SAFETY: Hides our own window so the full-screen app can be
                 // presented directly.
@@ -1482,11 +1496,19 @@ impl Screen {
             }
             return Ok(());
         }
-        // The power confirmation shows over a full-screen app too.
-        if power_confirm && self.hidden {
-            // SAFETY: Shows our own window again without focusing it.
+        if over && self.hidden {
+            // SAFETY: Shows our own window again without focusing it, over
+            // an app that went topmost after it.
             unsafe {
-                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
             }
             self.hidden = false;
         }
@@ -1571,7 +1593,8 @@ impl Screen {
         if let Some(light) = crate::modules::neon::light(config, state, now)
             && self.scene.inner.w > 0.0
         {
-            blob_scene.neon = light.colour;
+            // It goes with the frame, which a full-screen app has none of.
+            blob_scene.neon = light.colour.fade(1.0 - fs);
             blob_scene.neon_width = (light.width * s).max(1.0);
             blob_scene.neon_reach = light.reach * s;
         }
@@ -1891,7 +1914,10 @@ impl Screen {
         let Some(panel) = panel.filter(|_| liquid && !self.is_fullscreen) else {
             self.behind = None;
             self.looked = false;
-            self.see_live = None;
+            // The sliders over a full-screen app: it moves, so no picture.
+            self.see_live = panel
+                .filter(|_| liquid)
+                .and_then(|_| crate::ui::live_veil(true, RECT::default()));
             return;
         };
         if !self.looked {

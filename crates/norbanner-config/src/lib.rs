@@ -230,12 +230,15 @@ section!(
         /// The "Game Over" screens before shutting down, restarting,
         /// signing out or sleeping.
         shutdown_animation: bool = true,
-        /// A soft neon light around the windows' area, in the playing
-        /// song's cover colour, beating with the music.
+        /// A soft neon light around the windows' area, beating with the
+        /// music.
         neon_frame: bool = true,
         /// Game mode: the shell runs as in the performance profile and the
         /// animated wallpaper is off, whatever `performance` says.
         game_mode: bool = false,
+        /// Its colour (`#rrggbb`), lit without music too; empty follows the
+        /// playing song's cover, and goes out with it.
+        neon_color: String = String::new(),
         /// How fast the neon wave travels (1 = the design's rhythm).
         neon_speed: f32 = 1.0,
         /// Thickness multiplier of the neon tube (1 = the design's width).
@@ -728,13 +731,15 @@ section!(Paths {
 section!(
     /// One widget on the desktop.
     Widget {
-        /// `clock`, `music`, `lyrics`, `calendar`, `notes`, `system` or
-        /// `claude` (Claude Code's tokens).
+        /// `clock`, `music`, `lyrics`, `calendar`, `notes`, `system`,
+        /// `claude` (Claude Code's tokens) or `text` (the user's own words).
         kind: String = "clock".into(),
         /// How it looks; each kind has its own (see `WIDGET_STYLES`).
         style: String = String::new(),
         /// Theme colour it is drawn in: `primary`, `secondary` or `tertiary`.
         color: String = "primary".into(),
+        /// The colour a `duotone` text ends in, as `color`.
+        color2: String = "tertiary".into(),
         /// Card behind it: `glass` (frosted wallpaper), `solid` or `none`.
         background: String = "glass".into(),
         /// Which screen: 0 is the main one, then the others left to right.
@@ -746,7 +751,7 @@ section!(
         /// Size in logical pixels.
         width: f32 = 300.0,
         height: f32 = 160.0,
-        /// The text of a `notes` widget.
+        /// The text of a `notes` or a `text` widget.
         text: String = String::new(),
         /// Which kept note a `notes` widget shows (the shell keeps every
         /// note apart from the widgets, in `notes\notes.json`); 0 = none yet.
@@ -938,6 +943,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
     ("bongo", &["classic"]),
     ("notes", &["paper", "list", "sticky", "terminal"]),
     ("system", &["rings", "bars"]),
+    ("text", &["plain", "duotone", "neon", "outline", "liquid"]),
     (
         "visualizer",
         &[
@@ -1166,6 +1172,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("clock", "dots") => (250.0, 110.0),
         ("clock", _) => (230.0, 120.0),
         ("date", _) => (120.0, 36.0),
+        ("text", _) => (64.0, 32.0),
         ("music", "wave") => (360.0, 160.0),
         ("music", "vinyl") => (400.0, 170.0),
         ("music", "poster") => (230.0, 320.0),
@@ -1201,6 +1208,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
     match (kind, style) {
         ("clock", "analog") => (240.0, 240.0),
         ("date", _) => (340.0, 70.0),
+        ("text", _) => (420.0, 120.0),
         ("clock", "stacked") => (220.0, 300.0),
         ("clock", "flip") => (380.0, 180.0),
         ("clock", "neon") => (360.0, 170.0),
@@ -1580,6 +1588,9 @@ impl Config {
         b.smoothing = b.smoothing.clamp(0.0, 80.0);
         let a = &mut self.appearance;
         a.anim_scale = a.anim_scale.clamp(0.0, 5.0);
+        if parse_hex(&a.neon_color).is_none() {
+            a.neon_color.clear();
+        }
         a.neon_speed = a.neon_speed.clamp(0.25, 4.0);
         a.neon_width = a.neon_width.clamp(0.25, 4.0);
         a.neon_height = a.neon_height.clamp(0.25, 4.0);
@@ -1879,10 +1890,12 @@ impl Config {
             if !styles.contains(&w.style.as_str()) {
                 w.style = styles.first().copied().unwrap_or_default().into();
             }
-            if !matches!(w.color.as_str(), "primary" | "secondary" | "tertiary")
-                && parse_hex(&w.color).is_none()
-            {
-                w.color = "primary".into();
+            for (color, own) in [(&mut w.color, "primary"), (&mut w.color2, "tertiary")] {
+                if !matches!(color.as_str(), "primary" | "secondary" | "tertiary")
+                    && parse_hex(color).is_none()
+                {
+                    *color = own.into();
+                }
             }
             if !matches!(w.background.as_str(), "glass" | "liquid" | "solid" | "none") {
                 w.background = "glass".into();
@@ -2326,6 +2339,24 @@ mod tests {
     }
 
     #[test]
+    fn a_text_keeps_its_words_and_both_colours() -> Result<(), serde_json::Error> {
+        let config: Config = serde_json::from_str(
+            r##"{"desktop":{"widgets":[
+                {"kind":"text","style":"duotone","text":"Hola\nmundo","color":"#ff0000","color2":"#0000ff"},
+                {"kind":"text","style":"old","color2":"nothing"}]}}"##,
+        )?;
+        let config = config.sanitized();
+        let [kept, mended] = &config.desktop.widgets[..] else {
+            panic!("two widgets");
+        };
+        assert_eq!(kept.style, "duotone");
+        assert_eq!(kept.text, "Hola\nmundo");
+        assert_eq!((&*kept.color, &*kept.color2), ("#ff0000", "#0000ff"));
+        assert_eq!((&*mended.style, &*mended.color2), ("plain", "tertiary"));
+        Ok(())
+    }
+
+    #[test]
     fn widgets_keep_apart_and_share_one_layer_unless_told() -> Result<(), serde_json::Error> {
         let config: Config = serde_json::from_str(r#"{"desktop":{"widgets":[{"kind":"clock"}]}}"#)?;
         assert!(!config.desktop.overlap);
@@ -2582,6 +2613,7 @@ mod tests {
         config.dashboard.blur = -1.0;
         config.dashboard.rounding = 9.0;
         config.dashboard.lyrics_source = "nowhere".into();
+        config.appearance.neon_color = "red".into();
         config.appearance.neon_speed = 99.0;
         config.appearance.neon_width = 0.0;
         config.appearance.neon_height = 99.0;
@@ -2604,6 +2636,7 @@ mod tests {
         assert_eq!(config.dashboard.blur, 0.0);
         assert_eq!(config.dashboard.rounding, 1.8);
         assert_eq!(config.dashboard.lyrics_source, "auto");
+        assert_eq!(config.appearance.neon_color, "");
         assert_eq!(config.appearance.neon_speed, 4.0);
         assert_eq!(config.appearance.neon_width, 0.25);
         assert_eq!(config.appearance.neon_height, 4.0);
