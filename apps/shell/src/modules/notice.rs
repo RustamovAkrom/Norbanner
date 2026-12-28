@@ -23,21 +23,7 @@ pub enum Kind {
     /// Another app's notification.
     Message,
     Failed,
-}
-
-/// The levels a discharging battery is warned at, lowest first.
-const BATTERY_LEVELS: [u8; 3] = [5, 10, 20];
-
-/// The level just reached: on falling past it, or on unplugging below it.
-/// Each is `(percent, charging)`.
-#[must_use]
-pub fn battery_warning(before: (u8, bool), after: (u8, bool)) -> Option<u8> {
-    let (percent, charging) = after;
-    if charging {
-        return None;
-    }
-    let level = BATTERY_LEVELS.into_iter().find(|&l| percent <= l)?;
-    (before.1 || before.0 > level).then_some(level)
+    LowBattery,
 }
 
 /// The app a notification popup speaks for.
@@ -85,8 +71,7 @@ impl Notice {
             return from.stay;
         }
         match (self.kind, self.body.is_empty()) {
-            (Kind::Failed, _) => Duration::from_millis(7000),
-            (Kind::Message, _) => Duration::from_millis(7000),
+            (Kind::Failed | Kind::LowBattery | Kind::Message, _) => Duration::from_millis(7000),
             (_, false) => Duration::from_millis(5000),
             _ => Duration::from_millis(2800),
         }
@@ -294,6 +279,7 @@ fn entry(ui: &mut Ui, area: Rect, notice: &Notice, index: usize, look: &Look, no
         Kind::Info => (icons::WALLPAPER, pal.tertiary),
         Kind::Message => (icons::CHAT, pal.primary),
         Kind::Failed => (icons::ERROR, pal.error),
+        Kind::LowBattery => (icons::BATTERY_ALERT, pal.error),
     };
     if let Some(action) = notice.action.clone() {
         ui.click(area, action);
@@ -386,16 +372,6 @@ fn entry(ui: &mut Ui, area: Rect, notice: &Notice, index: usize, look: &Look, no
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_battery_is_warned_once_at_each_level() {
-        assert_eq!(battery_warning((21, false), (20, false)), Some(20));
-        assert_eq!(battery_warning((20, false), (19, false)), None);
-        assert_eq!(battery_warning((21, false), (9, false)), Some(10));
-        assert_eq!(battery_warning((8, true), (8, false)), Some(10));
-        assert_eq!(battery_warning((6, false), (5, true)), None);
-        assert_eq!(battery_warning((90, false), (89, false)), None);
-    }
 
     #[test]
     fn failures_stay_longer_than_plain_news() {

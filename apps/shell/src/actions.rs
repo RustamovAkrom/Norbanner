@@ -178,6 +178,15 @@ pub enum Action {
     ToggleBluetooth,
     /// Opens or closes the battery panel beside the bar's battery icon.
     ToggleBattery,
+    /// Opens or closes the notification centre beside the bar's bell.
+    ToggleInbox,
+    /// Takes one entry off the notification centre, or all of them.
+    InboxRemove(u64),
+    InboxClear,
+    /// Shows its next entries (the wheel gives the direction).
+    InboxScroll(i32),
+    /// Windows' own notification centre, with the other apps'.
+    OpenWindowsNotifications,
     /// Opens or closes the keyboard languages beside the bar's indicator.
     ToggleKeyboard,
     /// Types with the installed layout that has this handle.

@@ -43,6 +43,7 @@ export interface DeskTheme {
 export interface Scale { scale: number }
 
 export type LogoFit = "cover" | "contain";
+export type BarStyle = "frame" | "islands" | "glass" | "float" | "dock";
 
 /** Mirrors `norbanner_config::Config` (`shell.json`). */
 export interface Config {
@@ -92,6 +93,8 @@ export interface Config {
   bar: {
     /** The screen edge the bar sits on. */
     side: "left" | "right" | "top" | "bottom";
+    /** One with the frame, or one of the looks that go without it. */
+    style?: BarStyle;
     /** Items gathered in the middle on a glass island. */
     centered?: boolean;
     /** Size of its app icons. */

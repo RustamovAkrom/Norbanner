@@ -93,6 +93,8 @@ pub enum Event {
         at: (i32, i32),
         files: Vec<std::path::PathBuf>,
     },
+    /// Files, a picture or text were let go on the mascot.
+    MascotFed(crate::draft::Taken),
     WindowsChanged,
     /// The order of the windows on the screen changed.
     Reordered,

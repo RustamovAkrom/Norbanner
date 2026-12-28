@@ -35,6 +35,7 @@ mod guard;
 mod hotkeys;
 mod icons;
 mod idle;
+mod inbox;
 mod layout;
 mod live_wallpaper;
 mod lyrics;

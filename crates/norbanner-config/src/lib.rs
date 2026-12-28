@@ -407,8 +407,13 @@ section!(
     Bar {
         /// The edge it sits on: left (the default), right, top or bottom.
         side: Side = Side::Left,
+        /// How it looks: `frame` (the default) is one with the frame around
+        /// the screen; `islands`, `glass`, `float` and `dock` have no frame
+        /// at all, only pieces of their own over the desktop.
+        style: String = "frame".into(),
         /// Its items gathered in the middle on a soft glass island (as a
-        /// dock) instead of spread along the edge.
+        /// dock) instead of spread along the edge. Without a frame, the
+        /// logo and the apps in the middle instead of at the bar's start.
         centered: bool = false,
         /// Always shown and reserved; otherwise it slides out on hover.
         persistent: bool = true,
@@ -450,6 +455,8 @@ section!(
             ("claudeQuota", false),
             ("clock", true),
             ("statusIcons", true),
+            // The bell: Norbanner's own notices, to read later.
+            ("notifications", true),
             // The user's picture: the control centre comes out of it.
             ("power", true),
         ]),
@@ -481,6 +488,15 @@ section!(
 );
 
 impl Bar {
+    /// The looks with no frame around the screen.
+    pub const FRAMELESS: [&str; 4] = ["islands", "glass", "float", "dock"];
+
+    /// Whether the bar's look goes without the frame around the screen.
+    #[must_use]
+    pub fn frameless(&self) -> bool {
+        Self::FRAMELESS.contains(&self.style.as_str())
+    }
+
     /// Whether the logo's image fills its square (else it shows whole).
     #[must_use]
     pub fn logo_covers(&self) -> bool {
@@ -732,7 +748,8 @@ section!(
     /// One widget on the desktop.
     Widget {
         /// `clock`, `music`, `lyrics`, `calendar`, `notes`, `system`,
-        /// `claude` (Claude Code's tokens) or `text` (the user's own words).
+        /// `claude` (Claude Code's tokens), `text` (the user's own words) or
+        /// `mascot`.
         kind: String = "clock".into(),
         /// How it looks; each kind has its own (see `WIDGET_STYLES`).
         style: String = String::new(),
@@ -792,6 +809,9 @@ section!(
         /// How much of the wallpaper's light and shade a mouth takes: `none`,
         /// `soft` or `strong`.
         blend: String = "none".into(),
+        /// What the mascot wears on her hair: `clips`, `brooch`, `band`,
+        /// `bow`, `fin` or nothing (`bare`).
+        hair: String = "clips".into(),
         /// It goes behind what stands out in the wallpaper.
         depth: bool = false,
         /// Until 0.2.34 a clock had a date, which could be moved apart from
@@ -950,6 +970,7 @@ pub const WIDGET_STYLES: &[(&str, &[&str])] = &[
             "bars", "wave", "circle", "fluid", "minimal", "pulse", "mouth",
         ],
     ),
+    ("mascot", &["shirt", "jacket"]),
 ];
 
 /// Pieces each widget kind can show or hide, and whether each shows by
@@ -969,6 +990,7 @@ pub const WIDGET_PARTS: &[(&str, &[(&str, bool)])] = &[
     ),
     ("lyrics", &[("title", true)]),
     ("visualizer", &[("peaks", false), ("eye", true)]),
+    ("mascot", &[("border", true)]),
 ];
 
 /// The pieces a widget of this kind and style can show.
@@ -987,7 +1009,7 @@ pub fn widget_parts(kind: &str, style: &str) -> &'static [(&'static str, bool)] 
         .map_or(&[], |(_, parts)| parts)
 }
 
-/// A choice about how a widget shows the sound.
+/// A choice about how a widget shows the sound, or how the mascot looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Visual {
     Bars,
@@ -997,13 +1019,14 @@ pub enum Visual {
     Tone,
     Look,
     Blend,
+    Hair,
 }
 
 impl Visual {
     /// The ones a widget of this kind and style has.
     #[must_use]
     pub fn of(kind: &str, style: &str) -> &'static [Self] {
-        use Visual::{Bars, Blend, Flow, Grow, Look, Sense, Tone};
+        use Visual::{Bars, Blend, Flow, Grow, Hair, Look, Sense, Tone};
         match (kind, style) {
             ("visualizer", "wave") => &[Flow, Sense, Tone],
             ("visualizer", "circle" | "minimal") => &[Bars, Flow, Sense, Tone],
@@ -1012,6 +1035,7 @@ impl Visual {
             ("visualizer", "mouth") => &[Look, Blend, Sense],
             ("visualizer", _) => &[Bars, Flow, Grow, Sense, Tone],
             ("music", "spectrum") => &[Bars, Flow, Sense, Tone],
+            ("mascot", _) => &[Hair],
             _ => &[],
         }
     }
@@ -1027,6 +1051,7 @@ impl Visual {
             Self::Tone => &["even", "bass", "voice", "treble"],
             Self::Look => &["color", "line", "neon"],
             Self::Blend => &["none", "soft", "strong"],
+            Self::Hair => &["clips", "brooch", "band", "bow", "fin", "bare"],
         }
     }
 
@@ -1041,6 +1066,7 @@ impl Visual {
             Self::Tone => choice == widget.tone,
             Self::Look => choice == widget.look,
             Self::Blend => choice == widget.blend,
+            Self::Hair => choice == widget.hair,
         }
     }
 
@@ -1055,6 +1081,7 @@ impl Visual {
             Self::Sense => widget.sense = choice.into(),
             Self::Tone => widget.tone = choice.into(),
             Self::Blend => widget.blend = choice.into(),
+            Self::Hair => widget.hair = choice.into(),
             Self::Look => {
                 widget.look = choice.into();
                 // Only the line: no card behind it either.
@@ -1197,6 +1224,7 @@ pub fn widget_min_size(kind: &str, style: &str) -> (f32, f32) {
         ("visualizer", "circle" | "pulse") => (150.0, 150.0),
         ("visualizer", "mouth") => (180.0, 120.0),
         ("visualizer", _) => (160.0, 70.0),
+        ("mascot", _) => (140.0, 140.0),
         _ => (120.0, 80.0),
     }
 }
@@ -1247,6 +1275,7 @@ pub fn widget_size(kind: &str, style: &str) -> (f32, f32) {
         ("visualizer", "minimal") => (220.0, 100.0),
         ("visualizer", "mouth") => (400.0, 340.0),
         ("visualizer", _) => (380.0, 160.0),
+        ("mascot", _) => (320.0, 320.0),
         _ => (240.0, 160.0),
     }
 }
@@ -1579,6 +1608,17 @@ impl Config {
             .any(|e| e.id == "kbLayout" && e.enabled)
     }
 
+    /// How deep the frame around the screen is, on the edges without the
+    /// bar: none with a bar that goes without it.
+    #[must_use]
+    pub fn frame_depth(&self) -> f32 {
+        if self.bar.frameless() {
+            0.0
+        } else {
+            self.border.thickness
+        }
+    }
+
     /// Clamps values the shell cannot draw sensibly.
     #[must_use]
     pub fn sanitized(mut self) -> Self {
@@ -1628,6 +1668,9 @@ impl Config {
         self.bar.workspaces.shown = self.bar.workspaces.shown.clamp(1, 20);
         self.bar.custom_icon_size = self.bar.custom_icon_size.clamp(20, 100);
         self.bar.logo_rounding = self.bar.logo_rounding.min(100);
+        if !self.bar.frameless() {
+            self.bar.style = "frame".into();
+        }
         // The desktop title is trimmed; left blank, it goes back to Norbanner.
         let title = self.bar.default_title.trim().to_string();
         self.bar.default_title = if title.is_empty() {
@@ -1660,6 +1703,18 @@ impl Config {
                     },
                 );
             }
+        }
+        // The bell, new: on, before the user's picture (or last).
+        if !self.bar.entries.iter().any(|e| e.id == "notifications") {
+            let entries = &mut self.bar.entries;
+            let at = entries.iter().position(|e| e.id == "power");
+            entries.insert(
+                at.unwrap_or(entries.len()),
+                Entry {
+                    id: "notifications".to_string(),
+                    enabled: true,
+                },
+            );
         }
         // The bar's music item, new: before the tray (or the weather, or
         // the clock), on, since it only shows while something plays.
@@ -1910,6 +1965,7 @@ impl Config {
                 (&mut w.tone, Visual::Tone.choices(), "even"),
                 (&mut w.look, Visual::Look.choices(), "color"),
                 (&mut w.blend, Visual::Blend.choices(), "none"),
+                (&mut w.hair, Visual::Hair.choices(), "clips"),
             ] {
                 if !choices.contains(&value.as_str()) {
                     *value = own.into();
@@ -2329,7 +2385,7 @@ mod tests {
         assert_eq!(config.bar.scale, 1.0);
         assert_eq!(config.desktop.icon_size, "medium");
         assert_eq!(config.desktop.icon_size_px(), 46);
-        assert_eq!(config.bar.entries.len(), 12);
+        assert_eq!(config.bar.entries.len(), 13);
         assert_eq!(
             config.dashboard.sections,
             ["dashboard", "media", "performance", "weather"]
@@ -2396,6 +2452,23 @@ mod tests {
     }
 
     #[test]
+    fn the_frame_goes_with_the_looks_that_have_none() {
+        let depth = |style: &str| {
+            let mut config = Config::default();
+            config.bar.style = style.into();
+            let config = config.sanitized();
+            // What the user set stays for when the frame is back.
+            assert_eq!(config.border.thickness, 10.0);
+            (config.bar.style.clone(), config.frame_depth())
+        };
+        assert_eq!(depth("frame"), ("frame".into(), 10.0));
+        assert_eq!(depth("?"), ("frame".into(), 10.0));
+        for style in Bar::FRAMELESS {
+            assert_eq!(depth(style), (style.into(), 0.0));
+        }
+    }
+
+    #[test]
     fn the_logo_fills_its_square_unless_told_otherwise() {
         let mut config = Config::default();
         assert!(config.bar.logo_covers());
@@ -2454,14 +2527,22 @@ mod tests {
         let ids: Vec<&str> = config.bar.entries.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["logo", "music", "weather", "claudeQuota", "clock", "power"]
+            [
+                "logo",
+                "music",
+                "weather",
+                "claudeQuota",
+                "clock",
+                "notifications",
+                "power"
+            ]
         );
         assert!(config.bar.entries[1].enabled);
         assert!(!config.bar.entries[2].enabled);
         // Once there, it stays where the user put it.
         config.bar.entries.swap(2, 0);
         let config = config.sanitized();
-        assert_eq!(config.bar.entries.len(), 6);
+        assert_eq!(config.bar.entries.len(), 7);
         assert_eq!(config.bar.entries[0].id, "weather");
         Ok(())
     }
@@ -2538,12 +2619,23 @@ mod tests {
         )?;
         let mut config = config.sanitized();
         let ids: Vec<&str> = config.bar.entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, ["music", "weather", "claudeQuota", "clock", "power"]);
+        assert_eq!(
+            ids,
+            [
+                "music",
+                "weather",
+                "claudeQuota",
+                "clock",
+                "notifications",
+                "power"
+            ]
+        );
+        assert!(config.bar.entries[4].enabled);
         assert!(config.bar.entries[1].enabled);
         assert!(!config.bar.entries[2].enabled);
         config.bar.entries.swap(2, 0);
         let config = config.sanitized();
-        assert_eq!(config.bar.entries.len(), 5);
+        assert_eq!(config.bar.entries.len(), 6);
         assert_eq!(config.bar.entries[0].id, "claudeQuota");
         Ok(())
     }

@@ -175,11 +175,9 @@ impl Exclusive {
         }
         let mut reserved = self.bars.len() == 4;
         for bar in &mut self.bars {
-            let depth = match bar.edge {
-                Edge::Left => reserve.left,
-                Edge::Top => reserve.top,
-                Edge::Right => reserve.right,
-                Edge::Bottom => reserve.bottom,
+            let Some(depth) = strip(bar.edge, reserve) else {
+                bar.appbar = None;
+                continue;
             };
             if force || bar.appbar.is_none() {
                 // Explorer may have forgotten the AppBar altogether (it
@@ -191,7 +189,7 @@ impl Exclusive {
             let granted = bar
                 .appbar
                 .as_mut()
-                .is_some_and(|appbar| appbar.reserve(bar.edge, monitor, depth.max(1)));
+                .is_some_and(|appbar| appbar.reserve(bar.edge, monitor, depth));
             if !granted {
                 // A strip pushed inward by another bar (the Windows taskbar
                 // on this edge) stays registered with Explorer, which then
@@ -233,6 +231,20 @@ impl Exclusive {
     }
 }
 
+/// How deep the strip kept on `edge` is; `None` where there is nothing to
+/// keep (a bar without the frame leaves the other edges to the windows).
+/// Even a strip of one pixel there would show as a line beside maximized
+/// windows and never match what was asked for.
+fn strip(edge: Edge, reserve: Reserve) -> Option<i32> {
+    let depth = match edge {
+        Edge::Left => reserve.left,
+        Edge::Top => reserve.top,
+        Edge::Right => reserve.right,
+        Edge::Bottom => reserve.bottom,
+    };
+    (depth > 0).then_some(depth)
+}
+
 /// Whether `work` leaves exactly `reserve` free along the edges of `monitor`.
 fn holds(monitor: RECT, reserve: Reserve, work: RECT) -> bool {
     work.left == monitor.left + reserve.left
@@ -244,6 +256,20 @@ fn holds(monitor: RECT, reserve: Reserve, work: RECT) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_without_the_frame_keeps_only_its_own_edge() {
+        let reserve = Reserve {
+            left: 56,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        assert_eq!(strip(Edge::Left, reserve), Some(56));
+        for edge in [Edge::Top, Edge::Right, Edge::Bottom] {
+            assert_eq!(strip(edge, reserve), None);
+        }
+    }
 
     #[test]
     fn a_reset_work_area_no_longer_holds_the_bar() {

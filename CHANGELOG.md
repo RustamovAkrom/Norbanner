@@ -6,6 +6,36 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.50]
+
+### English
+
+- **A mascot for your desktop**: a little shark girl who lives there as a widget. Right-click the desktop and choose *Add widget → Mascot*. She looks at the pointer, dozes off when left alone, and has 45 poses of her own.
+- **Play with her**: stroke her head, click her, or pick her up and take her somewhere else. Pet her too much and she gets annoyed.
+- **Feed her files**: drop a file, a folder or a picture on her and she eats it. It is kept on the dashboard's shelf, and the original stays where it was.
+- **She follows what goes on**: she listens, dances and sings while music plays, and notices low battery, rain, cold and the night.
+- **Her own menu**: right-click her to ask her to dance, sing, wave, take a walk or sleep, and to change her clothes, what she wears in her hair and her sticker edge.
+- Fixed: a faint line could be left around the widgets that move, with Windows' scale at 125%, 150% or 175%.
+- **Four new looks for the bar, without the frame**: islands, glass, floating and dock show nothing but the bar's own pieces, on any side of the screen. Choose one in *Settings → Bar → Bar style*. The apps start at the bar's end, or go in the middle with *Centered*.
+- **A notification centre**: the bell on the bar keeps what Norbanner told you (charger, timer, updates, wallpaper changes and errors) to read later, even after a restart. A button opens Windows' own centre, where other apps' notifications are.
+- **Low battery notices**: at 20% and at 10%.
+- **The bubbles of apps and folders come out centred** on the icon you point at, instead of to one side.
+- Fixed: a bar set to hide could take long to come out, or not come out at all, above all beside another screen. It now comes out sooner, stays while one of its bubbles is open, and waits a moment before it goes.
+
+### Español
+
+- **Una mascota para tu escritorio**: una pequeña chica tiburón que vive ahí como widget. Haz clic derecho en el escritorio y elige *Añadir widget → Mascota*. Mira el puntero, se duerme si nadie le hace caso y tiene 45 poses propias.
+- **Juega con ella**: acaríciale la cabeza, haz clic en ella o agárrala y llévala a otro sitio. Si la acaricias demasiado, se molesta.
+- **Dale archivos**: suelta sobre ella un archivo, una carpeta o una imagen y se lo come. Queda guardado en la estantería del panel, y el original se queda donde estaba.
+- **Sigue lo que pasa**: escucha, baila y canta cuando suena música, y nota la batería baja, la lluvia, el frío y la noche.
+- **Su propio menú**: haz clic derecho sobre ella para pedirle que baile, cante, salude, dé un paseo o se duerma, y para cambiarle la ropa, el accesorio del pelo y el borde de pegatina.
+- Arreglado: podía quedar una línea tenue alrededor de los widgets que se mueven, con la escala de Windows al 125 %, 150 % o 175 %.
+- **Cuatro estilos nuevos para la barra, sin marco**: islas, cristal, flotante y dock muestran solo las piezas de la barra, en cualquier lado de la pantalla. Elige uno en *Configuración → Barra → Estilo de la barra*. Las apps empiezan en el extremo de la barra, o van en el medio con *Centrada*.
+- **Un centro de notificaciones**: la campana de la barra guarda lo que Norbanner te avisó (cargador, temporizador, actualizaciones, cambios de fondo y errores) para leerlo después, incluso tras reiniciar. Un botón abre el centro de Windows, donde están las notificaciones de las demás apps.
+- **Avisos de batería baja**: al 20 % y al 10 %.
+- **Las burbujas de las apps y las carpetas salen centradas** sobre el icono que señalas, en vez de hacia un lado.
+- Arreglado: la barra que se oculta podía tardar en salir, o no salir, sobre todo junto a otra pantalla. Ahora sale antes, se queda mientras una de sus burbujas esté abierta y espera un momento antes de irse.
+
 ## [0.2.49]
 
 ### English

@@ -29,7 +29,12 @@ Caelestia's design, not its code.
   icons, a vertical clock, network/Bluetooth/battery/Caps Lock status and a
   power button. Battery opens a popout with charge, charging and Energy Saver
   state. Scroll on the bar to switch desktops, change the volume (top half)
-  or brightness (bottom half).
+  or brightness (bottom half). Five looks (Settings → Bar → Bar style): one with
+  the frame, and four without it (islands, glass, floating and dock) that show
+  nothing but the bar's own pieces, on any side of the screen.
+- **Notification centre** (the bell on the bar): what Norbanner told you (low
+  battery, charger, timer, updates, errors), kept to read later. Other apps'
+  notifications stay in Windows' own centre, one click away.
 - **Dashboard** (hover the top edge): everything in one view — you and your
   uptime, the weather now (its summary opens the full forecast with a click),
   a large clock, the month, CPU/memory/disk meters, what is playing with
@@ -99,6 +104,9 @@ front of the wallpaper. Turn it on in Settings → *Desktop*.
   fills with light as it is sung, the lines around blur, three dots breathe
   through pauses. Also in the island and six more styles (karaoke, pop, wave,
   neon, typewriter, lines).
+- **A mascot.** A little shark girl who looks at the pointer, likes being
+  petted, dances while music plays, naps when left alone and keeps the files
+  you feed her on the shelf (the originals never move).
 - **An editor.** Click *Edit desktop* and each widget gets an inspector:
   style, colour (the theme's or your own), background (glass, liquid glass,
   solid or none), 3D tilt shown live, font (picked from every installed
@@ -180,6 +188,7 @@ cd apps\settings; pnpm test; pnpm build
 | `crates/norbanner-core` | Platform-independent motion, geometry, distance field, search |
 | `crates/norbanner-theme` | Material You colour schemes |
 | `crates/norbanner-config` | `shell.json` schema and persistence |
+| `crates/norbanner-mascot` | The mascot: drawing, skeleton, poses, behaviour |
 | `crates/norbanner-shell` | Windows services |
 | `assets/fonts` | Rubik, a Material Symbols Rounded subset (`scripts/subset-icons.py`) and Faith Collapsing |
 | `assets/models` | U²-Net's light version, which finds the wallpaper's subject for the widgets in depth |
