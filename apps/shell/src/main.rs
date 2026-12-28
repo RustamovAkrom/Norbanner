@@ -236,6 +236,8 @@ fn run(recovered: Option<u32>) -> Result<()> {
     let console_handler: PHANDLER_ROUTINE = Some(console_control);
     let handler_registered = unsafe { SetConsoleCtrlHandler(console_handler, true) }.is_ok();
     crash::watch();
+    // GlazeWM installed since the last start still has Zebar's defaults.
+    std::thread::spawn(norbanner_shell::glazewm::tidy);
     let mut app = app::App::new(recovered.is_some())?;
     loop {
         // Handle everything pending (input included) before each frame.

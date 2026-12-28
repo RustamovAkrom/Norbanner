@@ -141,6 +141,8 @@ fn choose(repository: &str, release: &serde_json::Value) -> Option<Asset> {
             if other.iter().any(|o| lower.contains(o))
                 || !url.to_lowercase().starts_with(&prefix)
                 || name.contains(['/', '\\', ':'])
+                // GlazeWM's usual installer brings Zebar along.
+                || (repository.eq_ignore_ascii_case(GLAZEWM) && !lower.starts_with("standalone"))
             {
                 return None;
             }
@@ -438,18 +440,25 @@ pub fn open(id: &str) -> Result<(), String> {
     if let Some(program) = installed_program(&plugin.id, std::env::var_os("ProgramFiles"))
         .filter(|program| program.is_file())
     {
+        crate::glazewm::tidy();
+        crate::glazewm::tidy_when_written();
         return crate::launcher::open(&program.display().to_string()).map_err(|e| e.to_string());
     }
     if plugin.path.is_empty() || !Path::new(&plugin.path).is_file() {
         return Err("not_installed".into());
     }
+    if plugin.id.eq_ignore_ascii_case(GLAZEWM) {
+        crate::glazewm::tidy_when_written();
+    }
     crate::launcher::open(&plugin.path).map_err(|e| e.to_string())
 }
+
+const GLAZEWM: &str = "glzr-io/glazewm";
 
 /// Where the installer of a known repository puts its program, under Program
 /// Files.
 fn installed_program(id: &str, program_files: Option<std::ffi::OsString>) -> Option<PathBuf> {
-    let relative = if id.eq_ignore_ascii_case("glzr-io/glazewm") {
+    let relative = if id.eq_ignore_ascii_case(GLAZEWM) {
         r"glzr.io\GlazeWM\glazewm.exe"
     } else {
         return None;
@@ -513,6 +522,35 @@ mod tests {
         assert_eq!(chosen.name, "app.exe");
         assert_eq!(chosen.size, 0);
         assert_eq!(chosen.sha256, Some(digest));
+    }
+
+    #[test]
+    fn glazewm_comes_without_zebar() {
+        let release = |names: &[&str]| {
+            let assets: Vec<serde_json::Value> = names
+                .iter()
+                .map(|name| {
+                    serde_json::json!({
+                        "name": name,
+                        "browser_download_url": format!(
+                            "https://github.com/glzr-io/glazewm/releases/download/v1/{name}"
+                        ),
+                        "size": 1,
+                    })
+                })
+                .collect();
+            serde_json::json!({ "assets": assets })
+        };
+        let files = [
+            "glazewm-v1.exe",
+            "standalone-glazewm-v1-arm64.msi",
+            "standalone-glazewm-v1-x64.msi",
+        ];
+        let chosen = choose("glzr-io/glazewm", &release(&files));
+        assert_eq!(
+            chosen.map(|a| a.name).as_deref(),
+            Some("standalone-glazewm-v1-x64.msi")
+        );
     }
 
     #[test]

@@ -6,6 +6,16 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.49]
+
+### English
+
+- **GlazeWM without Zebar**: Plugins installs it without Zebar, and Norbanner takes Zebar and the room kept for it out of GlazeWM's default settings (your own values stay, the original is saved as `config.yaml.bak`).
+
+### Español
+
+- **GlazeWM sin Zebar**: Complementos lo instala sin Zebar, y Norbanner quita Zebar y el hueco reservado para él de la configuración por defecto de GlazeWM (tus valores se respetan; el original se guarda como `config.yaml.bak`).
+
 ## [0.2.48]
 
 ### English
