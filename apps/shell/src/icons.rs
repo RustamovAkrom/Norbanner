@@ -85,3 +85,5 @@ pub const ERROR: char = '\u{f8b6}'; // error
 pub const OPEN_IN_NEW: char = '\u{e89e}'; // open_in_new
 pub const WATER_DROP: char = '\u{e798}'; // water_drop
 pub const TIMER: char = '\u{e425}'; // timer
+pub const NOTIFICATIONS: char = '\u{e7f5}'; // notifications
+pub const BATTERY_ALERT: char = '\u{e19c}'; // battery_alert

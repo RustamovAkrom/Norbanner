@@ -92,6 +92,7 @@ const LOOKS: &[(&str, &[&str])] = &[
         "bar",
         &[
             "side",
+            "style",
             "centered",
             "scale",
             "iconSize",

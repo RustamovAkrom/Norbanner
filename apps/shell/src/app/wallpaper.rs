@@ -30,10 +30,28 @@ impl App {
     /// Says what happened: in the launcher while it is open, and in a notice
     /// when it is not or there is more to say.
     pub(super) fn tell(&mut self, kind: Kind, title: &str, body: &str) {
+        use crate::inbox::Kind as Kept;
+        let kept = match kind {
+            Kind::Done => Kept::Done,
+            Kind::Info | Kind::Message => Kept::Info,
+            Kind::Failed => Kept::Failed,
+            Kind::LowBattery => Kept::LowBattery,
+        };
+        self.tell_as(kind, kept, title, body);
+    }
+
+    /// The same, kept in the notification centre as `kept`.
+    pub(super) fn tell_as(
+        &mut self,
+        kind: Kind,
+        kept: crate::inbox::Kind,
+        title: &str,
+        body: &str,
+    ) {
         let open = self.screens.iter().any(|s| s.launcher.wanted);
         if open {
             self.launcher.set_status(match kind {
-                Kind::Failed => Status::Failed(title.into()),
+                Kind::Failed | Kind::LowBattery => Status::Failed(title.into()),
                 Kind::Done | Kind::Info | Kind::Message => Status::Done(title.into()),
             });
         } else {
@@ -41,6 +59,7 @@ impl App {
             self.launcher.status = None;
         }
         if !open || !body.is_empty() {
+            self.remember(kept, title, body);
             self.state.notice = Some(Notice {
                 kind,
                 title: title.into(),

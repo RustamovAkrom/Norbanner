@@ -311,6 +311,8 @@ pub struct SystemState {
     pub mic_level: Option<f32>,
     /// The liquid the drip music widgets leave on the desktop.
     pub drip: crate::modules::drip::Liquid,
+    /// The desktop's mascot.
+    pub pet: crate::modules::mascot::Pet,
     /// Every kept note, also those no widget shows.
     pub notes: crate::notes::Notes,
     /// The files kept at hand in the dashboard.
@@ -397,6 +399,8 @@ pub struct SystemState {
     /// The animated wallpaper (a GIF, a video) has a frame on the desktop:
     /// the still one is not drawn under it.
     pub live: bool,
+    /// What was told to the user, for the notification centre.
+    pub inbox: crate::inbox::Inbox,
     /// What was just done, or why it could not be.
     pub notice: Option<crate::modules::notice::Notice>,
     /// The notifications still showing under it, newest first.

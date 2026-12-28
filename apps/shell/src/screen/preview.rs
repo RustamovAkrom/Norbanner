@@ -1627,6 +1627,411 @@ fn sliders_over_full_screen_and_own_neon() -> Result<()> {
     Ok(())
 }
 
+/// The bar's looks without a frame, on the four edges: nothing shows but the
+/// bar's own panes and the panels, and only they take the mouse.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn bars_without_a_frame() -> Result<()> {
+    use norbanner_config::Bar;
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let (w, h) = (1920, 1080);
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + w,
+        bottom: h,
+    };
+    let (saved, _) = norbanner_config::load_or_default(&norbanner_config::default_path());
+    let monitor = 1;
+    let apps = norbanner_shell::apps::list();
+    let ids: Vec<String> = apps.iter().take(8).map(|a| a.id.clone()).collect();
+    let mut state = SystemState {
+        clock: Clock::now(),
+        apps: Arc::new(apps),
+        network: Some(norbanner_shell::status::network()),
+        wallpaper: wallpaper::full(&folder.join("wall.png"), 4096).map(|w| (1, Arc::new(w))),
+        volume: Some(norbanner_shell::status::Volume {
+            level: 3,
+            percent: 62,
+            muted: false,
+        }),
+        active: Some(ActiveWindow {
+            hwnd: 3,
+            title: "Norbanner".into(),
+            app_id: String::new(),
+        }),
+        ..Default::default()
+    };
+    state.battery = Some(norbanner_shell::system::Battery {
+        percent: 79,
+        charging: false,
+        saver: false,
+    });
+    let mut song = crate::media::Track::default();
+    song.title = "Rain Over Me".into();
+    song.artist = "Pitbull".into();
+    song.playing = true;
+    state.media = Some(song);
+    state.weather.report = Some(crate::weather::Report {
+        location: "Bogota".into(),
+        temperature: 19.0,
+        is_day: true,
+        code: 2,
+        feels_like: 18.0,
+        humidity: 70,
+        wind_kmh: 9.0,
+        rain_chance: 40,
+        sunrise: "06:00".into(),
+        sunset: "18:00".into(),
+        hourly: Vec::new(),
+        forecast: Vec::new(),
+    });
+    state.icons.start(HWND::default());
+    let windows: [&[isize]; 5] = [&[1], &[], &[3], &[4, 5], &[]];
+    state.desktop_apps = vec![
+        ids.iter()
+            .zip(windows.iter().cycle())
+            .map(|(id, windows)| crate::state::DesktopApp {
+                app_id: id.clone(),
+                windows: windows.to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+    ];
+    let (launcher, session) = (LauncherState::default(), SessionState::default());
+    let sides = [
+        ("bottom", Side::Bottom),
+        ("top", Side::Top),
+        ("left", Side::Left),
+        ("right", Side::Right),
+    ];
+    let mut first = true;
+    for style in Bar::FRAMELESS {
+        for (name, side) in sides {
+            for view in ["dark", "light", "liquid", "panel", "centred"] {
+                if ["light", "liquid"].contains(&view) && side != Side::Bottom {
+                    continue;
+                }
+                let mut config = norbanner_config::Config::default();
+                config.bar.style = style.into();
+                config.bar.side = side;
+                config.bar.logo.clone_from(&saved.bar.logo);
+                config.bar.centered = view == "centred";
+                config.appearance.anim_scale = 0.0;
+                // The lit edge has no frame to be on.
+                config.appearance.neon_frame = true;
+                config.appearance.neon_color = "#ff2bd6".into();
+                for entry in config
+                    .bar
+                    .entries
+                    .iter_mut()
+                    .chain(&mut config.bar.status_icons)
+                {
+                    entry.enabled |= ["weather", "audio", "network"].contains(&entry.id.as_str());
+                }
+                let mut palette =
+                    Theme::from_source(0x0030_60d0, view != "light", Variant::Fidelity).palette;
+                config.theme.liquid_glass = view == "liquid";
+                if view == "liquid" {
+                    palette = palette.liquid(true);
+                }
+                let tokens = Tokens::for_scale(&config, 1.0);
+                let mut screen = Screen::new(&gpu, monitor, rect, 1.0)?;
+                if view == "panel" {
+                    screen.session.set(true, 0.0, Instant::now());
+                }
+                for _ in 0..if first { 25 } else { 4 } {
+                    state.icons.receive();
+                    screen.dirty = true;
+                    screen.draw(
+                        &gpu,
+                        &config,
+                        &tokens,
+                        &palette,
+                        &state,
+                        &launcher,
+                        &session,
+                        Instant::now(),
+                    )?;
+                    if first {
+                        std::thread::sleep(Duration::from_millis(60));
+                    }
+                }
+                first = false;
+                let image = screen.surface.pixels(&gpu)?;
+                let what = format!("{style}-{name}-{view}");
+                std::fs::write(folder.join(format!("bar-{what}.bgra")), &image.bgra)?;
+                let depth = screen.placements.bar_width;
+                let blob = screen.placements.session.blob.map(|b| b.rect.inset(-90.0));
+                let stray = image
+                    .bgra
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, px)| {
+                        let (x, y) = ((i % w as usize) as f32, (i / w as usize) as f32);
+                        px[3] > 0
+                            && screen.placements.inner.contains(x, y)
+                            && blob.is_none_or(|b| !b.contains(x, y))
+                    })
+                    .count();
+                assert_eq!(stray, 0, "{what}: something shows away from the bar");
+                assert!((40.0..90.0).contains(&depth), "{what}: {depth}");
+                // The far corners and the middle are the desktop's.
+                for (x, y) in [(1.0, 1.0), (1918.0, 1.0), (1.0, 1078.0), (960.0, 540.0)] {
+                    assert!(!screen.owns(x, y), "{what}: takes the mouse at {x}, {y}");
+                }
+                let logo = screen.bar_state.logo.map(|r| r.center());
+                assert!(logo.is_some_and(|(x, y)| screen.owns(x, y)), "{what}");
+                // At the very start, unless the user has it centred.
+                let at = logo.map_or(0.0, |(x, y)| match side {
+                    Side::Left | Side::Right => y,
+                    Side::Top | Side::Bottom => x,
+                });
+                assert_eq!(at < 60.0, view != "centred", "{what}: logo at {at}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The bubbles of an app and of a folder come out centred on their tile, on
+/// every side and with every look of the bar.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn bubbles_centred_on_their_tile() -> Result<()> {
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    // SAFETY: COM for this test thread.
+    let _ = unsafe {
+        windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        )
+    };
+    register_class()?;
+    let gpu = Gpu::new()?;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1920,
+        bottom: 1080,
+    };
+    let apps = norbanner_shell::apps::list();
+    let ids: Vec<String> = apps.iter().take(8).map(|a| a.id.clone()).collect();
+    let mut state = SystemState {
+        clock: Clock::now(),
+        apps: Arc::new(apps),
+        ..Default::default()
+    };
+    state.icons.start(HWND::default());
+    state.desktop_apps = vec![
+        ids.iter()
+            .enumerate()
+            .map(|(i, id)| crate::state::DesktopApp {
+                app_id: id.clone(),
+                windows: vec![i as isize + 1],
+                ..Default::default()
+            })
+            .collect(),
+    ];
+    let (launcher, session) = (LauncherState::default(), SessionState::default());
+    let palette = Theme::from_source(0x0030_60d0, true, Variant::Fidelity).palette;
+    for style in ["frame", "islands", "glass", "float", "dock"] {
+        for (name, side) in [
+            ("bottom", Side::Bottom),
+            ("top", Side::Top),
+            ("left", Side::Left),
+            ("right", Side::Right),
+        ] {
+            let mut config = norbanner_config::Config::default();
+            config.bar.style = style.into();
+            config.bar.side = side;
+            config.appearance.anim_scale = 0.0;
+            config.bar.folders = vec![norbanner_config::BarFolder {
+                name: "Apps".into(),
+                apps: ids.iter().take(4).cloned().collect(),
+            }];
+            let tokens = Tokens::for_scale(&config, 1.0);
+            let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+            let upright = matches!(side, Side::Left | Side::Right);
+            let middle = |r: Rect| if upright { r.center().1 } else { r.center().0 };
+            for view in ["none", "app", "folder"] {
+                screen.windows.set(view == "app", 0.0, Instant::now());
+                screen.folder.set(view == "folder", 0.0, Instant::now());
+                let mut tile = None;
+                if view == "app" {
+                    let tiles = &screen.bar_state.app_tiles;
+                    let found = tiles.get(tiles.len() / 2).cloned();
+                    tile = found.as_ref().map(|(r, _)| *r);
+                    screen.window_app = found;
+                } else if view == "folder" {
+                    let found = screen.bar_state.folder_tiles.first().copied();
+                    tile = found.map(|(r, _)| r);
+                    screen.bar_state.folder_open = found.map(|(_, k)| k);
+                }
+                for _ in 0..6 {
+                    state.icons.receive();
+                    screen.dirty = true;
+                    screen.draw(
+                        &gpu,
+                        &config,
+                        &tokens,
+                        &palette,
+                        &state,
+                        &launcher,
+                        &session,
+                        Instant::now(),
+                    )?;
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                if view == "none" {
+                    continue;
+                }
+                let what = format!("{style}-{name}-{view}");
+                let p = &screen.placements;
+                let bubble = if view == "app" { &p.windows } else { &p.folder }.content;
+                let tile = tile.unwrap_or_else(|| panic!("{what}: no tile"));
+                let off = middle(bubble) - middle(tile);
+                println!("{what}: tile {:.1}, off {off:.1}", middle(tile));
+                assert!(off.abs() < 1.0, "{what}: {off} off its tile");
+                let image = screen.surface.pixels(&gpu)?;
+                std::fs::write(folder.join(format!("bubble-{what}.bgra")), &image.bgra)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The notification centre: with a few notices, none, and more than fit.
+#[test]
+#[ignore = "writes pictures; needs a GPU and NORBANNER_PREVIEW"]
+fn notification_centre() -> Result<()> {
+    use crate::inbox::{Inbox, Kind, now};
+    let Ok(folder) = std::env::var("NORBANNER_PREVIEW") else {
+        return Ok(());
+    };
+    let folder = PathBuf::from(folder);
+    register_class()?;
+    crate::strings::set_language(norbanner_config::Language::Es);
+    let gpu = Gpu::new()?;
+    let rect = RECT {
+        left: -20_000,
+        top: 0,
+        right: -20_000 + 1920,
+        bottom: 1080,
+    };
+    let (launcher, session) = (LauncherState::default(), SessionState::default());
+    let few = |inbox: &mut Inbox| {
+        let at = now();
+        inbox.push(
+            Kind::Done,
+            "Fondo cambiado",
+            "Antes: montañas.jpg",
+            at - 200_000,
+        );
+        inbox.push(
+            Kind::Failed,
+            "No se pudo poner ese fondo",
+            "El video está dañado o usa un formato que Windows no puede reproducir en este equipo.",
+            at - 9_000,
+        );
+        inbox.push(Kind::Charger, "Cargando", "45 %", at - 2_000);
+        inbox.open();
+        inbox.push(Kind::Timer, "Se acabó el tiempo", "15 min", at - 400);
+        inbox.push(
+            Kind::LowBattery,
+            "Batería baja · 20 %",
+            "Conecta pronto el cargador.",
+            at - 70,
+        );
+        inbox.push(
+            Kind::Update,
+            "Norbanner 0.2.41",
+            "Hay una versión nueva para instalar",
+            at,
+        );
+    };
+    for (name, style, side, dark) in [
+        ("frame-left", "frame", Side::Left, true),
+        ("islands-bottom", "islands", Side::Bottom, true),
+        ("dock-top-light", "dock", Side::Top, false),
+        ("empty", "float", Side::Bottom, true),
+        ("many", "glass", Side::Right, true),
+        ("unread", "islands", Side::Bottom, true),
+    ] {
+        let mut state = SystemState {
+            clock: Clock::now(),
+            ..Default::default()
+        };
+        if name != "empty" {
+            few(&mut state.inbox);
+        }
+        if name == "many" {
+            for n in 0..9 {
+                state
+                    .inbox
+                    .push(Kind::Info, &format!("Aviso {n}"), "", now());
+            }
+        }
+        let open = name != "unread";
+        if open {
+            state.inbox.open();
+        }
+        let mut config = norbanner_config::Config::default();
+        config.bar.style = style.into();
+        config.bar.side = side;
+        config.appearance.anim_scale = 0.0;
+        let palette = Theme::from_source(0x0030_60d0, dark, Variant::Fidelity).palette;
+        let tokens = Tokens::for_scale(&config, 1.0);
+        let mut screen = Screen::new(&gpu, 1, rect, 1.0)?;
+        screen.inbox.set(open, 0.0, Instant::now());
+        for _ in 0..4 {
+            screen.dirty = true;
+            screen.draw(
+                &gpu,
+                &config,
+                &tokens,
+                &palette,
+                &state,
+                &launcher,
+                &session,
+                Instant::now(),
+            )?;
+        }
+        let bell = screen.bar_state.inbox.map(|r| r.center());
+        let click = |(x, y): (f32, f32)| {
+            let hit = screen.hit_at(x, y, |k| matches!(k, crate::ui::HitKind::Click(_)));
+            hit.map(|h| h.kind.clone())
+        };
+        assert_eq!(
+            bell.and_then(click),
+            Some(crate::ui::HitKind::Click(
+                crate::actions::Action::ToggleInbox
+            )),
+            "{name}"
+        );
+        let image = screen.surface.pixels(&gpu)?;
+        std::fs::write(folder.join(format!("bar-inbox-{name}.bgra")), &image.bgra)?;
+    }
+    Ok(())
+}
+
 /// The Control Center and the Notification Center, in every appearance and
 /// their main states, written as `panels-*.bgra`.
 #[test]

@@ -320,6 +320,11 @@ impl DesktopLayer {
         }
     }
 
+    /// Whether a click now would be the desktop's, not an application's.
+    pub fn takes_mouse(&self) -> bool {
+        !self.transparent
+    }
+
     /// Lets the window take the keyboard while a note is being written.
     pub fn set_activatable(&mut self, activatable: bool) {
         if self.activatable != activatable {

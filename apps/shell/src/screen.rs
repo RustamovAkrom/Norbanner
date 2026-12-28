@@ -124,6 +124,43 @@ fn hole(w: f32, h: f32, side: Side, bar: f32, border: f32) -> Rect {
     )
 }
 
+/// How far past the screen the hole of a frame that does not show ends.
+const FAR: f32 = 4000.0;
+
+/// Between a panel and the screen's edge where there is no frame.
+const PANEL_GAP: f32 = 8.0;
+
+/// The middle of something `size` long as near to `along` as it can be
+/// without leaving [`start`, `end`].
+fn keep_within(start: f32, end: f32, along: f32, size: f32) -> f32 {
+    let (low, high) = (start + size / 2.0, end - size / 2.0);
+    if low > high {
+        (start + end) / 2.0
+    } else {
+        along.clamp(low, high)
+    }
+}
+
+/// A panel's shape without what is under the bar, which would show between
+/// the pieces of a bar with no frame. `None` while none of it is out.
+fn clear_of_bar(mut blob: Blob, bar: Side, inner: Rect) -> Option<Blob> {
+    let r = &mut blob.rect;
+    let (right, bottom) = (r.right(), r.bottom());
+    match bar {
+        Side::Left => {
+            r.x = r.x.max(inner.x);
+            r.w = right - r.x;
+        }
+        Side::Top => {
+            r.y = r.y.max(inner.y);
+            r.h = bottom - r.y;
+        }
+        Side::Right => r.w = right.min(inner.right()) - r.x,
+        Side::Bottom => r.h = bottom.min(inner.bottom()) - r.y,
+    }
+    (r.w >= 1.0 && r.h >= 1.0).then_some(blob)
+}
+
 /// Whether Windows has `hwnd` somewhere other than `rect`: it moves and
 /// resizes windows by itself as displays come, go, sleep or change scale.
 pub(crate) fn out_of_place(hwnd: HWND, rect: RECT) -> bool {
@@ -356,6 +393,8 @@ pub struct Screen {
     pub bluetooth: Drawer,
     /// The battery panel beside the bar's battery icon.
     pub battery: Drawer,
+    /// The notification centre beside the bar's bell.
+    pub inbox: Drawer,
     /// The keyboard languages beside the bar's indicator.
     pub keyboard: Drawer,
     /// Until when that bubble stays with the pointer elsewhere.
@@ -400,9 +439,13 @@ pub struct Screen {
     /// The app the pointer rests on, and since when, before its windows' card.
     pub preview_dwell: Option<(String, Instant)>,
     pub top_shared: bool,
+    /// Whether another monitor continues below.
+    pub bottom_shared: bool,
     /// The bar's width while it slides in and out (non-persistent bar).
     bar_width: Anim,
     pub bar_hovered: bool,
+    /// When the pointer left a bar that hides, until it goes.
+    pub bar_left: Option<Instant>,
     /// Stable id of the monitor (device interface path), for `bar.monitors`.
     pub monitor_id: String,
     /// Whether Windows reports this as its main monitor.
@@ -454,6 +497,7 @@ pub struct Placements {
     pub wifi: Placement,
     pub bluetooth: Placement,
     pub battery: Placement,
+    pub inbox: Placement,
     pub keyboard: Placement,
     pub windows: Placement,
     pub folder: Placement,
@@ -471,10 +515,10 @@ pub struct Placements {
     pub lyrics_open: Rect,
     pub strip_open: Option<Rect>,
     pub bar_width: f32,
+    /// The screen without the bar and the frame: where the windows are.
+    pub inner: Rect,
     pub border: f32,
     pub size: (f32, f32),
-    /// The live inner edge of Norbanner's frame; drawers attach to this shape.
-    pub inner: Rect,
 }
 
 /// Places a floating panel in the shared SDF scene while it slides in/out.
@@ -645,6 +689,7 @@ impl Screen {
             wifi: Drawer::default(),
             bluetooth: Drawer::default(),
             battery: Drawer::default(),
+            inbox: Drawer::default(),
             keyboard: Drawer::default(),
             keyboard_until: None,
             lyrics: Drawer::default(),
@@ -672,8 +717,10 @@ impl Screen {
             tab_dwell: None,
             preview_dwell: None,
             top_shared: false,
+            bottom_shared: false,
             bar_width: Anim::new(-1.0),
             bar_hovered: false,
+            bar_left: None,
             monitor_id: String::new(),
             primary: false,
             show_bar: true,
@@ -767,6 +814,7 @@ impl Screen {
             self.wifi.set(false, anim_scale, now);
             self.bluetooth.set(false, anim_scale, now);
             self.battery.set(false, anim_scale, now);
+            self.inbox.set(false, anim_scale, now);
             self.keyboard.set(false, anim_scale, now);
             self.keyboard_until = None;
             self.windows.set(false, anim_scale, now);
@@ -798,6 +846,7 @@ impl Screen {
             &self.wifi,
             &self.bluetooth,
             &self.battery,
+            &self.inbox,
             &self.keyboard,
             &self.windows,
             &self.folder,
@@ -830,6 +879,7 @@ impl Screen {
             || self.wifi.animating(now)
             || self.bluetooth.animating(now)
             || self.battery.animating(now)
+            || self.inbox.animating(now)
             || self.keyboard.animating(now)
             || self.windows.animating(now)
             || self.folder.animating(now)
@@ -927,7 +977,11 @@ impl Screen {
         let (w, h) = self.logical_size();
         let fs = self.fullscreen.value(now).clamp(0.0, 1.0);
         let whole = |depth: f32| edge_px(depth, self.scale) as f32 / self.scale;
-        let border = whole(config.border.thickness * (1.0 - fs));
+        // A bar with a look of its own goes without the frame: the panels stand
+        // beside it instead of growing out of it.
+        let frameless = config.bar.frameless();
+        let frame = config.frame_depth();
+        let border = whole(frame * (1.0 - fs));
         if !self.show_bar {
             // No bar on this monitor: the hole closes to the frame alone
             // and none of the bar's old hit areas outlive it.
@@ -938,13 +992,13 @@ impl Screen {
         let bar_target = if self.show_bar && (config.bar.persistent || self.bar_hovered) {
             full_bar
         } else {
-            config.border.thickness
+            frame
         } * (1.0 - fs);
         if self.bar_width.target() < 0.0 || !self.show_bar {
             self.bar_width.snap(bar_target);
         } else {
             let curve = if bar_target > self.bar_width.target() {
-                Curve::ExpressiveDefaultSpatial
+                Curve::ExpressiveSlowEffects
             } else {
                 Curve::Emphasized
             };
@@ -964,9 +1018,24 @@ impl Screen {
         };
         // Keeps a bubble of `size` at `along` inside the frame, hugging the
         // hole's edges.
-        let hug_along = |along: f32, size: f32| match bar_edge {
-            Edge::Left | Edge::Right => hug_edges(inner, along, size, radius),
-            Edge::Top | Edge::Bottom => hug_range(inner.x, inner.right(), along, size, radius),
+        let hug_along = |along: f32, size: f32| {
+            let (start, end) = match bar_edge {
+                Edge::Left | Edge::Right => (inner.y, inner.bottom()),
+                Edge::Top | Edge::Bottom => (inner.x, inner.right()),
+            };
+            if frameless {
+                // With no frame to hug, clear of the screen's edges.
+                keep_within(start + PANEL_GAP, end - PANEL_GAP, along, size)
+            } else {
+                hug_range(start, end, along, size, radius)
+            }
+        };
+        let melt = |placement: Placement, inner: Rect| {
+            if frameless {
+                placement
+            } else {
+                melt_into_frame(placement, inner)
+            }
         };
         let along_of = |r: Rect| match bar_edge {
             Edge::Left | Edge::Right => r.center().1,
@@ -1003,7 +1072,7 @@ impl Screen {
             Some(button) => {
                 let along = hug(button, across(sh, sw));
                 (
-                    melt_into_frame(
+                    melt(
                         place(inner, bar_edge, along, sw, sh, session_p, radius, k),
                         inner,
                     ),
@@ -1125,9 +1194,10 @@ impl Screen {
                     .and_then(|k| config.bar.folders.get(k))
                     .map_or(0, |f| f.apps.len());
                 let (fw, fh) = crate::modules::folder::size(ctx, apps);
-                let along = anchor - ctx.t.bar_inner * 0.4 + across(fh, fw) / 2.0;
+                // Centred on its tile.
+                let along = hug_along(anchor, across(fh, fw));
                 let out = place(inner, bar_edge, along, fw, fh, progress, radius, k);
-                (out, None)
+                (melt(out, inner), None)
             }
         };
         let corners = crate::modules::floating_panels::regions(
@@ -1217,7 +1287,7 @@ impl Screen {
                     self.bar_state.tray.map_or(center_along, along_of),
                     across(th, tw),
                 );
-                melt_into_frame(
+                melt(
                     place(
                         inner,
                         bar_edge,
@@ -1240,7 +1310,7 @@ impl Screen {
                         .map_or(center_along, along_of),
                     across(fh, fw),
                 );
-                melt_into_frame(
+                melt(
                     place(
                         inner,
                         bar_edge,
@@ -1263,7 +1333,7 @@ impl Screen {
                         .map_or(center_along, along_of),
                     across(bh, bw),
                 );
-                melt_into_frame(
+                melt(
                     place(
                         inner,
                         bar_edge,
@@ -1283,7 +1353,7 @@ impl Screen {
                     self.bar_state.battery.map_or(center_along, along_of),
                     across(bh, bw),
                 );
-                melt_into_frame(
+                melt(
                     place(
                         inner,
                         bar_edge,
@@ -1297,13 +1367,33 @@ impl Screen {
                     inner,
                 )
             },
+            inbox: {
+                let (bw, bh) = crate::modules::inbox::size(ctx);
+                let along = hug_along(
+                    self.bar_state.inbox.map_or(center_along, along_of),
+                    across(bh, bw),
+                );
+                melt(
+                    place(
+                        inner,
+                        bar_edge,
+                        along,
+                        bw,
+                        bh,
+                        self.inbox.progress(now),
+                        radius,
+                        k,
+                    ),
+                    inner,
+                )
+            },
             keyboard: {
                 let (kw, kh) = crate::modules::keyboard::size(ctx);
                 let along = hug_along(
                     self.bar_state.keyboard.map_or(center_along, along_of),
                     across(kh, kw),
                 );
-                melt_into_frame(
+                melt(
                     place(
                         inner,
                         bar_edge,
@@ -1331,32 +1421,25 @@ impl Screen {
             windows: {
                 let app = self.window_app.as_ref().map(|(_, app)| app);
                 let (ww, wh) = window_list::size(ctx, app);
-                let along = match bar_edge {
-                    Edge::Left | Edge::Right => {
-                        self.window_app
-                            .as_ref()
-                            .map_or(center_along, |(r, _)| r.center().1)
-                            - ctx.t.bar_inner * 0.4
-                            + wh / 2.0
-                    }
-                    // The panel's near edge lines up with the tile.
-                    Edge::Top | Edge::Bottom => {
-                        self.window_app
-                            .as_ref()
-                            .map_or(center_along, |(r, _)| r.center().0)
-                            - ctx.t.bar_inner * 0.4
-                            + ww / 2.0
-                    }
-                };
-                place(
+                // Centred on the app's tile.
+                let along = hug_along(
+                    self.window_app
+                        .as_ref()
+                        .map_or(center_along, |(r, _)| along_of(*r)),
+                    across(wh, ww),
+                );
+                melt(
+                    place(
+                        inner,
+                        bar_edge,
+                        along,
+                        ww,
+                        wh,
+                        self.windows.progress(now),
+                        radius,
+                        k,
+                    ),
                     inner,
-                    bar_edge,
-                    along,
-                    ww,
-                    wh,
-                    self.windows.progress(now),
-                    radius,
-                    k,
                 )
             },
             folder: folder_place,
@@ -1408,10 +1491,34 @@ impl Screen {
             },
             strip_open,
             bar_width: bar_w,
+            inner,
             border,
             size: (w, h),
-            inner,
         };
+        if frameless {
+            let p = &mut self.placements;
+            for placement in [
+                &mut p.dashboard,
+                &mut p.launcher,
+                &mut p.session,
+                &mut p.osd,
+                &mut p.mixer,
+                &mut p.lyrics,
+                &mut p.tray,
+                &mut p.update,
+                &mut p.wifi,
+                &mut p.bluetooth,
+                &mut p.battery,
+                &mut p.inbox,
+                &mut p.keyboard,
+                &mut p.windows,
+                &mut p.folder,
+            ] {
+                placement.blob = placement
+                    .blob
+                    .and_then(|blob| clear_of_bar(blob, config.bar.side, inner));
+            }
+        }
         let blobs: Vec<Blob> = [
             self.placements.dashboard,
             self.placements.launcher,
@@ -1424,6 +1531,7 @@ impl Screen {
             self.placements.wifi,
             self.placements.bluetooth,
             self.placements.battery,
+            self.placements.inbox,
             self.placements.keyboard,
             self.placements.windows,
             self.placements.folder,
@@ -1436,8 +1544,18 @@ impl Screen {
         .collect();
         self.scene = Scene {
             screen: Rect::new(0.0, 0.0, w, h),
-            inner,
-            inner_radius: config.border.rounding * (1.0 - fs),
+            // Without a frame its hole is far past the screen on every side,
+            // so neither it nor its edge, shadow or light ever shows.
+            inner: if frameless {
+                Rect::new(0.0, 0.0, w, h).inset(-FAR)
+            } else {
+                inner
+            },
+            inner_radius: if frameless {
+                0.0
+            } else {
+                config.border.rounding * (1.0 - fs)
+            },
             smoothing: k,
             blobs,
         };
@@ -1592,6 +1710,7 @@ impl Screen {
         let mut blob_scene = blob_scene;
         if let Some(light) = crate::modules::neon::light(config, state, now)
             && self.scene.inner.w > 0.0
+            && !(config.bar.frameless() && self.scene.blobs.is_empty())
         {
             // It goes with the frame, which a full-screen app has none of.
             blob_scene.neon = light.colour.fade(1.0 - fs);
@@ -1604,7 +1723,7 @@ impl Screen {
         // The main monitor sits at the virtual screen's origin.
         let primary = self.rect.left == 0 && self.rect.top == 0;
         // The area inside the frame, in logical pixels.
-        let scene_inner = self.scene.inner;
+        let scene_inner = placements.inner;
         let dash_tokens = dashboard_tokens(config, self.scale, scene_inner, state);
         let bar_tokens = Tokens::for_bar(config, self.scale);
         let pointer = self.pointer;
@@ -1650,14 +1769,14 @@ impl Screen {
                 Side::Top => Rect::new(0.0, 0.0, w, placements.bar_width),
                 Side::Bottom => Rect::new(0.0, h - placements.bar_width, w, placements.bar_width),
             };
-            if show_bar && placements.bar_width > config.border.thickness + 1.0 {
+            if show_bar && placements.bar_width > config.frame_depth() + 1.0 {
                 let full = bar::width(
                     bar_tokens.bar_inner,
-                    config.border.thickness,
+                    config.frame_depth(),
                     bar_tokens.padding.small,
                 );
-                let reveal = ((placements.bar_width - config.border.thickness)
-                    / (full - config.border.thickness).max(1.0))
+                let reveal = ((placements.bar_width - config.frame_depth())
+                    / (full - config.frame_depth()).max(1.0))
                 .clamp(0.0, 1.0);
                 ui.p.clip(bar_rect);
                 let full_rect = match config.bar.side {
@@ -1683,6 +1802,10 @@ impl Screen {
                 bar::draw(&mut bar_ui, full_rect, bar_state, monitor);
                 ui.p.opacity = before;
                 ui.p.unclip();
+            } else {
+                // Away: nothing of it is there to point at.
+                bar_state.app_tiles.clear();
+                bar_state.folder_tiles.clear();
             }
             // An app held over the bar: the bar lights up where it lands.
             if show_bar && drop_hint == Some(BarDrop::Pins) {
@@ -1752,6 +1875,7 @@ impl Screen {
             drawer(&mut ui, &placements.wifi, wifi::draw);
             drawer(&mut ui, &placements.bluetooth, bluetooth::draw);
             drawer(&mut ui, &placements.battery, battery::draw);
+            drawer(&mut ui, &placements.inbox, crate::modules::inbox::draw);
             drawer(
                 &mut ui,
                 &placements.keyboard,
@@ -1851,7 +1975,7 @@ impl Screen {
             || state
                 .plug
                 .is_some_and(|(_, at)| at.elapsed() < battery::PLUG_SHOWN * 2)
-            || p.bar_width <= config.border.thickness + 1.0;
+            || p.bar_width <= config.frame_depth() + 1.0;
         if busy {
             return Vec::new();
         }
@@ -1860,7 +1984,7 @@ impl Screen {
         let s = self.scale;
         // How far from the hole's edge the light reaches, to both sides.
         let clear = scene.liquid.as_ref().is_some_and(|l| l.clear);
-        let light = if scene.neon.a <= 0.0 {
+        let light = if scene.neon.a <= 0.0 || config.bar.frameless() {
             None
         } else if clear {
             Some(scene.neon_width / s + 2.0)
@@ -1872,7 +1996,7 @@ impl Screen {
                     * 5.5,
             )
         };
-        let inner = self.scene.inner;
+        let inner = self.placements.inner;
         let bar = p.bar_width.ceil();
         let side = config.bar.side;
         // Each edge's strip, the round corners included.
@@ -1945,6 +2069,7 @@ impl Screen {
             &p.wifi,
             &p.bluetooth,
             &p.battery,
+            &p.inbox,
             &p.windows,
             &p.folder,
             &p.keyboard,
@@ -1971,7 +2096,7 @@ impl Screen {
         if self.see_live.is_none() {
             return Vec::new();
         }
-        let inner = self.scene.inner;
+        let inner = self.placements.inner;
         self.open_panels()
             .filter_map(|p| p.blob)
             .filter_map(|blob| {
@@ -1989,7 +2114,7 @@ impl Screen {
     /// Where a panel that is still coming out of the frame ends up, in screen
     /// pixels.
     fn settled(&self, panel: Rect) -> RECT {
-        let inner = self.scene.inner;
+        let inner = self.placements.inner;
         let (w, h) = (panel.w.min(inner.w), panel.h.min(inner.h));
         let x = panel.x.clamp(inner.x, (inner.right() - w).max(inner.x));
         let y = panel.y.clamp(inner.y, (inner.bottom() - h).max(inner.y));
@@ -2036,13 +2161,6 @@ fn card_layer(config: &Config, palette: &Palette, backdrop: bool, glass: bool) -
     } else {
         palette.surface_container
     }
-}
-
-/// Keeps a side bubble of height `h` centred at `along` inside the frame
-/// vertically; near the top or bottom it goes all the way, to melt into that
-/// edge.
-fn hug_edges(inner: Rect, along: f32, h: f32, radius: f32) -> f32 {
-    hug_range(inner.y, inner.bottom(), along, h, radius)
 }
 
 /// `along` kept inside [`start`, `end`] with room for `size`, melting into an

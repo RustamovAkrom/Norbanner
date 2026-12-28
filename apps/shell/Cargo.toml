@@ -15,6 +15,7 @@ winresource = "0.1"
 anyhow.workspace = true
 norbanner-config.workspace = true
 norbanner-core.workspace = true
+norbanner-mascot.workspace = true
 norbanner-shell.workspace = true
 norbanner-theme.workspace = true
 serde.workspace = true

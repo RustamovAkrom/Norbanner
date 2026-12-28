@@ -38,6 +38,7 @@ liquid.
 | `crates/norbanner-core` | Motion (M3 easing curves, `Anim`), geometry, the SDF, fuzzy search, calculator, calendar grids | No — unit-tested anywhere |
 | `crates/norbanner-theme` | Material You: source colour → full M3 scheme (`material-colors`) | No |
 | `crates/norbanner-config` | `shell.json`: schema, defaults, sanitising, locked atomic writes, JSON patches | No |
+| `crates/norbanner-mascot` | The desktop's mascot: her pieces (`art/mascot.bin`, out of `scripts/mascot`), skeleton, poses and behaviour; gives the shell meshes to draw | No |
 | `crates/norbanner-shell` | Windows services: windows/apps, audio, network, battery, virtual desktops, session actions, work area, taskbar takeover, wallpaper, DDC/CI brightness, IPC | Yes |
 | `apps/shell` (`norbanner.exe`) | The shell itself | Yes |
 | `apps/settings` (`norbanner-settings.exe`) | Tauri + React settings app, styled after Caelestia's *Nexus* | Yes |

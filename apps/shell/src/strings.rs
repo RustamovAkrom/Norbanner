@@ -2417,6 +2417,74 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ["Performance", "Rendimiento", "Perf.", "Desempenho"],
     ),
     (
+        "inbox_title",
+        [
+            "Notifications",
+            "Notificaciones",
+            "Notifications",
+            "Notificações",
+        ],
+    ),
+    (
+        "inbox_clear",
+        ["Clear all", "Borrar todo", "Tout effacer", "Limpar tudo"],
+    ),
+    (
+        "inbox_empty",
+        [
+            "Nothing new",
+            "No hay avisos",
+            "Rien de nouveau",
+            "Nenhum aviso",
+        ],
+    ),
+    (
+        "inbox_windows",
+        [
+            "Windows notifications",
+            "Notificaciones de Windows",
+            "Notifications de Windows",
+            "Notificações do Windows",
+        ],
+    ),
+    ("inbox_now", ["now", "ahora", "maintenant", "agora"]),
+    (
+        "inbox_update",
+        [
+            "A new version is ready to install",
+            "Hay una versión nueva para instalar",
+            "Une nouvelle version est prête à installer",
+            "Há uma nova versão para instalar",
+        ],
+    ),
+    (
+        "inbox_updated",
+        [
+            "Norbanner was updated",
+            "Norbanner se actualizó",
+            "Norbanner a été mis à jour",
+            "O Norbanner foi atualizado",
+        ],
+    ),
+    (
+        "battery_low",
+        [
+            "Low battery",
+            "Batería baja",
+            "Batterie faible",
+            "Bateria fraca",
+        ],
+    ),
+    (
+        "battery_low_body",
+        [
+            "Plug in the charger soon.",
+            "Conecta pronto el cargador.",
+            "Branchez bientôt le chargeur.",
+            "Conecte o carregador em breve.",
+        ],
+    ),
+    (
         "battery_saver_off",
         [
             "Energy saver off",
@@ -2742,6 +2810,76 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("w_date", ["Date", "Fecha", "Date", "Data"]),
     ("w_text", ["Text", "Texto", "Texte", "Texto"]),
+    ("w_mascot", ["Mascot", "Mascota", "Mascotte", "Mascote"]),
+    ("shirt", ["Uniform", "Uniforme", "Uniforme", "Uniforme"]),
+    ("jacket", ["Jacket", "Chaqueta", "Veste", "Jaqueta"]),
+    (
+        "border",
+        [
+            "Sticker edge",
+            "Borde de pegatina",
+            "Bord d’autocollant",
+            "Borda de adesivo",
+        ],
+    ),
+    ("hair", ["Hair", "Pelo", "Cheveux", "Cabelo"]),
+    ("hair_clips", ["Clips", "Ganchos", "Barrettes", "Presilhas"]),
+    ("hair_brooch", ["Brooch", "Broche", "Broche", "Broche"]),
+    ("hair_band", ["Headband", "Diadema", "Serre-tête", "Tiara"]),
+    ("hair_bow", ["Bow", "Moño", "Nœud", "Laço"]),
+    ("hair_fin", ["Fin", "Aleta", "Aileron", "Barbatana"]),
+    ("hair_bare", ["Nothing", "Nada", "Rien", "Nada"]),
+    (
+        "mascot_ask",
+        [
+            "Ask her to…",
+            "Pedirle que…",
+            "Lui demander de…",
+            "Pedir para ela…",
+        ],
+    ),
+    ("ask_wave", ["Wave", "Salude", "Saluer", "Acenar"]),
+    ("ask_dance", ["Dance", "Baile", "Danser", "Dançar"]),
+    ("ask_sing", ["Sing", "Cante", "Chanter", "Cantar"]),
+    (
+        "ask_spin",
+        ["Spin around", "Dé una vuelta", "Tourner", "Dar uma volta"],
+    ),
+    ("ask_jump", ["Jump", "Salte", "Sauter", "Pular"]),
+    (
+        "ask_stretch",
+        ["Stretch", "Se estire", "S’étirer", "Se espreguiçar"],
+    ),
+    (
+        "ask_walk",
+        ["Take a walk", "Dé un paseo", "Se promener", "Passear"],
+    ),
+    (
+        "ask_love",
+        [
+            "Send some love",
+            "Mande cariño",
+            "Envoyer de l’amour",
+            "Mandar carinho",
+        ],
+    ),
+    (
+        "ask_sit",
+        ["Sit down", "Se siente", "S’asseoir", "Se sentar"],
+    ),
+    (
+        "ask_sleep",
+        ["Go to sleep", "Se duerma", "Dormir", "Dormir"],
+    ),
+    (
+        "mascot_kept",
+        [
+            "Kept on the shelf",
+            "Guardado en la estantería",
+            "Gardé sur l’étagère",
+            "Guardado na estante",
+        ],
+    ),
     (
         "text_write",
         [
