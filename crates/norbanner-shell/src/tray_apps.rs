@@ -40,6 +40,9 @@ use windows::{
 /// How long an app gets to close itself before it is ended.
 const GRACE: Duration = Duration::from_secs(2);
 
+/// How long an ended process gets to be gone.
+const ENDING: Duration = Duration::from_secs(5);
+
 /// Closes the program at `path` for good: asks each of its windows (hidden
 /// ones too, where tray apps keep theirs) to close, so that it can save what
 /// it has, and ends whatever is still running after a moment, as Task
@@ -92,13 +95,14 @@ pub fn quit(path: &str) -> bool {
         let end = Instant::now() + GRACE;
         for process in open {
             let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
-            if WaitForSingleObject(process, left) != WAIT_OBJECT_0
-                && let Err(error) = TerminateProcess(process, 0)
-                // It may have closed just now.
-                && WaitForSingleObject(process, 500) != WAIT_OBJECT_0
-            {
-                all = false;
-                crate::log::line(&format!("tray: cannot end {path}: {error}"));
+            if WaitForSingleObject(process, left) != WAIT_OBJECT_0 {
+                let ended = TerminateProcess(process, 0);
+                // Ending takes a moment (and it may have closed just now):
+                // only once it is over is nothing left.
+                if WaitForSingleObject(process, ENDING.as_millis() as u32) != WAIT_OBJECT_0 {
+                    all = false;
+                    crate::log::line(&format!("tray: cannot end {path}: {ended:?}"));
+                }
             }
             let _ = CloseHandle(process);
         }
@@ -492,7 +496,9 @@ mod tests {
         child.wait()?;
         let left = running(&tool) || running(&helper);
         let _ = fs::remove_dir_all(folder);
-        assert!(began && ended && !left);
+        assert!(began, "the program and its helper did not start");
+        assert!(ended, "quit could not end them");
+        assert!(!left, "one of them is still running");
         Ok(())
     }
 
