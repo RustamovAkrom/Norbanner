@@ -825,7 +825,7 @@ fn workspaces_height(ui: &Ui, apps: &Apps, fit: Fit) -> f32 {
     // that do not fit.
     let more =
         apps.iter().any(|list| list.len() > fit.max_tiles) && ui.config.bar.workspaces.show_windows;
-    let folders = folders_length(ui, more);
+    let folders = folders_length(ui, more) + tiles_length(ui);
     if groups.is_empty() {
         return folders + t.padding.small * 2.0;
     }
@@ -840,6 +840,15 @@ fn workspaces_height(ui: &Ui, apps: &Apps, fit: Fit) -> f32 {
 fn folders_length(ui: &Ui, more: bool) -> f32 {
     let n = ui.config.bar.folders.len() + 1 + usize::from(more);
     n as f32 * (ui.t.bar_tile + 2.0) - 2.0
+}
+
+/// What the tiling manager's workspaces take along the bar, with the space
+/// after them.
+fn tiles_length(ui: &Ui) -> f32 {
+    match ui.state.tiles.len() {
+        0 => 0.0,
+        n => n as f32 * (ui.t.bar_tile + 2.0) - 2.0 + group_gap(ui.t),
+    }
 }
 
 /// Space between two workspaces' apps, with a divider in it.
@@ -881,6 +890,34 @@ fn workspaces(
     let mut tiles: Vec<(usize, Rect, DesktopApp)> = Vec::new();
     let mut pos = start + t.padding.small;
     let mut first = true;
+    // A tiling manager's workspaces lead, each a numbered square.
+    for (i, workspace) in ui.state.tiles.clone().iter().enumerate() {
+        let tile = match along {
+            Along::Vertical => Rect::new(cx - side / 2.0, pos, side, side),
+            Along::Horizontal => Rect::new(pos, cy - side / 2.0, side, side),
+        };
+        if workspace.focused {
+            ui.p.rect(tile, side * 0.24, pal.primary);
+        } else if workspace.shown {
+            ui.p.rect(tile, side * 0.24, pal.primary.with_alpha(0.22));
+        }
+        ui.button(tile, side * 0.24, pal.on_surface, Action::TileWorkspace(i));
+        ui.p.text(
+            &workspace.label,
+            tile,
+            TextStyle::new(t.font.smaller).weight(700.0).center(),
+            if workspace.focused {
+                pal.on_primary
+            } else {
+                pal.on_surface
+            },
+        );
+        pos += side + 2.0;
+        first = false;
+    }
+    if !first {
+        pos -= 2.0;
+    }
     for i in visible_desktops(apps) {
         let shown = apps_shown(ui, apps, i, fit);
         if shown == 0 {

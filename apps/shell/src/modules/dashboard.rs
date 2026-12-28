@@ -1457,7 +1457,22 @@ fn media_page(ui: &mut Ui, area: Rect) {
         let previous = view.previous.and_then(|i| view.lines.get(i));
         let line_h = t.font.normal * 2.0;
         let center_y = lyric_inner.y + lyric_inner.h * 0.42;
+        let can_seek = track.is_some_and(|track| track.can_seek);
         if let Some(previous) = previous.filter(|line| !line.text.is_empty()) {
+            if let Some(index) = view.previous.filter(|_| can_seek) {
+                let row = Rect::new(
+                    lyric_inner.x,
+                    center_y - line_h * 1.15,
+                    lyric_inner.w,
+                    line_h,
+                );
+                ui.button(
+                    row,
+                    t.rounding.small,
+                    pal.on_surface,
+                    Action::SeekLyric(index),
+                );
+            }
             ui.p.text(
                 &previous.text,
                 Rect::new(
@@ -1485,6 +1500,20 @@ fn media_page(ui: &mut Ui, area: Rect) {
                 .and_then(|i| view.lines.get(i + 1))
                 .filter(|line| !line.text.is_empty())
             {
+                if let Some(index) = view.current.filter(|_| can_seek) {
+                    let row = Rect::new(
+                        lyric_inner.x,
+                        center_y + line_h * 1.7,
+                        lyric_inner.w,
+                        line_h,
+                    );
+                    ui.button(
+                        row,
+                        t.rounding.small,
+                        pal.on_surface,
+                        Action::SeekLyric(index + 1),
+                    );
+                }
                 ui.p.text(
                     &next.text,
                     Rect::new(

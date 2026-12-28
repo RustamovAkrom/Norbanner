@@ -197,6 +197,8 @@ static CONFIG_CHANGED: AtomicU32 = AtomicU32::new(0);
 
 /// Results from background workers.
 enum Work {
+    /// GlazeWM's workspaces changed.
+    Tiles(Vec<norbanner_shell::glazewm_ipc::Workspace>),
     Theme(u64, u32),
     /// Every app, the ids of those pinned to Windows' taskbar, and how
     /// much Windows has seen each used.
@@ -1488,6 +1490,14 @@ impl App {
             .context("could not create the control window")?
         };
         let (work_tx, work_rx) = mpsc::channel();
+        {
+            let (work, window) = (work_tx.clone(), control.0 as isize);
+            norbanner_shell::glazewm_ipc::watch(move |list| {
+                if work.send(Work::Tiles(list)).is_ok() {
+                    wake(window);
+                }
+            });
+        }
         let tokens = Tokens::new(&config);
         let mut app = Self {
             gpu,
@@ -2351,9 +2361,33 @@ impl App {
         }
     }
 
+    /// Takes the song to where a lyric line is shown, the user's timing
+    /// correction and the lead counted.
+    fn seek_lyric(&mut self, index: usize) {
+        let (Some(watch), Some(track), Some(view)) =
+            (&self.media, &self.state.media, &self.state.lyrics)
+        else {
+            return;
+        };
+        let (Some(line), Some(timeline)) = (view.lines.get(index), track.timeline) else {
+            return;
+        };
+        let shift = Duration::from_millis(view.offset_ms.unsigned_abs().into());
+        let at = line.at.saturating_sub(LYRICS_LEAD);
+        let at = if view.offset_ms >= 0 {
+            at.saturating_sub(shift)
+        } else {
+            at + shift
+        };
+        if !timeline.duration.is_zero() {
+            watch.seek(track, at.as_secs_f32() / timeline.duration.as_secs_f32());
+        }
+    }
+
     fn refresh_all(&mut self) {
         self.state.clock = Clock::now();
         self.state.battery = system::battery();
+        self.state.power_mode = norbanner_shell::power::power_mode();
         self.state.network = Some(norbanner_shell::status::network());
         self.state.bluetooth = self.bluetooth.as_ref().map(bluetooth::Monitor::is_on);
         self.state.volume = self.audio.as_mut().and_then(AudioWatch::volume);
@@ -6038,6 +6072,19 @@ impl App {
             Action::OpenVpnSettings => open_uri("ms-settings:network-vpn"),
             Action::OpenBluetoothSettings => open_uri("ms-settings:bluetooth"),
             Action::OpenSoundSettings => open_uri("ms-settings:sound"),
+            Action::PowerMode(mode) => {
+                if !norbanner_shell::power::set_power_mode(mode) {
+                    norbanner_shell::log::line("Windows refused the power mode");
+                }
+                self.state.power_mode = norbanner_shell::power::power_mode();
+                self.mark_all_dirty();
+            }
+            Action::SeekLyric(index) => self.seek_lyric(index),
+            Action::TileWorkspace(index) => {
+                if let Some(workspace) = self.state.tiles.get(index) {
+                    norbanner_shell::glazewm_ipc::focus(&workspace.name);
+                }
+            }
             Action::OpenPowerSettings => {
                 self.close_battery();
                 open_uri("ms-settings:powersleep");
@@ -8357,6 +8404,10 @@ impl App {
                     view.report = Some(report);
                     self.mark_all_dirty();
                 }
+                Work::Tiles(list) => {
+                    self.state.tiles = list;
+                    self.mark_all_dirty();
+                }
                 Work::BluetoothDone(id, ok, problem) => {
                     let view = &mut self.state.bt_panel;
                     view.busy = None;
@@ -8786,6 +8837,7 @@ impl App {
                 self.system_notice(kind, &title, strings::word("notice_battery_body"));
             }
             self.state.battery = battery;
+            self.state.power_mode = norbanner_shell::power::power_mode();
             self.mark_all_dirty();
         }
         // The pages that show live figures.

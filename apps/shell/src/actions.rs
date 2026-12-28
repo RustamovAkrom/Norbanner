@@ -206,6 +206,12 @@ pub enum Action {
     OpenBluetoothSettings,
     OpenSoundSettings,
     OpenPowerSettings,
+    /// Windows' power mode, from the battery popout.
+    PowerMode(norbanner_shell::power::PowerMode),
+    /// Jumps the playing song to a line of its lyrics.
+    SeekLyric(usize),
+    /// A tiling window manager's workspace, by its place in the list.
+    TileWorkspace(usize),
     OpenDateSettings,
     OpenSettings,
     /// Opens Windows' Task Manager.

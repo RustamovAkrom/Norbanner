@@ -449,6 +449,50 @@ impl Drop for BrightnessWatch {
     }
 }
 
+/// Windows' power mode, as its battery settings offer it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerMode {
+    Saver,
+    Balanced,
+    Performance,
+}
+
+impl PowerMode {
+    pub const ALL: [Self; 3] = [Self::Saver, Self::Balanced, Self::Performance];
+
+    fn scheme(self) -> GUID {
+        GUID::from_u128(match self {
+            Self::Saver => 0x961c_c777_2547_4f9d_8174_7d86_181b_8a7a,
+            Self::Balanced => 0,
+            Self::Performance => 0xded5_74b5_45a0_4f42_8737_4634_5c09_c238,
+        })
+    }
+}
+
+// Exported by powrprof.dll; Windows' metadata does not list them.
+#[link(name = "powrprof.dll", kind = "raw-dylib", modifiers = "+verbatim")]
+unsafe extern "system" {
+    fn PowerGetEffectiveOverlayScheme(scheme: *mut GUID) -> u32;
+    fn PowerSetActiveOverlayScheme(scheme: GUID) -> u32;
+}
+
+/// The mode in use; `None` when Windows runs a plan without modes.
+#[must_use]
+pub fn power_mode() -> Option<PowerMode> {
+    let mut scheme = GUID::zeroed();
+    // SAFETY: Writes one GUID.
+    if unsafe { PowerGetEffectiveOverlayScheme(&mut scheme) } != 0 {
+        return None;
+    }
+    PowerMode::ALL.into_iter().find(|m| m.scheme() == scheme)
+}
+
+/// Switches the mode, as the slider in Settings does (no elevation).
+pub fn set_power_mode(mode: PowerMode) -> bool {
+    // SAFETY: Takes the GUID by value.
+    unsafe { PowerSetActiveOverlayScheme(mode.scheme()) == 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

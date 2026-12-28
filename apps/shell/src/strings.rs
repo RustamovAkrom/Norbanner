@@ -2407,6 +2407,15 @@ const WORDS: &[(&str, [&str; 4])] = &[
             "Economia de energia",
         ],
     ),
+    ("power_saver_mode", ["Saver", "Ahorro", "Éco", "Economia"]),
+    (
+        "power_balanced",
+        ["Balanced", "Equilibrado", "Équilibré", "Equilibrado"],
+    ),
+    (
+        "power_performance",
+        ["Performance", "Rendimiento", "Perf.", "Desempenho"],
+    ),
     (
         "battery_saver_off",
         [

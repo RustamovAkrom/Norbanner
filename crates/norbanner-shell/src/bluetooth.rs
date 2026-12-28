@@ -68,6 +68,8 @@ pub struct Device {
     /// The physical device it belongs to (shared by its classic and LE
     /// halves and its audio endpoints).
     pub container: Option<GUID>,
+    /// Its charge in percent, when Windows knows it.
+    pub battery: Option<u8>,
 }
 
 impl Device {
@@ -208,6 +210,7 @@ fn device_of(info: &DeviceInformation, paired: bool) -> Option<Device> {
         paired,
         connected: prop_bool(info, IS_CONNECTED).unwrap_or(false),
         container: prop_guid(info, CONTAINER),
+        battery: None,
     })
 }
 
@@ -260,6 +263,37 @@ pub fn set_radio_checked(on: bool) -> Result<bool, String> {
     Err("Bluetooth radio state did not change".to_string())
 }
 
+/// `DEVPKEY_Bluetooth_Battery`, kept on a device's driver nodes and not on
+/// the endpoint the list comes from.
+const BATTERY: &str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
+
+/// The charge of every Bluetooth device that reports one, by the physical
+/// device it is.
+fn batteries() -> Vec<(GUID, u8)> {
+    let keys: windows_collections::IIterable<HSTRING> = [BATTERY, "System.Devices.ContainerId"]
+        .into_iter()
+        .map(HSTRING::from)
+        .collect::<Vec<_>>()
+        .into();
+    let found = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(
+        &HSTRING::from("System.Devices.DeviceInstanceId:~<\"BTH\""),
+        &keys,
+        DeviceInformationKind::Device,
+    )
+    .and_then(|operation| operation.join());
+    let Ok(found) = found else {
+        return Vec::new();
+    };
+    (0..found.Size().unwrap_or(0))
+        .filter_map(|i| found.GetAt(i).ok())
+        .filter_map(|info| {
+            let percent = u8::try_from(prop_number(&info, BATTERY)?).ok()?;
+            let container = prop_guid(&info, "System.Devices.ContainerId")?;
+            (percent <= 100).then_some((container, percent))
+        })
+        .collect()
+}
+
 /// The paired devices, one per physical device.
 fn paired() -> Vec<Device> {
     // Paired devices come from Windows' records at once; the watcher stops
@@ -282,6 +316,13 @@ fn paired() -> Vec<Device> {
             continue;
         }
         devices.push(device);
+    }
+    let charges = batteries();
+    for device in &mut devices {
+        device.battery = charges
+            .iter()
+            .find(|(container, _)| device.container == Some(*container))
+            .map(|(_, percent)| *percent);
     }
     devices
 }

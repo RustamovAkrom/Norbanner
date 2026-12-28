@@ -6,6 +6,24 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.49]
+
+### English
+
+- **GlazeWM workspaces on the bar**: while it runs, its workspaces show as numbered squares; click one to go there.
+- **Power mode** in the battery popout: Saver, Balanced or Performance.
+- **Bluetooth devices show their charge**, when Windows knows it.
+- **Lyrics**: click the line before or after on the dashboard to jump there.
+- **GlazeWM without Zebar**: Plugins installs it without Zebar, and Norbanner takes Zebar and the room kept for it out of GlazeWM's default settings (your own values stay, the original is saved as `config.yaml.bak`).
+
+### Español
+
+- **Workspaces de GlazeWM en la barra**: mientras funciona aparecen como cuadros numerados; haz clic para ir.
+- **Modo de energía** en el panel de batería: Ahorro, Equilibrado o Rendimiento.
+- **Los dispositivos Bluetooth muestran su carga**, cuando Windows la conoce.
+- **Letras**: haz clic en la línea anterior o siguiente del panel para saltar allí.
+- **GlazeWM sin Zebar**: Complementos lo instala sin Zebar, y Norbanner quita Zebar y el hueco reservado para él de la configuración por defecto de GlazeWM (tus valores se respetan; el original se guarda como `config.yaml.bak`).
+
 ## [0.2.48]
 
 ### English
