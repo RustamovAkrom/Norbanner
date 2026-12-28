@@ -254,6 +254,8 @@ pub struct SystemState {
     pub network: Option<Network>,
     pub bluetooth: Option<bool>,
     pub battery: Option<Battery>,
+    /// Windows' power mode, read with the battery.
+    pub power_mode: Option<norbanner_shell::power::PowerMode>,
     /// Confirmed values for hardware-backed Quick Actions controls.
     pub quick_toggles: norbanner_shell::quick_toggles::QuickToggleStates,
     /// Keep Awake choices currently applied by the shell main thread.
@@ -284,6 +286,8 @@ pub struct SystemState {
     /// The keyboard layouts installed, and the one in use.
     pub keyboard: KeyboardView,
     pub desktops: Desktops,
+    /// A tiling window manager's workspaces; empty while none runs.
+    pub tiles: Vec<norbanner_shell::glazewm_ipc::Workspace>,
     /// App ids of the windows on each desktop, in `desktops.list` order.
     pub desktop_apps: Vec<Vec<DesktopApp>>,
     /// The monitor each app window is on (`HMONITOR`).

@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use norbanner_core::geom::Rect;
-use norbanner_shell::system::Battery;
+use norbanner_shell::{power::PowerMode, system::Battery};
 use norbanner_theme::Color;
 
 use crate::{
@@ -129,11 +129,19 @@ fn saver_key(battery: Battery) -> &'static str {
     }
 }
 
+fn mode_key(mode: PowerMode) -> &'static str {
+    match mode {
+        PowerMode::Saver => "power_saver_mode",
+        PowerMode::Balanced => "power_balanced",
+        PowerMode::Performance => "power_performance",
+    }
+}
+
 pub fn size(ctx: &Ctx) -> (f32, f32) {
     let t = ctx.t;
     (
         t.bar_inner * 6.0 + t.padding.large * 2.0,
-        t.font.normal * 12.0 + t.padding.large * 2.0,
+        t.font.normal * 15.0 + t.padding.large * 2.0,
     )
 }
 
@@ -199,6 +207,29 @@ pub fn draw(ui: &mut Ui, rect: Rect) {
     );
 
     let button_h = t.font.normal * 2.6;
+    if let Some(now) = ui.state.power_mode {
+        let gap = t.spacing.small;
+        let w = (area.w - gap * 2.0) / 3.0;
+        let h = t.font.normal * 2.3;
+        let y = area.bottom() - button_h - h - gap * 1.5;
+        for (i, mode) in PowerMode::ALL.into_iter().enumerate() {
+            let pill = Rect::new(area.x + (w + gap) * i as f32, y, w, h);
+            let chosen = mode == now;
+            ui.p.rect(pill, h / 2.0, if chosen { pal.primary } else { ui.layer });
+            ui.button(pill, h / 2.0, pal.primary, Action::PowerMode(mode));
+            ui.p.text(
+                word(mode_key(mode)),
+                pill,
+                TextStyle::new(t.font.smaller).weight(600.0).center(),
+                if chosen {
+                    pal.on_primary
+                } else {
+                    pal.on_surface
+                },
+            );
+        }
+    }
+
     let button = Rect::new(area.x, area.bottom() - button_h, area.w, button_h);
     ui.p.rect(button, button_h / 2.0, ui.layer);
     ui.p.outline(button, button_h / 2.0, 1.0, pal.primary.with_alpha(0.35));

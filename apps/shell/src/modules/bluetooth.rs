@@ -337,6 +337,10 @@ fn device_row(ui: &mut Ui, row: Rect, device: &Device, open: bool) {
     } else {
         kind_word(device.kind).to_string()
     };
+    let state = match device.battery {
+        Some(percent) => format!("{state} · {percent} %"),
+        None => state,
+    };
     ui.p.text(
         &state,
         Rect::new(x, top + name_h, w, t.font.smaller * 1.4),

@@ -13,6 +13,7 @@ pub mod desktop_items;
 pub mod desktops;
 pub mod elevation;
 pub mod glazewm;
+pub mod glazewm_ipc;
 pub mod google_fonts;
 pub mod icon_cache;
 pub mod icons;

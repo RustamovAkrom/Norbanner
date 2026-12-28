@@ -1430,4 +1430,7 @@ pub const WORDS: &[(&str, [&str; 2])] = &[
     ),
     ("color_from", ["Первый цвет", "Birinchi rang"]),
     ("color_to", ["Второй цвет", "Ikkinchi rang"]),
+    ("power_saver_mode", ["Эконом", "Tejash"]),
+    ("power_balanced", ["Баланс", "Muvozanat"]),
+    ("power_performance", ["Мощность", "Unumdor"]),
 ];
