@@ -69,6 +69,15 @@ struct Location {
     longitude: f64,
 }
 
+/// What a plugin may know of it (see `weather now`): 1, with 2 more while it
+/// rains and 4 while it is cold.
+pub fn bits(report: &Report) -> u32 {
+    let kind = kind(report.code);
+    let rains = matches!(kind, Kind::Rain | Kind::Thunder);
+    let cold = report.temperature < 8.0 || kind == Kind::Snow;
+    1 | u32::from(rains) << 1 | u32::from(cold) << 2
+}
+
 pub fn kind(code: u32) -> Kind {
     match code {
         0 => Kind::Clear,

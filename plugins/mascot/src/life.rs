@@ -41,6 +41,15 @@ pub enum Spot {
     Body,
 }
 
+/// How she goes about the screen: a pose that walks, which way (−1 or 1) and
+/// how many radians into its walk.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gait {
+    pub pose: Pose,
+    pub dir: f64,
+    pub phase: f64,
+}
+
 struct Grab {
     moved: bool,
     dx: f64,
@@ -66,7 +75,6 @@ const SLEEPS: f64 = 240.0;
 const WHIMS: &[(Pose, f64, u32)] = &[
     (Pose::Looking, 6.0, 5),
     (Pose::Stretching, 4.5, 4),
-    (Pose::Walking, 9.2, 5),
     (Pose::Spinning, 3.2, 3),
     (Pose::Waving, 2.8, 3),
     (Pose::Thinking, 4.5, 3),
@@ -99,6 +107,9 @@ pub struct Mascot {
     /// When the pointer last went somewhere else.
     stirred: f64,
     grab: Option<Grab>,
+    gait: Option<Gait>,
+    /// Off the ground: whether she goes up.
+    air: Option<bool>,
     offered: bool,
     meal: Option<Meal>,
     petted: f64,
@@ -134,6 +145,8 @@ impl Mascot {
             pointer: None,
             stirred: 0.0,
             grab: None,
+            gait: None,
+            air: None,
             offered: false,
             meal: None,
             petted: 0.0,
@@ -264,6 +277,30 @@ impl Mascot {
         }
     }
 
+    /// How far down the middle of her head is.
+    #[must_use]
+    pub fn head(&self) -> f64 {
+        let look = self.pose.look();
+        let lying = look.lying != crate::rig::Lying::No;
+        let down = match (lying, look.peek != 0.0) {
+            (true, _) => 262.0,
+            (_, true) => 0.0,
+            _ => drop_of(&self.v),
+        };
+        260.0 + down + look.peek + self.v[K::Hy] - self.v[K::Jump]
+    }
+
+    /// The height of her own ground: where her feet are, or the edge she
+    /// hides behind.
+    #[must_use]
+    pub fn ground(&self) -> f64 {
+        if self.pose.look().peek == 0.0 {
+            690.0
+        } else {
+            660.0
+        }
+    }
+
     /// The part of her at a point.
     #[must_use]
     pub fn spot(&self, [x, y]: [f64; 2]) -> Option<Spot> {
@@ -275,9 +312,7 @@ impl Mascot {
         } else {
             drop_of(&self.v)
         };
-        let head = 260.0 + down + if lying { 262.0 } else { 0.0 } + look.peek + self.v[K::Hy]
-            - self.v[K::Jump];
-        if ((x - 330.0) / 185.0).hypot((y - head) / 170.0) < 1.0 {
+        if ((x - 330.0) / 185.0).hypot((y - self.head()) / 170.0) < 1.0 {
             return Some(Spot::Head);
         }
         if look.peek != 0.0 {
@@ -321,6 +356,49 @@ impl Mascot {
         }
     }
 
+    /// Going somewhere, or `None`: standing.
+    pub fn go(&mut self, gait: Option<Gait>) {
+        if gait.is_some() {
+            self.idle = 0.0;
+            self.whim = None;
+        }
+        self.gait = gait;
+    }
+
+    /// Off the ground (`Some(true)`: going up), or `None`: standing.
+    pub fn fly(&mut self, up: Option<bool>) {
+        if up.is_some() {
+            self.idle = 0.0;
+        }
+        self.air = up;
+    }
+
+    /// Her feet reach the ground, `hard` from 0 to 1.
+    pub fn land(&mut self, hard: f64) {
+        self.air = None;
+        self.speed[K::Squash] += 0.8 + hard * 2.4;
+        if hard > 0.75 {
+            self.play(Pose::Surprised, 1.1);
+        }
+    }
+
+    /// Gathers herself before a jump.
+    pub fn crouch(&mut self) {
+        self.speed[K::Squash] += 2.2;
+    }
+
+    /// Whether nothing keeps her from going somewhere: nobody is with her
+    /// and she is not in the middle of anything.
+    #[must_use]
+    pub fn free(&self) -> bool {
+        self.meal.is_none()
+            && self.grab.is_none()
+            && !self.offered
+            && self.fixed.is_none()
+            && self.petted <= 0.0
+            && !self.whim.is_some_and(|(_, until)| self.clock < until)
+    }
+
     fn wanted(&self) -> Pose {
         if let Some(meal) = &self.meal {
             return if meal.t < BITTEN {
@@ -334,8 +412,14 @@ impl Mascot {
         if self.grab.as_ref().is_some_and(|g| g.moved) {
             return Pose::Held;
         }
+        if let Some(up) = self.air {
+            return if up { Pose::Leaping } else { Pose::Falling };
+        }
         if self.offered {
             return Pose::Receiving;
+        }
+        if let Some(gait) = self.gait {
+            return gait.pose;
         }
         if let Some((pose, until)) = self.whim
             && self.clock < until
@@ -511,6 +595,9 @@ impl Mascot {
         if !self.still {
             pose.animate(self.clock - self.since, &mut to);
         }
+        if let Some(gait) = self.gait.filter(|gait| gait.pose == pose) {
+            crate::poses::stride(pose, gait.phase, gait.dir, &mut to);
+        }
         let hides = look.peek != 0.0;
         let lies = look.lying != crate::rig::Lying::No;
         if !hides && !self.still {
@@ -592,12 +679,15 @@ impl Mascot {
         let busy = self.next.is_some()
             || self.face_at.is_some()
             || self.grab.is_some()
+            || self.gait.is_some()
+            || self.air.is_some()
             || self.petted > 0.0
-            || self.clock - self.since < 1.2
-            // With her eyes closed, the pointer's moves are nothing to her.
-            || (self.clock - self.stirred < 0.8 && self.eyes == "open");
+            || self.clock - self.since < 1.2;
+        // With her eyes closed, the pointer's moves are nothing to her.
+        let watches = self.clock - self.stirred < 0.8 && self.eyes == "open";
         match self.pose {
             _ if busy => Pace::Lively,
+            Pose::Sleeping | Pose::AsleepInBlanket if watches => Pace::Calm,
             Pose::Sleeping | Pose::AsleepInBlanket => Pace::Drowsy,
             Pose::Normal | Pose::Sitting | Pose::Lying | Pose::Sad | Pose::Thinking => Pace::Calm,
             _ => Pace::Lively,
@@ -606,7 +696,7 @@ impl Mascot {
 
     /// How she looks now.
     #[must_use]
-    pub fn look(&self, outfit: Outfit, hair: Option<&'static str>, sticker: bool) -> Look {
+    pub fn look(&self, outfit: Outfit, hair: Option<&'static str>) -> Look {
         let mut look = self.pose.look();
         (look.eyes, look.mouth) = (self.eyes, self.mouth);
         if self.face_at.is_none() {
@@ -625,7 +715,9 @@ impl Mascot {
             // The files are the pointer's still.
             look.prop = None;
         }
-        (look.outfit, look.hair, look.sticker) = (outfit, hair, sticker);
+        (look.outfit, look.hair) = (outfit, hair);
+        look.sticker = false;
+        look.aloft = self.grab.is_some() || self.air.is_some();
         look
     }
 
@@ -670,7 +762,7 @@ mod tests {
         for i in 0..(seconds * 30.0).ceil() as u32 {
             mascot.pass(1.0 / 30.0);
             if i % 30 == 0 {
-                let look = mascot.look(Outfit::Shirt, None, true);
+                let look = mascot.look(Outfit::Shirt, None);
                 mascot.frame(&look);
             }
         }
@@ -703,7 +795,7 @@ mod tests {
         m.eat(true);
         wait(&mut m, 1.0);
         assert_eq!(m.pose(), Pose::Eating);
-        assert_eq!(m.look(Outfit::Shirt, None, true).prop, Some("carpeta"));
+        assert_eq!(m.look(Outfit::Shirt, None).prop, Some("carpeta"));
         wait(&mut m, 3.0);
         assert_eq!(m.pose(), Pose::Chewing);
         wait(&mut m, 4.0);
@@ -728,12 +820,17 @@ mod tests {
     #[test]
     fn a_pointer_that_only_passes_by_does_not_pet_her() {
         let mut m = Mascot::new(5);
+        // Without ideas of her own.
+        m.keep(Some(Pose::Normal));
         for i in 0..200 {
             m.glance(Some([270.0 + f64::from(i % 20) * 6.0, 230.0]));
             wait(&mut m, 0.04);
             assert_ne!(m.pose(), Pose::Petted);
         }
-        assert_eq!(m.pace(), Pace::Lively);
+        // She only looks.
+        m.glance(Some([520.0, 230.0]));
+        wait(&mut m, 1.0);
+        assert!(m.values()[K::LookX] > 0.3);
         // Gone, she looks ahead again and calms down.
         m.glance(None);
         wait(&mut m, 1.0);

@@ -2074,45 +2074,18 @@ impl<'a> Painter<'a> {
                 .ok()
         });
         let Some(pipeline) = made else { return false };
-        let Some(((rtv, width, height), place, clip)) = self.under(within) else {
-            return false;
-        };
-        if clip.right <= clip.left || clip.bottom <= clip.top {
-            return true;
-        }
-        pipeline
-            .paint(
-                &self.gpu.d3d,
-                &self.gpu.ctx,
-                &self.gpu.blob,
-                &rtv,
-                (width, height),
-                what,
-                cover,
-                place,
-                clip,
-                self.opacity,
-            )
-            .is_ok()
-    }
-
-    /// Where Direct3D can draw over what there is so far, inside `within`:
-    /// the target and its size, where logical pixels fall on it, and the
-    /// part of it.
-    #[allow(clippy::type_complexity)]
-    fn under(
-        &self,
-        within: Rect,
-    ) -> Option<((ID3D11RenderTargetView, u32, u32), super::gel::Place, RECT)> {
-        let m = self.current();
-        // Direct2D's work so far goes first.
+        // Direct2D's work so far goes first: the liquid is drawn on it.
         // SAFETY: Between BeginDraw and EndDraw, on the shared device.
-        unsafe { self.gpu.dc.Flush(None, None) }.ok()?;
-        let (rtv, width, height) = if self.tilted {
+        if unsafe { self.gpu.dc.Flush(None, None) }.is_err() {
+            return false;
+        }
+        let Some((rtv, width, height)) = (if self.tilted {
             self.own_target()
         } else {
             self.gpu.target.borrow().clone()
-        }?;
+        }) else {
+            return false;
+        };
         let dpi = self.dpi_scale();
         let place = super::gel::Place {
             scale: m.M11 * dpi,
@@ -2131,42 +2104,9 @@ impl<'a> Painter<'a> {
             clip.right = clip.right.min(outer.right);
             clip.bottom = clip.bottom.min(outer.bottom);
         }
-        Some(((rtv, width, height), place, clip))
-    }
-
-    /// The mascot, `scale` logical pixels to a unit of hers and her origin at
-    /// `origin`, inside `within`. `false` when she cannot be drawn.
-    pub fn puppet(
-        &mut self,
-        frame: &norbanner_mascot::Frame,
-        origin: (f32, f32),
-        scale: f32,
-        within: Rect,
-    ) -> bool {
-        if self.opacity <= 0.003 {
-            return true;
-        }
-        let made = self.gpu.puppet.get_or_init(|| {
-            super::puppet::Pipeline::new(&self.gpu.d3d, &self.gpu.d2d_factory, &self.gpu.dc)
-                .inspect_err(|error| {
-                    norbanner_shell::log::line(&format!("the mascot cannot be drawn: {error:#}"));
-                })
-                .ok()
-        });
-        let Some(pipeline) = made else { return false };
-        let Some(((rtv, width, height), place, clip)) = self.under(within) else {
-            return false;
-        };
         if clip.right <= clip.left || clip.bottom <= clip.top {
             return true;
         }
-        let place = super::gel::Place {
-            scale: place.scale * scale,
-            offset: (
-                place.offset.0 + origin.0 * place.scale,
-                place.offset.1 + origin.1 * place.scale,
-            ),
-        };
         pipeline
             .paint(
                 &self.gpu.d3d,
@@ -2174,14 +2114,12 @@ impl<'a> Painter<'a> {
                 &self.gpu.blob,
                 &rtv,
                 (width, height),
-                frame,
+                what,
+                cover,
                 place,
                 clip,
                 self.opacity,
             )
-            .inspect_err(|error| {
-                norbanner_shell::log::line(&format!("could not draw the mascot: {error:#}"));
-            })
             .is_ok()
     }
 

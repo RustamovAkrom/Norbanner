@@ -2810,76 +2810,6 @@ const WORDS: &[(&str, [&str; 4])] = &[
     ),
     ("w_date", ["Date", "Fecha", "Date", "Data"]),
     ("w_text", ["Text", "Texto", "Texte", "Texto"]),
-    ("w_mascot", ["Mascot", "Mascota", "Mascotte", "Mascote"]),
-    ("shirt", ["Uniform", "Uniforme", "Uniforme", "Uniforme"]),
-    ("jacket", ["Jacket", "Chaqueta", "Veste", "Jaqueta"]),
-    (
-        "border",
-        [
-            "Sticker edge",
-            "Borde de pegatina",
-            "Bord d’autocollant",
-            "Borda de adesivo",
-        ],
-    ),
-    ("hair", ["Hair", "Pelo", "Cheveux", "Cabelo"]),
-    ("hair_clips", ["Clips", "Ganchos", "Barrettes", "Presilhas"]),
-    ("hair_brooch", ["Brooch", "Broche", "Broche", "Broche"]),
-    ("hair_band", ["Headband", "Diadema", "Serre-tête", "Tiara"]),
-    ("hair_bow", ["Bow", "Moño", "Nœud", "Laço"]),
-    ("hair_fin", ["Fin", "Aleta", "Aileron", "Barbatana"]),
-    ("hair_bare", ["Nothing", "Nada", "Rien", "Nada"]),
-    (
-        "mascot_ask",
-        [
-            "Ask her to…",
-            "Pedirle que…",
-            "Lui demander de…",
-            "Pedir para ela…",
-        ],
-    ),
-    ("ask_wave", ["Wave", "Salude", "Saluer", "Acenar"]),
-    ("ask_dance", ["Dance", "Baile", "Danser", "Dançar"]),
-    ("ask_sing", ["Sing", "Cante", "Chanter", "Cantar"]),
-    (
-        "ask_spin",
-        ["Spin around", "Dé una vuelta", "Tourner", "Dar uma volta"],
-    ),
-    ("ask_jump", ["Jump", "Salte", "Sauter", "Pular"]),
-    (
-        "ask_stretch",
-        ["Stretch", "Se estire", "S’étirer", "Se espreguiçar"],
-    ),
-    (
-        "ask_walk",
-        ["Take a walk", "Dé un paseo", "Se promener", "Passear"],
-    ),
-    (
-        "ask_love",
-        [
-            "Send some love",
-            "Mande cariño",
-            "Envoyer de l’amour",
-            "Mandar carinho",
-        ],
-    ),
-    (
-        "ask_sit",
-        ["Sit down", "Se siente", "S’asseoir", "Se sentar"],
-    ),
-    (
-        "ask_sleep",
-        ["Go to sleep", "Se duerma", "Dormir", "Dormir"],
-    ),
-    (
-        "mascot_kept",
-        [
-            "Kept on the shelf",
-            "Guardado en la estantería",
-            "Gardé sur l’étagère",
-            "Guardado na estante",
-        ],
-    ),
     (
         "text_write",
         [
@@ -3094,6 +3024,24 @@ const WORDS: &[(&str, [&str; 4])] = &[
         ],
     ),
     ("update_ok", ["OK", "Aceptar", "OK", "OK"]),
+    (
+        "mascot_left",
+        [
+            "Your mascot is a plugin now",
+            "Tu mascota ahora es un plugin",
+            "Votre mascotte est maintenant un plugin",
+            "Sua mascote agora é um plugin",
+        ],
+    ),
+    (
+        "mascot_left_body",
+        [
+            "Install her in Settings → Plugins: she walks all over the screen now.",
+            "Instálala en Configuración → Plugins: ahora se mueve por toda la pantalla.",
+            "Installez-la dans Paramètres → Plugins : elle se promène maintenant sur tout l’écran.",
+            "Instale em Configurações → Plugins: agora ela anda pela tela toda.",
+        ],
+    ),
     (
         "notes_folder",
         [

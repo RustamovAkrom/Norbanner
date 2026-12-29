@@ -38,6 +38,7 @@ mod idle;
 mod inbox;
 mod layout;
 mod live_wallpaper;
+mod look;
 mod lyrics;
 mod media;
 mod menu;

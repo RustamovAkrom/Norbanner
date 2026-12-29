@@ -182,3 +182,43 @@ test("the colour editor turns colours into hue, saturation and brightness and ba
   }
   assert.equal(hexToHsv("#808080", 210).h, 210, "a grey keeps the hue in use");
 });
+
+test("a README becomes elements, and nothing in it becomes a page of its own", async () => {
+  const { Markdown } = await load("Markdown.tsx");
+  const reader = { picture: async () => "", open: () => {} };
+  const show = (text) => renderToStaticMarkup(React.createElement(Markdown, { text, reader }));
+  const html = show([
+    "<h1 align=\"center\">Her <b>name</b></h1>", "", "# Title", "", "Some **bold**, *slanted* and `a < b`, snake_case_name.",
+    "Next line.", "", "- one", "  - inner", "- two", "", "1. first", "2. second", "", "> [!WARNING]", "> Careful.", "",
+    "| A | B |", "| --- | --- |", "| 1 | `x` |", "", "```rust", "fn main() { <b>no</b> }", "```", "",
+    "[site](https://example.com) [here](#part) [bad](javascript:alert(1)) ![pic](art/a.png)", "",
+    "<script>alert(1)</script><iframe src=\"https://example.com\"></iframe>",
+  ].join("\n"));
+  assert.match(html, /<h2 class="centred">Her <strong>name<\/strong><\/h2>/);
+  assert.match(html, /<strong>bold<\/strong>, <em>slanted<\/em> and <code>a &lt; b<\/code>, snake_case_name\./);
+  assert.match(html, /<ul><li>one<ul><li>inner<\/li><\/ul><\/li><li>two<\/li><\/ul>/);
+  assert.match(html, /<ol start="1"><li>first<\/li><li>second<\/li><\/ol>/);
+  assert.match(html, /<blockquote data-kind="warning"><p>Careful\.<\/p>/);
+  assert.match(html, /<th>A<\/th>.*<td>1<\/td><td><code>x<\/code><\/td>/);
+  assert.match(html, /fn main\(\) \{ &lt;b&gt;no&lt;\/b&gt; \}/);
+  assert.match(html, /<a href="https:\/\/example\.com" title="https:\/\/example\.com">site<\/a> here bad/);
+  assert.doesNotMatch(html, /<script|<iframe|javascript:|href="#/);
+  // Odd text ends too.
+  for (const text of ["", "- ", "|", "```", "> > > > > > x", "[![", "**", "<h1>", "1. a\n   - b\n\n   c\n2. d", "a\n\n\n<!-- x"]) show(text);
+});
+
+test("the plugins page shows the catalogue in the user's language", async () => {
+  const code = readFileSync(path.join(source, "Plugins.tsx"), "utf8");
+  const catalogue = JSON.parse(readFileSync(path.join(source, "../../../plugins/catalog.json"), "utf8"));
+  const kinds = JSON.parse(readFileSync(path.join(source, "i18n", "en.json"), "utf8")).pluginsKindNames;
+  for (const { id, kind, uses } of catalogue.plugins) {
+    assert.ok(kind in kinds, id);
+    for (const use of uses) for (const file of readdirSync(path.join(source, "i18n"))) {
+      const texts = JSON.parse(readFileSync(path.join(source, "i18n", file), "utf8"));
+      assert.ok(texts.pluginsUseNames[use], `${file} ${use}`);
+      assert.deepEqual(Object.keys(texts.pluginsKindHints), Object.keys(kinds), file);
+      assert.equal(texts.pluginsNeedsList.length, 4, file);
+    }
+  }
+  assert.doesNotMatch(code, /dangerouslySetInnerHTML/);
+});

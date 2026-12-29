@@ -1231,7 +1231,7 @@ impl App {
     }
 
     /// The files and folders among these items (the Recycle Bin is none).
-    pub(super) fn files_of(&self, ids: &[String]) -> Vec<PathBuf> {
+    fn files_of(&self, ids: &[String]) -> Vec<PathBuf> {
         self.desk_items
             .iter()
             .filter(|item| ids.contains(&item.id))

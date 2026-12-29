@@ -29,7 +29,6 @@ use crate::{
     desktop::{DesktopLayer, Drag, Grab},
     menu::Entry,
     modules::{
-        mascot,
         music_wall::{Choose, Panel, WALL},
         visualizer,
         widgets::{self, DeskIcon, DeskView, GRID},
@@ -70,7 +69,6 @@ const WIDGET_GLYPHS: [char; widgets::KINDS.len()] = [
     crate::icons::MOOD,
     crate::icons::APPS,
     crate::icons::EDIT,
-    crate::icons::MOOD,
 ];
 
 /// Vertical tilt presets of the widget menu: degrees and their words.
@@ -404,15 +402,6 @@ impl App {
             || self.desk_bongo_moves()
             || self.desk_eye_moves(now)
             || self.desk_moving_else(now)
-            || self.mascot_shown()
-    }
-
-    /// Whether nothing moves but the mascot (if she is there).
-    fn only_mascot_moves(&self, now: Instant) -> bool {
-        !(self.wall_listens()
-            || self.desk_music_moves()
-            || self.desk_eye_moves(now)
-            || self.desk_moving_else(now))
     }
 
     /// Whether a bongo cat widget shows its two frames on the desktop.
@@ -563,14 +552,6 @@ impl App {
             .any(|l| matches!(l, crate::live_wallpaper::Live::Video(_)) && l.moving());
         let every = if video {
             33
-        } else if want && self.only_mascot_moves(now) {
-            // Until only she is drawn again, a slower pace would draw the
-            // whole desktop each time.
-            let settled = (self.desks.iter_mut())
-                .filter(|d| !d.covered || d.raised())
-                .all(|d| d.surface().settled());
-            let most = if settled { u32::MAX } else { 33 };
-            self.state.pet.every(&self.config.appearance).min(most)
         } else {
             // The musical wallpaper too, so a hit shows as it sounds.
             self.config
@@ -616,16 +597,10 @@ impl App {
         // The timer runs faster than a video or a GIF has frames: without a
         // new one, and with nothing else moving, there is nothing to draw.
         let new_frame = self.advance_live(now) | self.advance_screen_walls(now);
-        let her = self.move_mascot(now);
-        let only_her = !new_frame && self.only_mascot_moves(now);
-        if only_her && !her && self.mascot_shown() {
-            return;
-        }
         if self.any_live()
             && !new_frame
             && !self.wall_listens()
             && !self.desk_moves_besides_live(now)
-            && !her
         {
             return;
         }
@@ -641,7 +616,7 @@ impl App {
                 self.state.beats.hear(&self.state.spectrum, now);
             }
             // (A video on another screen moves with its own frames.)
-            let moves = new_frame || her || self.desk_moves_besides_live(now);
+            let moves = new_frame || self.desk_moves_besides_live(now);
             // Once more after the last move, for where it ends.
             if !std::mem::replace(&mut self.wall_moved, moves) && !moves {
                 return;
@@ -651,12 +626,8 @@ impl App {
         let turn = 1.0 - (-(self.desk_anim_ms as f32) / 70.0).exp();
         self.eye_look.0 += (self.eye_target.0 - self.eye_look.0) * turn;
         self.eye_look.1 += (self.eye_target.1 - self.eye_look.1) * turn;
-        let mut hers = self.mascot_screens();
-        if !only_her || !her {
-            hers.fill(true);
-        }
-        for (desk, hers) in self.desks.iter_mut().zip(hers) {
-            if hers && (!desk.covered || desk.raised()) {
+        for desk in &mut self.desks {
+            if !desk.covered || desk.raised() {
                 desk.tick = true;
             }
         }
@@ -1084,16 +1055,6 @@ impl App {
                     (sides, id.clone())
                 })
                 .collect();
-            // And on the mascot, to the shelf.
-            let mut inside = inside;
-            for (n, r) in &placed {
-                if config.desktop.widgets[*n].kind == mascot::KIND {
-                    let r = widgets::pixels(*r, scale);
-                    let (x, y) = (desk.rect.left, desk.rect.top);
-                    let sides = [x + r.left, y + r.top, x + r.right, y + r.bottom];
-                    inside.insert(0, (sides, crate::dragdrop::MASCOT.to_string()));
-                }
-            }
             crate::dragdrop::set_places(desk.hwnd, inside);
             if let Err(error) = drawn {
                 norbanner_shell::log::line(&format!("could not draw the desktop: {error:#}"));
@@ -1110,7 +1071,6 @@ impl App {
     /// close to one of them.
     fn draw_moving_widgets(&mut self, i: usize, alone: bool, now: Instant) -> bool {
         self.state.gaze = self.gaze_on(i);
-        let sound = !self.only_mascot_moves(now);
         let no_bar = !self.screen_shows_bar(self.desks[i].monitor);
         let config = &self.config;
         let state = &self.state;
@@ -1129,13 +1089,7 @@ impl App {
                 .chain(&desk.fences)
                 .map(|(_, r)| *r)
                 .collect();
-            widgets::moving(
-                &config.desktop.widgets,
-                &desk.placed,
-                &around,
-                bounds,
-                sound,
-            )
+            widgets::moving(&config.desktop.widgets, &desk.placed, &around, bounds)
         } else {
             Vec::new()
         };
@@ -1248,7 +1202,6 @@ impl App {
             desk.pointer = logical;
             desk.update_transparency(logical, point);
         }
-        self.mascot_sees(point);
         // Which item the pointer rests on, for the hover effect.
         let dragging = self.desk_icon_drag.is_some() || self.desk_band.is_some();
         let under = (!dragging)
@@ -1408,21 +1361,10 @@ impl App {
                     }
                 }
                 // Never under the bar or the frame, on any edge.
-                // The mascot is held, not slid along the grid.
-                let her = widget.kind == mascot::KIND;
-                let snap = |v: f32| if her { v } else { snap(v) };
                 let x = snap(drag.start.x + dx)
                     .clamp(safe.x, (safe.right() - drag.start.w).max(safe.x));
                 let y = snap(drag.start.y + dy)
                     .clamp(safe.y, (safe.bottom() - drag.start.h).max(safe.y));
-                if her && !self.desk_editing {
-                    let scale = mascot::place(drag.start).1;
-                    let by = |now: f32, was: f32, all: f32| f64::from((now - was * all) / scale);
-                    self.state
-                        .pet
-                        .her()
-                        .carry(by(x, widget.x, bounds.w), by(y, widget.y, bounds.h));
-                }
                 widget.x = x / bounds.w;
                 widget.y = y / bounds.h;
             }
@@ -1657,7 +1599,6 @@ impl App {
                 return;
             }
             if pressed.is_none() {
-                self.touch_mascot(&drag);
                 if self.desk_note.is_some() {
                     self.finish_note();
                 }
@@ -1718,16 +1659,6 @@ impl App {
             self.mark_desks_dirty();
         } else {
             let (on, at) = self.over_layer(i, self.desks[i].to_logical(x, y));
-            if self.mascot_at(on, at).is_some() {
-                // She keeps them at hand; they stay where they were.
-                let files = self.files_of(&drag.ids);
-                self.feed_mascot(crate::draft::Taken {
-                    files,
-                    picture: None,
-                });
-                self.mark_desks_dirty();
-                return;
-            }
             self.drop_icons(on, drag, at);
         }
     }
@@ -1813,18 +1744,6 @@ impl App {
                 crate::icons::EDIT,
             ));
         }
-        let her = widget.kind == mascot::KIND;
-        if her {
-            entries.push(Entry::SubIcon(
-                word("mascot_ask").into(),
-                crate::icons::MOOD,
-                mascot::ASKS
-                    .iter()
-                    .enumerate()
-                    .map(|(n, (.., name))| Entry::Item(900 + n as u32, word(name).into()))
-                    .collect(),
-            ));
-        }
         if styles.len() > 1 {
             entries.push(Entry::SubIcon(
                 word("menu_style").into(),
@@ -1884,17 +1803,15 @@ impl App {
                     .collect(),
             ));
         }
-        if !her {
-            entries.push(Entry::SubIcon(
-                word("menu_color").into(),
-                crate::icons::PALETTE,
-                COLORS
-                    .iter()
-                    .enumerate()
-                    .map(|(n, c)| Entry::Check(300 + n as u32, word(c).into(), widget.color == *c))
-                    .collect(),
-            ));
-        }
+        entries.push(Entry::SubIcon(
+            word("menu_color").into(),
+            crate::icons::PALETTE,
+            COLORS
+                .iter()
+                .enumerate()
+                .map(|(n, c)| Entry::Check(300 + n as u32, word(c).into(), widget.color == *c))
+                .collect(),
+        ));
         entries.push(Entry::SubIcon(
             word("menu_background").into(),
             crate::icons::WALLPAPER,
@@ -2061,11 +1978,6 @@ impl App {
                     self.perform(Action::Desk(Desk::SetVisual(index, visual, choice)));
                 }
             }
-            n if her && n >= 900 => {
-                if let Some((pose, seconds, _)) = mascot::ASKS.get(n as usize - 900) {
-                    self.state.pet.her().play(*pose, *seconds);
-                }
-            }
             n if n >= super::LYRICS_MENU => {
                 if let Some(song) = playing {
                     self.lyrics_chosen(&song, n);
@@ -2168,7 +2080,6 @@ impl App {
             word("bongo"),
             word("w_date"),
             word("w_text"),
-            word("w_mascot"),
         ];
         let entries = vec![
             Entry::SubIcon(
@@ -2607,8 +2518,8 @@ impl App {
                     height,
                     ..Widget::default()
                 };
-                if writes || widget.kind == mascot::KIND {
-                    // Only its letters, or her, on the wallpaper.
+                if writes {
+                    // Only its letters, on the wallpaper.
                     widget.background = "none".into();
                 }
                 // Never on top of another widget.

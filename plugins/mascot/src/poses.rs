@@ -71,6 +71,12 @@ poses! {
     Peeking "Interactúa",
     Hiding "Se esconde",
     LookingUp "Mira arriba",
+    // Not the prototype's: how she goes about the screen (`roam`).
+    Strolling "Pasea",
+    Running "Corre",
+    Leaping "Sube de un salto",
+    Falling "Cae",
+    Carrying "Se lleva el puntero",
 }
 
 /// The music's half beat, in radians a second: she dances to it.
@@ -146,14 +152,16 @@ impl Pose {
             | P::Listening
             | P::Done
             | P::Failed
-            | P::Walking => Arms::Pocket,
+            | P::Walking
+            | P::Strolling
+            | P::Running => Arms::Pocket,
             P::Sitting | P::Sad | P::Impressed | P::InRain => Arms::Lap,
             P::Curious | P::Singing | P::Thinking => Arms::OneAtMouth,
             P::Surprised | P::Annoyed | P::Storming => Arms::Chest,
             P::Petted | P::Scared | P::Headphones => Arms::Cheeks,
-            P::Held => Arms::Up,
+            P::Held | P::Falling | P::Leaping => Arms::Up,
             P::Shy | P::Ashamed | P::Ill | P::LookingUp => Arms::Mouth,
-            P::Dancing | P::Waving | P::Farewell => Arms::Wave,
+            P::Dancing | P::Waving | P::Farewell | P::Carrying => Arms::Wave,
             P::Enjoying => Arms::Head,
             P::Receiving | P::Eating | P::Chewing | P::Love => Arms::Object,
             P::Stretching | P::Spinning => Arms::Stretch,
@@ -343,6 +351,36 @@ impl Pose {
             P::Stretching => &[(Tilt, -2.0), (Blush, 0.6)],
             P::Walking => &[(BrowA, 0.0), (Wag, 0.9), (Blush, 0.4)],
             P::Storming => &[(BrowA, 26.0), (BrowY, 6.0), (Lid, 0.2), (Wag, 1.2)],
+            P::Strolling => &[(Wag, 0.9), (Blush, 0.3)],
+            P::Running => &[(Wag, 1.3), (Blush, 0.5), (BrowY, -3.0)],
+            P::Leaping => &[
+                (Blush, 0.4),
+                (Wag, 1.3),
+                (Squash, -0.04),
+                (LookY, -0.5),
+                (Lx, 200.0),
+                (Rx, 460.0),
+                (Ly, 380.0),
+                (Ry, 380.0),
+                (Fl, 288.0),
+                (Fr, 376.0),
+                (Fly, 636.0),
+                (Fry, 622.0),
+            ],
+            P::Falling => &[
+                (Wag, 1.4),
+                (Iris, 0.85),
+                (BrowY, -7.0),
+                (Squash, -0.05),
+                (LookY, 0.6),
+                (Lx, 192.0),
+                (Rx, 468.0),
+                (Ly, 372.0),
+                (Ry, 372.0),
+                (Fly, 648.0),
+                (Fry, 646.0),
+            ],
+            P::Carrying => &[(Blush, 0.7), (Wag, 1.5), (BrowA, 8.0)],
             P::Spinning => &[(Blush, 0.6), (Wag, 1.3)],
             P::Jumping => &[(Blush, 0.5), (Wag, 1.4)],
             P::Appearing => &[(Blush, 0.5)],
@@ -568,6 +606,11 @@ impl Pose {
                 front: true,
                 ..face("open", "o", Vec::new())
             },
+            P::Strolling => face("open", "gato", Vec::new()),
+            P::Running => face("open", "risa", Vec::new()),
+            P::Leaping => face("open", "risa", Vec::new()),
+            P::Falling => face("open", "grito", Vec::new()),
+            P::Carrying => face("feliz", "gato", vec![Sign("brillo", 1, 1.0)]),
         }
     }
 
@@ -1144,6 +1187,34 @@ fn side_on(dir: f64, v: &mut Values) {
         (K::Tail, if dir > 0.0 { -1.0 } else { 1.0 }),
         (K::LookX, dir * 0.5),
     ]);
+}
+
+/// How far she goes in a whole turn of the phase [`stride`] takes, in her
+/// own units: her feet do not slip.
+#[must_use]
+pub fn stride_length(pose: Pose) -> f64 {
+    4.0 * stride_of(pose).0
+}
+
+/// Half a stride, how high the feet go, and how much she leans.
+fn stride_of(pose: Pose) -> (f64, f64, f64) {
+    match pose {
+        Pose::Running => (34.0, 24.0, 0.075),
+        Pose::Carrying => (31.0, 20.0, 0.05),
+        _ => (24.0, 14.0, 0.025),
+    }
+}
+
+/// Going about: `phase` radians into the walk, towards `dir`.
+pub fn stride(pose: Pose, phase: f64, dir: f64, v: &mut Values) {
+    let (half, height, lean) = stride_of(pose);
+    step(phase, half, height, dir, 1.0, v);
+    side_on(dir, v);
+    v[K::Lean] = dir * lean;
+    if pose == Pose::Carrying {
+        // One hand is up, with what she took.
+        v.set(&[(K::Rx, 492.0), (K::Ry, 346.0), (K::Gx, dir * 0.6)]);
+    }
 }
 
 fn walk(t: f64, v: &mut Values) {

@@ -169,6 +169,8 @@ pub struct Look {
     pub hair: Option<&'static str>,
     /// The white border around her.
     pub sticker: bool,
+    /// Her feet are over nothing: she casts no shadow.
+    pub aloft: bool,
 }
 
 impl Default for Look {
@@ -200,6 +202,7 @@ impl Default for Look {
             outfit: Outfit::Shirt,
             hair: None,
             sticker: true,
+            aloft: false,
         }
     }
 }
@@ -541,7 +544,7 @@ impl Body<'_> {
             drop_of(v) + v[K::Dip]
         };
 
-        if !hides && first {
+        if !hides && first && !o.aloft {
             let w = (if lying { 215.0 } else { 135.0 }) * (1.0 - v[K::Jump] / 400.0);
             let x = 344.0 + v[K::Px] - 14.0 * (1.0 - v[K::Tail]) / 2.0 * 1.6;
             let mat = pen.mat.shift(x, 690.0).scale(w / 100.0, w * 0.12 / 100.0);

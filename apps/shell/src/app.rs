@@ -87,7 +87,6 @@ use crate::{
 mod depth;
 mod desk;
 mod desk_icons;
-mod desk_mascot;
 mod screen_walls;
 mod wallpaper;
 
@@ -204,6 +203,8 @@ static CONFIG_CHANGED: AtomicU32 = AtomicU32::new(0);
 enum Work {
     /// GlazeWM's workspaces changed.
     Tiles(Vec<norbanner_shell::glazewm_ipc::Workspace>),
+    /// The mascot's widget is no more: she is a plugin.
+    MascotLeft,
     Theme(u64, u32),
     /// Every app, the ids of those pinned to Windows' taskbar, and how
     /// much Windows has seen each used.
@@ -325,6 +326,14 @@ enum QuickToggleJob {
     Recordings,
 }
 
+/// The answer to `weather now`: 1, with 2 more while it rains and 4 while it
+/// is cold. Plugins ask it.
+static WEATHER_NOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// How long after starting the plugins open and news is told: once the
+/// desktop is there.
+const SETTLED: Duration = Duration::from_secs(6);
+
 unsafe extern "system" fn control_proc(
     hwnd: HWND,
     msg: u32,
@@ -337,6 +346,10 @@ unsafe extern "system" fn control_proc(
             let Some(command) = (unsafe { shell_link::read_command(lparam) }) else {
                 return LRESULT(0);
             };
+            // A question: only it has more to answer than whether it is known.
+            if command.trim() == "weather now" {
+                return LRESULT(WEATHER_NOW.load(Ordering::Relaxed) as isize);
+            }
             let known = is_known_command(&command);
             if known {
                 events::push(Event::Command(command));
@@ -479,6 +492,8 @@ pub fn is_known_command(command: &str) -> bool {
             | ["reload"]
             | ["apps", "reload"]
             | ["wallpaper", "set", ..]
+            | ["shelf", "add", _, ..]
+            | ["weather", "now"]
             | ["scheme", "variant" | "mode", _]
             | ["mpris", "playPause" | "next" | "previous"]
             | ["lyrics", "toggle"]
@@ -1459,6 +1474,10 @@ impl App {
     /// quietly, without the intro over what the user was doing.
     pub fn new(recovered: bool) -> Result<Self> {
         let config_path = norbanner_config::default_path();
+        let mascot_left = norbanner_config::retire_mascot(&config_path).unwrap_or_else(|error| {
+            norbanner_shell::log::line(&format!("the mascot's widget stays saved: {error}"));
+            false
+        });
         let (config, error) = norbanner_config::load_or_default(&config_path);
         if let Some(error) = error {
             norbanner_shell::log::line(&format!("{error}; using defaults"));
@@ -1715,6 +1734,15 @@ impl App {
             app.state.overlay = Some(crate::modules::overlay::Overlay::star_play());
             crate::hotkeys::set_star_play(true);
         }
+        let (tx, control) = (app.work_tx.clone(), app.control.0 as isize);
+        norbanner_shell::launcher::off_thread("the plugins", move || {
+            thread::sleep(SETTLED);
+            norbanner_shell::plugins::start();
+            if mascot_left {
+                let _ = tx.send(Work::MascotLeft);
+                wake(control);
+            }
+        });
         Ok(app)
     }
 
@@ -2154,6 +2182,7 @@ impl App {
             self.theme = self.theme.liquid(&custom);
             self.theme_other = self.theme_other.liquid(&accents);
         }
+        crate::look::publish(&self.theme, &self.config.appearance);
         // The glass bends the sharp wallpaper, which is otherwise loaded
         // only for Norbanner's own desktop.
         if self.config.theme.liquid_glass != self.liquid {
@@ -3016,6 +3045,9 @@ impl App {
         }
         if theme_changed {
             self.recompute_theme();
+        } else {
+            // Its letter or its corners may be others.
+            crate::look::publish(&self.theme, &self.config.appearance);
         }
         self.launcher.refresh(&self.state.apps, &self.config);
         self.reserve_space();
@@ -6958,6 +6990,18 @@ impl App {
             ["wallpaper", "set", rest @ ..] => {
                 self.perform(Action::SetWallpaper(PathBuf::from(rest.join(" "))))
             }
+            // As it came: a path may have two spaces together.
+            ["shelf", "add", ..] => {
+                let path = (command.trim_start().strip_prefix("shelf"))
+                    .and_then(|rest| rest.trim_start().strip_prefix("add"))
+                    .map(|path| PathBuf::from(path.trim()));
+                if let Some(path) = path.filter(|path| path.is_absolute() && path.exists()) {
+                    self.keep_on_shelf(crate::draft::Taken {
+                        files: vec![path],
+                        picture: None,
+                    });
+                }
+            }
             ["scheme", "variant", v] => self.perform(Action::SetVariant((*v).to_string())),
             ["scheme", "mode", m] => self.perform(Action::SetMode(*m != "light")),
             ["mpris", "playPause"] => self.perform(Action::Media(Control::PlayPause)),
@@ -7348,7 +7392,6 @@ impl App {
             Event::FilesDropped(taken) => {
                 self.keep_on_shelf(taken);
             }
-            Event::MascotFed(taken) => self.feed_mascot(taken),
             Event::DeskDragged { hwnd, at } => self.desk_dragged(hwnd, at),
             Event::DeskDropped { hwnd, at, files } => self.desk_dropped(hwnd, at, &files),
             Event::PointerMoved => {
@@ -8368,6 +8411,11 @@ impl App {
                     files,
                     picture: None,
                 }),
+                Work::MascotLeft => self.tell(
+                    crate::modules::notice::Kind::Info,
+                    strings::word("mascot_left"),
+                    strings::word("mascot_left_body"),
+                ),
                 Work::ShelfThumb(path, image) => {
                     if let Some(image) = image
                         && self.state.shelf.items.contains(&path)
@@ -8658,6 +8706,7 @@ impl App {
                     match result {
                         Ok(report) => {
                             self.weather_error_logged = None;
+                            WEATHER_NOW.store(crate::weather::bits(&report), Ordering::Relaxed);
                             self.state.weather.report = Some(report);
                             self.state.weather.error = None;
                         }
@@ -10252,6 +10301,9 @@ mod tests {
         assert!(is_known_command("launcher toggle"));
         assert!(is_known_command("scheme variant vibrant"));
         assert!(is_known_command("wallpaper set C:\\walls\\a b.jpg"));
+        assert!(is_known_command("shelf add C:\\my  files\\a.txt"));
+        assert!(is_known_command("weather now"));
+        assert!(!is_known_command("shelf add"));
         assert!(!is_known_command("rm -rf"));
         assert!(is_known_command("drawers close"));
         assert!(is_known_command("osd show"));

@@ -6,6 +6,30 @@ copies the section of the version being published into the GitHub release.
 Cada versión lista sus cambios en inglés y en español. El flujo de publicación
 copia la sección de la versión que se publica a la release de GitHub.
 
+## [0.2.51]
+
+### English
+
+- Fixed: Windows could show a security warning the first time the mascot was opened from Norbanner. She never needed administrator rights. Plugins from other people are still checked by Windows.
+- **The mascot is a plugin now**: she no longer comes with Norbanner. Whoever wants her installs her in *Settings → Plugins*, and there she walks all over the screen and climbs onto your windows. If you had her on the desktop, a notice tells you once.
+- **Plugins tell what they do**: press *What it does* to read a plugin's own description, with its pictures, before installing it.
+- **Plugins that work with Norbanner**: a list with those tried with it, installed with one click, and a page on what can be added and how to make one.
+- **Open with Norbanner**: each plugin can start along with it. You can also see which are open and close them from there.
+- Plugins can match your theme: Norbanner shares its colours, its letter and its corners with them.
+- A plugin that is open closes by itself to update or to be removed, and opens again afterwards if it was updated.
+- Fixed: the whole desktop could move slowly while the mascot was on it.
+
+### Español
+
+- Arreglado: Windows podía mostrar un aviso de seguridad la primera vez que se abría la mascota desde Norbanner. Nunca necesitó permisos de administrador. Los plugins de otras personas los sigue comprobando Windows.
+- **La mascota ahora es un plugin**: ya no viene con Norbanner. Quien la quiera la instala en *Configuración → Plugins*, y ahí camina por toda la pantalla y se sube a tus ventanas. Si la tenías en el escritorio, un aviso te lo cuenta una vez.
+- **Los plugins cuentan lo que hacen**: pulsa *Qué hace* para leer la descripción propia de cada plugin, con sus imágenes, antes de instalarlo.
+- **Plugins compatibles con Norbanner**: una lista con los que están probados, que se instalan con un clic, y una página con lo que se puede añadir y cómo hacer uno.
+- **Abrir con Norbanner**: cada plugin puede iniciarse junto a él. También ves cuáles están abiertos y los cierras desde ahí.
+- Los plugins pueden seguir tu tema: Norbanner comparte con ellos sus colores, su letra y sus esquinas.
+- Un plugin abierto se cierra solo para actualizarse o quitarse, y se vuelve a abrir si se actualizó.
+- Arreglado: todo el escritorio podía moverse lento mientras la mascota estaba en él.
+
 ## [0.2.50]
 
 ### English

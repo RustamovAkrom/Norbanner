@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/shell", "apps/splash", "apps/settings/src-tauri"]
+# Programs of their own, that Norbanner neither builds nor brings.
+exclude = ["plugins"]
 
 [workspace.package]
 version = "0.2.50"
@@ -16,7 +18,6 @@ windows-core = "0.62"
 windows-numerics = "0.3"
 norbanner-config = { path = "crates/norbanner-config" }
 norbanner-core = { path = "crates/norbanner-core" }
-norbanner-mascot = { path = "crates/norbanner-mascot" }
 norbanner-shell = { path = "crates/norbanner-shell" }
 norbanner-theme = { path = "crates/norbanner-theme" }
 
