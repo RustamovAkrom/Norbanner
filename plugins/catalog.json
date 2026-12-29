@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "NobodyNot543/Norbanner/plugins/mascot",
+      "name": "Norbanner Mascot",
+      "kind": "companion",
+      "official": true,
+      "stays": true,
+      "uses": [
+        "shelf",
+        "weather",
+        "language"
+      ],
+      "icon": "art/icon.png",
+      "description": {
+        "en": "A little shark girl who lives on your screen: she walks, sits on your windows, plays, talks and eats the files you give her.",
+        "es": "Una pequeña chica tiburón que vive en tu pantalla: camina, se sienta en tus ventanas, juega, habla y se come los archivos que le das.",
+        "fr": "Une petite fille requin qui vit sur votre écran : elle marche, s'assoit sur vos fenêtres, joue, parle et mange les fichiers que vous lui donnez.",
+        "pt": "Uma pequena garota tubarão que vive na sua tela: ela anda, senta nas suas janelas, brinca, fala e come os arquivos que você dá.",
+        "zh": "住在屏幕上的鲨鱼小女孩：她会走动、坐在窗口上、玩耍、说话，还会吃掉你给她的文件。",
+        "hi": "आपकी स्क्रीन पर रहने वाली एक नन्ही शार्क लड़की: वह चलती है, आपकी विंडो पर बैठती है, खेलती है, बोलती है और आपकी दी हुई फ़ाइलें खाती है।",
+        "ar": "فتاة قرش صغيرة تعيش على شاشتك: تمشي وتجلس على نوافذك وتلعب وتتكلم وتأكل الملفات التي تعطيها لها.",
+        "bn": "আপনার পর্দায় থাকা ছোট্ট এক হাঙর মেয়ে: সে হাঁটে, আপনার উইন্ডোতে বসে, খেলে, কথা বলে আর আপনার দেওয়া ফাইল খায়।",
+        "ru": "Маленькая девочка-акула, живущая на экране: гуляет, сидит на окнах, играет, разговаривает и ест файлы, которые вы ей даёте.",
+        "uz": "Ekraningizda yashaydigan kichkina akula qiz: yuradi, oynalaringizga o‘tiradi, o‘ynaydi, gapiradi va bergan fayllaringizni yeydi."
+      }
+    },
+    {
+      "id": "NobodyNot543/WinRaptor",
+      "name": "WinRaptor",
+      "kind": "tool",
+      "official": true,
+      "stays": false,
+      "uses": [],
+      "icon": "docs/logo.png",
+      "description": {
+        "en": "Tunes Windows and explains what it does: it keeps how everything was and undoes it with one click. In beta.",
+        "es": "Optimiza Windows y explica lo que hace: guarda cómo estaba todo y lo deshace con un clic. En beta.",
+        "fr": "Optimise Windows et explique ce qu'il fait : il garde l'état d'origine et l'annule en un clic. En bêta.",
+        "pt": "Otimiza o Windows e explica o que faz: guarda como tudo estava e desfaz com um clique. Em beta.",
+        "zh": "优化 Windows 并说明每一步：保存原来的状态，一键即可撤销。测试版。",
+        "hi": "Windows को बेहतर बनाता है और बताता है कि क्या कर रहा है: पहले की स्थिति सहेजता है और एक क्लिक में वापस लाता है। बीटा में।",
+        "ar": "يحسّن Windows ويشرح ما يفعله: يحفظ الحالة السابقة ويعيدها بنقرة واحدة. نسخة تجريبية.",
+        "bn": "Windows উন্নত করে এবং কী করছে তা বোঝায়: আগের অবস্থা রেখে দেয় ও এক ক্লিকে ফিরিয়ে আনে। বেটা সংস্করণ।",
+        "ru": "Настраивает Windows и объясняет, что делает: запоминает, как всё было, и отменяет одним щелчком. Бета.",
+        "uz": "Windows’ni sozlaydi va nima qilayotganini tushuntiradi: avvalgi holatni saqlaydi va bir bosishda qaytaradi. Beta."
+      }
+    },
+    {
+      "id": "glzr-io/glazewm",
+      "name": "GlazeWM",
+      "kind": "tool",
+      "official": false,
+      "stays": false,
+      "uses": [],
+      "icon": "",
+      "description": {
+        "en": "A tiling window manager: it arranges your windows by itself. Its workspaces show in Norbanner’s bar.",
+        "es": "Un gestor de ventanas en mosaico: ordena tus ventanas solo. Sus espacios de trabajo se ven en la barra de Norbanner.",
+        "fr": "Un gestionnaire de fenêtres en mosaïque : il range vos fenêtres tout seul. Ses espaces de travail s’affichent dans la barre de Norbanner.",
+        "pt": "Um gerenciador de janelas em mosaico: organiza suas janelas sozinho. Os espaços de trabalho dele aparecem na barra do Norbanner.",
+        "zh": "平铺式窗口管理器：自动排列你的窗口。它的工作区会显示在 Norbanner 的栏中。",
+        "hi": "टाइलिंग विंडो मैनेजर: आपकी विंडो अपने-आप सजाता है। इसके वर्कस्पेस Norbanner की बार में दिखते हैं।",
+        "ar": "مدير نوافذ متجانب: يرتب نوافذك من تلقاء نفسه. تظهر مساحات عمله في شريط Norbanner.",
+        "bn": "টাইলিং উইন্ডো ম্যানেজার: আপনার উইন্ডোগুলো নিজেই সাজায়। এর ওয়ার্কস্পেস Norbanner-এর বারে দেখা যায়।",
+        "ru": "Тайловый менеджер окон: сам расставляет ваши окна. Его рабочие столы видны на панели Norbanner.",
+        "uz": "Oynalarni avtomatik joylashtiruvchi menejer: oynalaringizni o‘zi taxlaydi. Ish stollari Norbanner panelida ko‘rinadi."
+      }
+    }
+  ]
+}

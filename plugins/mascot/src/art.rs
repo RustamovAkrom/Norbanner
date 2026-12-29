@@ -1,5 +1,5 @@
 //! Her drawing: the pieces she is made of, each a list of curves, as
-//! `scripts/mascot/export.mjs` packs them from the prototype.
+//! `source/export.mjs` packs them from the prototype.
 
 use std::{collections::HashMap, sync::OnceLock};
 

@@ -12,9 +12,24 @@ use tauri::Manager;
 
 use norbanner_shell::{
     launcher,
-    plugins::{self, Plugin},
+    plugins::{self, Entry, Plugin},
     shell_link,
 };
+
+/// A plugin and how it is now.
+#[derive(Serialize)]
+pub struct Shown {
+    #[serde(flatten)]
+    plugin: Plugin,
+    running: bool,
+}
+
+fn shown() -> Vec<Shown> {
+    plugins::list_open()
+        .into_iter()
+        .map(|(plugin, running)| Shown { plugin, running })
+        .collect()
+}
 
 async fn work<R: Send + 'static>(
     f: impl FnOnce() -> Result<R, String> + Send + 'static,
@@ -30,13 +45,13 @@ fn tell_shell() {
 }
 
 #[tauri::command]
-pub async fn list_plugins() -> Result<Vec<Plugin>, String> {
-    work(|| Ok(plugins::list())).await
+pub async fn list_plugins() -> Result<Vec<Shown>, String> {
+    work(|| Ok(shown())).await
 }
 
 #[tauri::command]
-pub async fn refresh_plugins() -> Result<Vec<Plugin>, String> {
-    work(plugins::refresh).await
+pub async fn refresh_plugins() -> Result<Vec<Shown>, String> {
+    work(|| plugins::refresh().map(|_| shown())).await
 }
 
 #[tauri::command]
@@ -144,12 +159,62 @@ pub async fn open_plugin(id: String) -> Result<(), String> {
     work(move || plugins::open(&id)).await
 }
 
-/// Only a repository's own page: never an address from the window.
+#[tauri::command]
+pub async fn close_plugin(id: String) -> Result<(), String> {
+    work(move || plugins::close(&id)).await
+}
+
+#[tauri::command]
+pub async fn set_plugin_autostart(id: String, on: bool) -> Result<(), String> {
+    work(move || plugins::set_autostart(&id, on)).await
+}
+
+/// The plugins known to go well with Norbanner: those of this version, or
+/// the ones on GitHub now (`newest`).
+#[tauri::command]
+pub async fn plugin_catalogue(newest: bool) -> Result<Vec<Entry>, String> {
+    work(move || {
+        Ok(if newest {
+            plugins::newest()
+        } else {
+            plugins::catalogue()
+        })
+    })
+    .await
+}
+
+/// What a plugin says of itself; without `id`, how to make one.
+#[tauri::command]
+pub async fn plugin_readme(id: Option<String>, lang: String) -> Result<String, String> {
+    work(move || match id {
+        Some(id) => plugins::readme(&id, &lang),
+        None => plugins::guide(&lang),
+    })
+    .await
+}
+
+/// A picture of its README, to draw inside the window.
+#[tauri::command]
+pub async fn plugin_picture(id: String, link: String) -> Result<String, String> {
+    work(move || plugins::picture(&id, &link)).await
+}
+
+/// A link of its README, in the browser: only to a site or a file on GitHub.
+#[tauri::command]
+pub async fn open_plugin_link(id: String, link: String) -> Result<(), String> {
+    work(move || {
+        let address = plugins::link(&id, &link).ok_or("bad_link")?;
+        launcher::open(&address).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// Only a plugin's own page: never an address from the window.
 #[tauri::command]
 pub async fn open_plugin_page(repository: String) -> Result<(), String> {
     work(move || {
-        let repository = plugins::parse_repository(&repository).ok_or("bad_repository")?;
-        launcher::open(&format!("https://github.com/{repository}")).map_err(|e| e.to_string())
+        let source = plugins::Source::parse(&repository).ok_or("bad_repository")?;
+        launcher::open(&source.page()).map_err(|e| e.to_string())
     })
     .await
 }

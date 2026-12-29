@@ -3,12 +3,17 @@
 //! it shows; a frame is only those pictures over triangles (`puppet.hlsl`),
 //! which costs next to nothing.
 
-use std::{cell::RefCell, collections::HashMap, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    time::Instant,
+};
 
 use anyhow::{Context, Result, bail};
 use norbanner_mascot::{
     Frame,
-    art::{Art, Paint, Path, Piece, Shape, Step},
+    art::{Art, Paint, Path, Piece, Shade, Shape, Step},
+    dye::Dyes,
     mesh::{Call, Vertex, border, picture_box},
     rig::Pass,
 };
@@ -41,7 +46,7 @@ use windows::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-use super::{blob, gel::Place};
+use super::gpu::compile;
 
 const SOURCE: &str = include_str!("puppet.hlsl");
 /// Her contour's colour.
@@ -52,6 +57,15 @@ const LARGER: f32 = 1.8;
 const FINEST: f32 = 3.2;
 /// Seconds a picture not in use is kept.
 const KEPT: f32 = 40.0;
+
+/// Where she is drawn, in pixels of the target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// How many of them a unit of hers takes.
+    pub scale: f32,
+    /// Where her origin is.
+    pub offset: (f32, f32),
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -84,10 +98,14 @@ pub struct Pipeline {
     /// inside a mask and outside one.
     kinds: [ID3D11Buffer; 5],
     sampler: ID3D11SamplerState,
+    /// Premultiplied "over", and a rasterizer that obeys a scissor.
+    over: ID3D11BlendState,
+    scissor: ID3D11RasterizerState,
     /// Her corners and triangles, and how many fit.
     corners: RefCell<Option<(ID3D11Buffer, usize)>>,
     triangles: RefCell<Option<(ID3D11Buffer, usize)>>,
     pictures: RefCell<Pictures>,
+    dyes: Cell<Dyes>,
     /// Paints the pictures, apart from the frame being drawn.
     dc: ID2D1DeviceContext,
     round: ID2D1StrokeStyle,
@@ -162,8 +180,8 @@ impl Pipeline {
         factory: &ID2D1Factory1,
         dc: &ID2D1DeviceContext,
     ) -> Result<Self> {
-        let vs_code = blob::compile(SOURCE, s!("vs"), s!("vs_4_0"))?;
-        let ps_code = blob::compile(SOURCE, s!("ps"), s!("ps_4_0"))?;
+        let vs_code = compile(SOURCE, s!("vs"), s!("vs_4_0"))?;
+        let ps_code = compile(SOURCE, s!("ps"), s!("ps_4_0"))?;
         let element = |name, format: DXGI_FORMAT, at: u32| D3D11_INPUT_ELEMENT_DESC {
             SemanticName: name,
             Format: format,
@@ -179,6 +197,7 @@ impl Pipeline {
             element(s!("GROUND"), DXGI_FORMAT_R32_FLOAT, 28),
         ];
         let (mut vs, mut ps, mut layout, mut sampler) = (None, None, None, None);
+        let (mut over, mut scissor) = (None, None);
         // SAFETY: Bytecode and descriptors are valid for each call; the
         // context is another of the same device's.
         let (own, round) = unsafe {
@@ -198,6 +217,28 @@ impl Pipeline {
                     ..Default::default()
                 },
                 Some(&mut sampler),
+            )?;
+            let mut blend = D3D11_BLEND_DESC::default();
+            blend.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                BlendEnable: true.into(),
+                SrcBlend: D3D11_BLEND_ONE,
+                DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+                BlendOp: D3D11_BLEND_OP_ADD,
+                SrcBlendAlpha: D3D11_BLEND_ONE,
+                DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+                BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+            };
+            device.CreateBlendState(&blend, Some(&mut over))?;
+            device.CreateRasterizerState(
+                &D3D11_RASTERIZER_DESC {
+                    FillMode: D3D11_FILL_SOLID,
+                    CullMode: D3D11_CULL_NONE,
+                    ScissorEnable: true.into(),
+                    DepthClipEnable: true.into(),
+                    ..Default::default()
+                },
+                Some(&mut scissor),
             )?;
             let own = dc
                 .GetDevice()?
@@ -232,9 +273,12 @@ impl Pipeline {
                 kind([0.0; 4], 2.0)?,
             ],
             sampler: sampler.context("no sampler")?,
+            over: over.context("no blending")?,
+            scissor: scissor.context("no scissor")?,
             corners: RefCell::new(None),
             triangles: RefCell::new(None),
             pictures: RefCell::default(),
+            dyes: Cell::default(),
             dc: own,
             round,
         })
@@ -244,6 +288,17 @@ impl Pipeline {
     #[cfg(test)]
     pub fn bytes(&self) -> usize {
         self.pictures.borrow().all.values().map(|p| p.bytes).sum()
+    }
+
+    /// Changes her colours: only the pieces that have them are painted again.
+    pub fn dye(&self, dyes: Dyes) {
+        let before = self.dyes.replace(dyes);
+        if before != dyes {
+            let art = Art::get();
+            (self.pictures.borrow_mut().all).retain(|&(id, pass), _| {
+                pass != Pass::Whole || !before.changes(&dyes, &art.pieces[id])
+            });
+        }
     }
 
     /// Lets go of every picture (they are painted again when needed).
@@ -260,7 +315,6 @@ impl Pipeline {
         &self,
         device: &ID3D11Device,
         ctx: &ID3D11DeviceContext,
-        shared: &blob::Pipeline,
         rtv: &ID3D11RenderTargetView,
         size: (u32, u32),
         frame: &Frame,
@@ -330,8 +384,8 @@ impl Pipeline {
             ctx.PSSetShader(&self.ps, None);
             ctx.VSSetConstantBuffers(0, Some(&[Some(self.place.clone())]));
             ctx.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-            ctx.OMSetBlendState(&shared.over, None, u32::MAX);
-            ctx.RSSetState(&shared.scissor);
+            ctx.OMSetBlendState(&self.over, None, u32::MAX);
+            ctx.RSSetState(&self.scissor);
             ctx.RSSetScissorRects(Some(&[clip]));
             let mut last = usize::MAX;
             for (call, (picture, mask)) in frame.calls.iter().zip(&views) {
@@ -471,6 +525,7 @@ impl Pipeline {
             let painted = Brushes {
                 dc: &self.dc,
                 round: &self.round,
+                dyes: self.dyes.get(),
             }
             .piece(piece, pass);
             let ended = self.dc.EndDraw(None, None);
@@ -507,6 +562,7 @@ fn kind_of(call: &Call) -> usize {
 struct Brushes<'a> {
     dc: &'a ID2D1DeviceContext,
     round: &'a ID2D1StrokeStyle,
+    dyes: Dyes,
 }
 
 impl Brushes<'_> {
@@ -549,6 +605,7 @@ impl Brushes<'_> {
 
     fn whole(&self, piece: &Piece) -> Result<()> {
         let mut inside = None;
+        let dyed = |c: [u8; 3]| rgb(self.dyes.color(&piece.name, c));
         for item in &piece.items {
             if item.clip != inside {
                 if inside.is_some() {
@@ -572,8 +629,8 @@ impl Brushes<'_> {
                     } => {
                         let shape = self.geometry(path, *even_odd)?;
                         let brush = match paint {
-                            Paint::Rgb(c) => self.solid(rgb(*c), opacity)?,
-                            Paint::Shade(shade) => self.shade(shade.stops(), opacity)?,
+                            Paint::Rgb(c) => self.solid(dyed(*c), opacity)?,
+                            Paint::Shade(shade) => self.shade(*shade, opacity)?,
                         };
                         self.dc.FillGeometry(&shape, &brush, None);
                     }
@@ -584,7 +641,7 @@ impl Brushes<'_> {
                         dash,
                     } => {
                         let shape = self.geometry(path, false)?;
-                        let brush = self.solid(rgb(*color), opacity)?;
+                        let brush = self.solid(dyed(*color), opacity)?;
                         let style = if dash.is_empty() {
                             self.round.clone()
                         } else {
@@ -598,7 +655,7 @@ impl Brushes<'_> {
                             .into_iter()
                             .map(|(position, c, a)| D2D1_GRADIENT_STOP {
                                 position,
-                                color: color(rgb(c), a),
+                                color: color(dyed(c), a),
                             })
                             .collect();
                         let brush = self.dc.CreateRadialGradientBrush(
@@ -647,16 +704,13 @@ impl Brushes<'_> {
         Ok(unsafe { self.dc.CreateSolidColorBrush(&color(rgb, opacity), None) }?.into())
     }
 
-    fn shade(
-        &self,
-        (top, bottom, stops): (f64, f64, &[(f32, u32)]),
-        opacity: f32,
-    ) -> Result<ID2D1Brush> {
-        let stops: Vec<_> = stops
-            .iter()
-            .map(|&(position, c)| D2D1_GRADIENT_STOP {
+    fn shade(&self, shade: Shade, opacity: f32) -> Result<ID2D1Brush> {
+        let (top, bottom, _) = shade.stops();
+        let stops: Vec<_> = (self.dyes.shade(shade))
+            .into_iter()
+            .map(|(position, c)| D2D1_GRADIENT_STOP {
                 position,
-                color: color(c, 1.0),
+                color: color(rgb(c), 1.0),
             })
             .collect();
         // SAFETY: As above.
@@ -787,8 +841,8 @@ mod tests {
     /// A mistake in the shader must show here, not as nobody there.
     #[test]
     fn the_shader_compiles() -> Result<()> {
-        blob::compile(SOURCE, s!("vs"), s!("vs_4_0"))?;
-        blob::compile(SOURCE, s!("ps"), s!("ps_4_0"))?;
+        compile(SOURCE, s!("vs"), s!("vs_4_0"))?;
+        compile(SOURCE, s!("ps"), s!("ps_4_0"))?;
         assert_eq!(size_of::<Vertex>(), 32);
         assert_eq!(size_of::<Where>(), 32);
         Ok(())

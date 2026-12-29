@@ -30,7 +30,6 @@ pub fn name(visual: Visual) -> &'static str {
         Visual::Tone => "vis_tone",
         Visual::Look => "vis_look",
         Visual::Blend => "vis_blend",
-        Visual::Hair => "hair",
     })
 }
 
@@ -42,7 +41,6 @@ pub fn glyph(visual: Visual) -> char {
         Visual::Sense => icons::VOLUME_UP,
         Visual::Look => icons::BRUSH,
         Visual::Blend => icons::IMAGE,
-        Visual::Hair => icons::MOOD,
     }
 }
 
@@ -72,12 +70,6 @@ pub fn choice_name(visual: Visual, choice: &'static str) -> &'static str {
         "none" => "vis_none",
         "soft" => "vis_soft",
         "strong" => "vis_strong",
-        "clips" => "hair_clips",
-        "brooch" => "hair_brooch",
-        "band" => "hair_band",
-        "bow" => "hair_bow",
-        "fin" => "hair_fin",
-        "bare" => "hair_bare",
         _ => "vis_normal",
     })
 }

@@ -40,10 +40,6 @@ use windows::{
 
 use crate::events::{self, Event};
 
-/// The place of the desktop where the mascot is, among [`set_places`]'s: what
-/// is let go on her goes to the shelf, not to the Desktop folder.
-pub const MASCOT: &str = "norbanner:mascot";
-
 type Beat = (unsafe fn(*mut ()), *mut ());
 
 /// A rectangle on the screen (left, top, right, bottom) and what is there.
@@ -250,20 +246,6 @@ impl DeskTarget_Impl {
                 return Ok(());
             }
             let id = place_at(self.hwnd, at);
-            if id.as_deref() == Some(MASCOT) {
-                if let Some((_, last)) = self.inner.take() {
-                    let _ = last.DragLeave();
-                }
-                let takes = (self.data.borrow().as_ref())
-                    .is_some_and(|data| holds_files(data) || crate::draft::holds_any(data));
-                // Never a move: the source would delete its file.
-                *effect = match *effect {
-                    _ if !takes => DROPEFFECT_NONE,
-                    allowed if allowed.contains(DROPEFFECT_COPY) => DROPEFFECT_COPY,
-                    allowed => allowed & DROPEFFECT_LINK,
-                };
-                return Ok(());
-            }
             let same = self
                 .inner
                 .borrow()
@@ -365,22 +347,6 @@ impl IDropTarget_Impl for DeskTarget_Impl {
                 let _ = picture.Drop(data, &point(at), *effect);
             }
             self.tell(None);
-            let her = place_at(self.hwnd, at).as_deref() == Some(MASCOT);
-            if let (Some(data), true, false) = (data.as_ref(), her, OWN_ITEMS.get()) {
-                let taken = crate::draft::take(data);
-                *effect = if taken.is_empty() {
-                    DROPEFFECT_NONE
-                } else if effect.read().contains(DROPEFFECT_COPY) {
-                    DROPEFFECT_COPY
-                } else {
-                    *effect & DROPEFFECT_LINK
-                };
-                if !taken.is_empty() {
-                    events::push(Event::MascotFed(taken));
-                    wake(self.hwnd);
-                }
-                return Ok(());
-            }
             let (Some((id, inner)), Some(data), false) = (inner, data.as_ref(), OWN_ITEMS.get())
             else {
                 // The desktop's own items: nobody takes them, and the shell
@@ -621,42 +587,6 @@ mod tests {
         let copied = inside.join("a.txt").exists() && path.exists();
         let _ = std::fs::remove_dir_all(&folder);
         assert!(copied);
-        Ok(())
-    }
-
-    #[test]
-    fn what_the_mascot_is_given_stays_where_it_was() -> anyhow::Result<()> {
-        // SAFETY: OLE for this test thread.
-        unsafe { OleInitialize(None)? };
-        let path = PathBuf::from(r"C:\Windows\notepad.exe");
-        let data = data_object(std::slice::from_ref(&path))?;
-        let window = HWND(0x7779 as *mut _);
-        set_places(window, vec![([0, 0, 100, 100], MASCOT.into())]);
-        let target: IDropTarget = DeskTarget {
-            hwnd: 0x7779,
-            data: RefCell::new(None),
-            inner: RefCell::new(None),
-            picture: None,
-        }
-        .into();
-        let at = POINTL { x: 50, y: 50 };
-        let all = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
-        let keys = MODIFIERKEYS_FLAGS(1);
-        let mut effect = all;
-        // SAFETY: Calls our own object as OLE does.
-        unsafe { target.DragEnter(&data, keys, at, &mut effect)? };
-        assert_eq!(effect, DROPEFFECT_COPY);
-        effect = all;
-        // SAFETY: As above.
-        unsafe { target.Drop(&data, keys, at, &mut effect)? };
-        assert_eq!(effect, DROPEFFECT_COPY);
-        let mut fed = Vec::new();
-        while let Some(event) = events::pop() {
-            if let Event::MascotFed(taken) = event {
-                fed.extend(taken.files);
-            }
-        }
-        assert_eq!(fed, [path]);
         Ok(())
     }
 

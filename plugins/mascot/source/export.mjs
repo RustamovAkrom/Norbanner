@@ -1,10 +1,10 @@
 // Takes the mascot's drawing out of its prototype (`prototype.html`), as the
-// shell reads it: crates/norbanner-mascot/art/mascot.bin.
+// plugin reads it: art/mascot.bin.
 //
-//   node scripts/mascot/export.mjs [folder]
+//   node source/export.mjs [folder]
 //
 // With a folder, it also records there every pose of the prototype, for
-// `MASCOT_RECORD=<folder> cargo test -p norbanner-mascot -- --ignored` to
+// `MASCOT_RECORD=<folder> cargo test --test prototype -- --ignored` to
 // compare. Needs Chrome (CHROME: where it is).
 import {spawn} from 'node:child_process';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const out = path.join(here, '../../crates/norbanner-mascot/art/mascot.bin');
+const out = path.join(here, '../art/mascot.bin');
 const record = process.argv[2];
 const chrome = process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PORT = 9801;

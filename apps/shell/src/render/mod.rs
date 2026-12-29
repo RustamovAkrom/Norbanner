@@ -8,7 +8,6 @@ mod fonts;
 pub mod gel;
 mod outline;
 pub mod paint;
-pub mod puppet;
 
 use std::cell::RefCell;
 
@@ -72,8 +71,6 @@ pub struct Gpu {
     blob: blob::Pipeline,
     /// The liquid that drips; `None` inside: it could not be made.
     gel: std::cell::OnceCell<Option<gel::Pipeline>>,
-    /// The mascot, the same way.
-    puppet: std::cell::OnceCell<Option<puppet::Pipeline>>,
     /// The sharp wallpaper for liquid glass, and its generation.
     /// A few: each screen may have a wallpaper of its own.
     wallpaper: RefCell<Vec<(u32, ID3D11ShaderResourceView)>>,
@@ -128,13 +125,6 @@ pub fn wait_for_hardware() {
 }
 
 impl Gpu {
-    /// Bytes the mascot's pictures take on the graphics card.
-    #[cfg(test)]
-    pub fn puppet_bytes(&self) -> usize {
-        let pipeline = self.puppet.get().and_then(Option::as_ref);
-        pipeline.map_or(0, puppet::Pipeline::bytes)
-    }
-
     pub fn new() -> Result<Self> {
         let (d3d, ctx) = create_device(D3D_DRIVER_TYPE_HARDWARE)
             .or_else(|error| {
@@ -172,7 +162,6 @@ impl Gpu {
                 fonts,
                 blob,
                 gel: std::cell::OnceCell::new(),
-                puppet: std::cell::OnceCell::new(),
                 wallpaper: RefCell::new(Vec::new()),
                 target: RefCell::new(None),
             })
@@ -365,9 +354,6 @@ impl Gpu {
     /// time. The next frame makes again the little it needs.
     pub fn rest(&self) {
         paint::with_cache(paint::Cache::rest);
-        if let Some(Some(puppet)) = self.puppet.get() {
-            puppet.rest();
-        }
         // SAFETY: Between frames, on the thread that draws; nothing is bound
         // after `ClearState`, and every frame binds what it uses.
         unsafe {
@@ -492,11 +478,6 @@ impl Surface {
         self.steady += 1;
         self.steady_at = now;
         false
-    }
-
-    /// Whether frames in parts have begun, if there are any to draw.
-    pub fn settled(&self) -> bool {
-        self.parts.is_empty() || self.steady >= 2
     }
 
     fn create_views(&mut self, gpu: &Gpu) -> Result<()> {

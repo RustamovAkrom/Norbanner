@@ -311,8 +311,6 @@ pub struct SystemState {
     pub mic_level: Option<f32>,
     /// The liquid the drip music widgets leave on the desktop.
     pub drip: crate::modules::drip::Liquid,
-    /// The desktop's mascot.
-    pub pet: crate::modules::mascot::Pet,
     /// Every kept note, also those no widget shows.
     pub notes: crate::notes::Notes,
     /// The files kept at hand in the dashboard.

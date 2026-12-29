@@ -244,7 +244,6 @@ fn kind_title(kind: &str) -> (String, char) {
         "bongo" => (word("bongo").into(), icons::MOOD),
         "date" => (word("w_date").into(), icons::APPS),
         "text" => (word("w_text").into(), icons::EDIT),
-        super::mascot::KIND => (word("w_mascot").into(), icons::MOOD),
         _ => (kind.into(), icons::APPS),
     }
 }
@@ -321,7 +320,7 @@ fn rows(
         y = colour(ui, x, y, index, &widget.color) + 12.0;
         y = section(ui, x, y, word("color_to"));
         y = colour(ui, x, y, index + SECOND, &widget.color2) + 10.0;
-    } else if widget.kind != super::mascot::KIND {
+    } else {
         y = colour(ui, x, y + 3.0, index, &widget.color) + 10.0;
     }
     y = section(ui, x, y, word("menu_tilt"));

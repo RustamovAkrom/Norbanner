@@ -104,9 +104,9 @@ front of the wallpaper. Turn it on in Settings → *Desktop*.
   fills with light as it is sung, the lines around blur, three dots breathe
   through pauses. Also in the island and six more styles (karaoke, pop, wave,
   neon, typewriter, lines).
-- **A mascot.** A little shark girl who looks at the pointer, likes being
-  petted, dances while music plays, naps when left alone and keeps the files
-  you feed her on the shelf (the originals never move).
+- **A mascot, if you want her.** A little shark girl who walks on your screen and
+  your windows. She is a [plugin](plugins/README.md): install her in Settings →
+  *Plugins*.
 - **An editor.** Click *Edit desktop* and each widget gets an inspector:
   style, colour (the theme's or your own), background (glass, liquid glass,
   solid or none), 3D tilt shown live, font (picked from every installed
@@ -188,7 +188,6 @@ cd apps\settings; pnpm test; pnpm build
 | `crates/norbanner-core` | Platform-independent motion, geometry, distance field, search |
 | `crates/norbanner-theme` | Material You colour schemes |
 | `crates/norbanner-config` | `shell.json` schema and persistence |
-| `crates/norbanner-mascot` | The mascot: drawing, skeleton, poses, behaviour |
 | `crates/norbanner-shell` | Windows services |
 | `assets/fonts` | Rubik, a Material Symbols Rounded subset (`scripts/subset-icons.py`) and Faith Collapsing |
 | `assets/models` | U²-Net's light version, which finds the wallpaper's subject for the widgets in depth |

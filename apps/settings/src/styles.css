@@ -773,6 +773,60 @@ page::before {
 .plugin-progress progress::-webkit-progress-value { background: var(--m3-primary); border-radius: 3px; }
 .plugin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .text-button.plain { color: var(--m3-on-surface-variant); }
+img.plugin-mark { background: none; object-fit: contain; }
+.plugin-text.wide small { white-space: normal; line-height: 1.45; }
+.plugin-text .plugin-on { color: var(--m3-primary); opacity: 1; font-weight: 650; }
+.plugin-text .plugin-on::before { content: "● "; font-size: 9px; }
+.plugin-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0; }
+.plugin-chips span {
+  padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 550; color: var(--m3-on-surface-variant);
+  background: color-mix(in srgb, var(--m3-on-surface) 8%, transparent);
+}
+.plugin-chips [data-kind="official"] { color: var(--m3-on-primary-container); background: var(--m3-primary-container); }
+.plugin-have { padding: 0 12px; font-size: 13px; color: var(--m3-on-surface-variant); }
+.plugin-start {
+  flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 0 0 50px; font-size: 13px; color: var(--m3-on-surface-variant);
+  border-top: 1px solid color-mix(in srgb, var(--m3-on-surface) 8%, transparent);
+}
+.plugin-back { margin-bottom: -6px; }
+.plugin-kinds { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; }
+.plugin-kinds li { display: flex; gap: 12px; padding: 12px; border-radius: 16px; background: color-mix(in srgb, var(--m3-on-surface) 4%, transparent); }
+.plugin-kinds svg { width: 22px; height: 22px; flex: none; fill: none; stroke: var(--m3-primary); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.plugin-kinds span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.plugin-kinds small { font-size: 12px; line-height: 1.4; color: var(--m3-on-surface-variant); }
+.plugin-needs { margin-top: 6px; font-size: 14px; }
+.plugin-list { margin: 0; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.45; color: var(--m3-on-surface-variant); }
+.plugin-readme { padding: 12px 20px 18px; }
+
+/* A README, as GitHub would show it but with this window's look. */
+.markdown { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; user-select: text; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown h2 { margin: 0 0 12px; font-size: 22px; line-height: 1.25; }
+.markdown h3 { margin: 24px 0 8px; font-size: 17px; }
+.markdown h4 { margin: 18px 0 6px; font-size: 14.5px; }
+.markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown blockquote, .markdown-table { margin: 0 0 12px; }
+.markdown .centred { text-align: center; }
+.markdown ul, .markdown ol { padding-inline-start: 22px; }
+.markdown li { margin: 3px 0; }
+.markdown li > ul, .markdown li > ol { margin: 3px 0; }
+.markdown li[data-box] { list-style: none; margin-inline-start: -20px; }
+.markdown li[data-box]::before { content: "☐ "; }
+.markdown li[data-box="on"]::before { content: "☑ "; }
+.markdown a { color: var(--m3-primary); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.markdown img { max-width: 100%; height: auto; vertical-align: middle; border-radius: 10px; }
+.markdown-picture { display: inline-block; width: 120px; height: 60px; border-radius: 10px; background: color-mix(in srgb, var(--m3-on-surface) 6%, transparent); }
+.markdown code, .markdown kbd { padding: 1px 6px; border-radius: 6px; font-size: .9em; background: color-mix(in srgb, var(--m3-on-surface) 9%, transparent); }
+.markdown pre { padding: 12px 14px; border-radius: 12px; overflow-x: auto; background: color-mix(in srgb, var(--m3-on-surface) 7%, transparent); }
+.markdown pre code { padding: 0; background: none; overflow-wrap: normal; }
+.markdown hr { border: 0; height: 1px; margin: 18px 0; background: color-mix(in srgb, var(--m3-on-surface) 14%, transparent); }
+.markdown blockquote { padding: 8px 14px; border-inline-start: 3px solid var(--m3-primary); border-radius: 4px 12px 12px 4px; background: color-mix(in srgb, var(--m3-on-surface) 4%, transparent); }
+.markdown blockquote > :last-child { margin-bottom: 0; }
+.markdown blockquote[data-kind="warning"], .markdown blockquote[data-kind="caution"] { border-color: var(--m3-error); }
+.markdown-table { overflow-x: auto; }
+.markdown table { border-collapse: collapse; font-size: 13px; }
+.markdown th, .markdown td { padding: 6px 12px; text-align: start; border-bottom: 1px solid color-mix(in srgb, var(--m3-on-surface) 12%, transparent); }
 
 /* ---- Shortcuts ------------------------------------------------------- */
 .shortcut { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }

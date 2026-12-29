@@ -861,6 +861,12 @@ fn main() {
             plugins::plugin_downloads,
             plugins::remove_plugin,
             plugins::open_plugin,
+            plugins::close_plugin,
+            plugins::set_plugin_autostart,
+            plugins::plugin_catalogue,
+            plugins::plugin_readme,
+            plugins::plugin_picture,
+            plugins::open_plugin_link,
             plugins::open_plugin_page
         ])
         .run(tauri::generate_context!());

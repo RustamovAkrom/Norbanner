@@ -1,7 +1,7 @@
 //! Compares every pose with the prototype's, stroke by stroke. Its record is
 //! large and stays out of the repository:
-//! `MASCOT_RECORD=<folder> cargo test -p norbanner-mascot -- --ignored`
-//! (see `scripts/mascot`).
+//! `MASCOT_RECORD=<folder> cargo test --test prototype -- --ignored`
+//! (see `source`).
 
 // A record that cannot be read ends the comparison.
 #![allow(clippy::expect_used, clippy::expect_fun_call)]
@@ -188,7 +188,7 @@ fn she_moves_as_the_prototype() {
             mascot.step(1.0 / 120.0);
             if i % 6 == 0 {
                 let outfit = Outfit::Shirt;
-                let look = mascot.look(outfit, None, true);
+                let look = mascot.look(outfit, None);
                 mascot.frame(&look);
             }
             if i % 60 == 59 {
